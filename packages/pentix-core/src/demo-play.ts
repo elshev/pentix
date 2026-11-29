@@ -19,6 +19,7 @@ import {
   isDemoAction,
 } from './demo-actions.js'
 import type { DemoActionLog } from './demo-actions.js'
+import { utcMillisNow } from './datetime.js'
 import type { DemoEngine } from './demo-engine.js'
 import {
   DEMO_SEED_PIECE_KEY,
@@ -131,7 +132,7 @@ function defaultClock(): number {
   return typeof performance === 'object' &&
     typeof performance.now === 'function'
     ? performance.now()
-    : Date.now()
+    : utcMillisNow()
 }
 
 /**

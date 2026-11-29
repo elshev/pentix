@@ -6,9 +6,10 @@
  * session id. One ranking keeps the two bodies in step, and one mapper per body
  * decides how much of a session that body carries.
  */
-import type {
-  SessionActionLog,
-  UserType,
+import {
+  compareUtcDates,
+  type SessionActionLog,
+  type UserType,
 } from '../../../packages/pentix-core/dist/index.js'
 import {
   achievedAtFromSessionId,
@@ -55,7 +56,7 @@ function compareRankedSessions(
 ): number {
   return (
     b.record.session.statistics.score - a.record.session.statistics.score ||
-    (a.achievedAt < b.achievedAt ? -1 : a.achievedAt > b.achievedAt ? 1 : 0) ||
+    compareUtcDates(a.achievedAt, b.achievedAt) ||
     (a.record.session.id < b.record.session.id
       ? -1
       : a.record.session.id > b.record.session.id

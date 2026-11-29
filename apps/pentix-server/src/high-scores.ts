@@ -3,10 +3,13 @@
  * updated after every finished session. Reads answer from memory, so a request
  * never replays or selects a stored session.
  */
-import type {
-  PentixGameSession,
-  User,
-  UserType,
+import {
+  utcDateFromInstant,
+  utcDateFromMillis,
+  utcInstantNow,
+  type PentixGameSession,
+  type User,
+  type UserType,
 } from '../../../packages/pentix-core/dist/index.js'
 import type { HighScoreEntry } from './storage/entities.js'
 import { orderHighScoreEntries } from './storage/high-scores.js'
@@ -50,7 +53,7 @@ export interface HighScoreRecorder {
 }
 
 /**
- * Reads the UUIDv7 timestamp of a session id and returns it as an ISO 8601 UTC
+ * Reads the UUIDv7 timestamp of a session id and returns it as a UTC date
  * string. An id that is not a UUIDv7 value has no date, so it answers
  * `undefined`.
  */
@@ -73,7 +76,7 @@ export function achievedAtFromSessionId(
     return undefined
   }
 
-  return new Date(milliseconds).toISOString()
+  return utcDateFromMillis(milliseconds)
 }
 
 /** Keeps the best `tableLimit` rows of each type, keyed by session id. */
@@ -127,7 +130,7 @@ export class HighScoreService implements HighScoreRecorder {
 
   constructor(
     repository: HighScoreRepository,
-    clock: () => Date = () => new Date(),
+    clock: () => Date = utcInstantNow,
   ) {
     this.repository = repository
     this.clock = clock
@@ -169,7 +172,7 @@ export class HighScoreService implements HighScoreRecorder {
 
     const entry: HighScoreEntry = Object.freeze({
       ...submission,
-      achievedAt: this.clock().toISOString(),
+      achievedAt: utcDateFromInstant(this.clock()),
     })
     await this.repository.submit(entry, HIGH_SCORE_TABLE_SIZE)
     this.setTables(

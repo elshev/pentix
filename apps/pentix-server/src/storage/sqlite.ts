@@ -10,6 +10,7 @@ import {
   encodeBoardLine,
   encodePieceIds,
   expandCompactDemoSessionLog,
+  isUtcDate,
   type PentixGame,
   type SessionActionLog,
   type User,
@@ -519,8 +520,7 @@ function readHighScoreRow(row: HighScoreRow): HighScoreEntry {
     !Number.isInteger(row.score) ||
     row.score < 0 ||
     typeof row.achieved_at !== 'string' ||
-    row.achieved_at.trim().length === 0 ||
-    Number.isNaN(Date.parse(row.achieved_at))
+    !isUtcDate(row.achieved_at)
   ) {
     throw new StorageError(`Pentix storage contains an invalid ${label}.`)
   }

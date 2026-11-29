@@ -38,6 +38,13 @@ import {
   actionsToward,
   adaptAuthoredPlan,
   builtInDemoEngines,
+  compareUtcDates,
+  formatUtcDateInZone,
+  isUtcDate,
+  millisFromUtcDate,
+  utcDateFromInstant,
+  utcDateFromMillis,
+  UTC_DATE_PATTERN,
   createDemoEngineInput,
   createDemoPlayback,
   createDemoSession,
@@ -2934,4 +2941,83 @@ test('a timestamp character outside the base64 alphabet is rejected', () => {
     /Timestamp value "AA-AAA==" holds the character "-"/,
   )
 })
+
+const UTC_MILLISECONDS = 1795946400000
+const UTC_DATE = '2026-11-29T10:00:00.000Z'
+
+test('a millisecond count round-trips its UTC date', () => {
+  const value = utcDateFromMillis(UTC_MILLISECONDS)
+
+  assert.equal(value, UTC_DATE)
+  assert.equal(value.length, 24)
+  assert.match(value, UTC_DATE_PATTERN)
+  assert.equal(isUtcDate(value), true)
+  assert.equal(millisFromUtcDate(value), UTC_MILLISECONDS)
+})
+
+test('a Date value becomes its UTC date string', () => {
+  assert.equal(utcDateFromInstant(new Date(UTC_MILLISECONDS)), UTC_DATE)
+  assert.equal(utcDateFromInstant(new Date(0)), '1970-01-01T00:00:00.000Z')
+})
+
+test('a value in another date form is rejected', () => {
+  const rejected = [
+    '2026-11-29T10:00:00',
+    '2026-11-29T10:00:00Z',
+    '2026-11-29T14:00:00.000+04:00',
+    '2026-11-29 10:00:00.000Z',
+    '2026-11-29T10:00:00.000',
+  ]
+
+  for (const value of rejected) {
+    assert.equal(isUtcDate(value), false, value)
+    assert.equal(millisFromUtcDate(value), undefined, value)
+  }
+
+  assert.equal(isUtcDate('2026-13-45T10:00:00.000Z'), true)
+  assert.equal(millisFromUtcDate('2026-13-45T10:00:00.000Z'), undefined)
+})
+
+test('two UTC dates compare as instants', () => {
+  const earlier = '2026-11-29T23:30:00.000Z'
+  const later = '2026-11-30T00:30:00.000Z'
+
+  assert.equal(compareUtcDates(earlier, later), -1)
+  assert.equal(compareUtcDates(later, earlier), 1)
+  assert.equal(compareUtcDates(earlier, earlier), 0)
+})
+
+test('one UTC date formats in a named zone', () => {
+  const options = { format: 'yyyy-LL-dd HH:mm', locale: 'en-GB' }
+
+  assert.equal(
+    formatUtcDateInZone(UTC_DATE, { ...options, timeZone: 'Europe/Saratov' }),
+    '2026-11-29 14:00',
+  )
+  assert.equal(
+    formatUtcDateInZone(UTC_DATE, { ...options, timeZone: 'America/New_York' }),
+    '2026-11-29 05:00',
+  )
+  assert.equal(
+    formatUtcDateInZone(UTC_DATE, { ...options, timeZone: 'Asia/Tokyo' }),
+    '2026-11-29 19:00',
+  )
+  assert.equal(
+    formatUtcDateInZone(UTC_DATE, { timeZone: 'Asia/Tokyo' }),
+    '2026-11-29 19:00',
+  )
+})
+
+test('a value or zone outside the form answers undefined', () => {
+  assert.equal(
+    formatUtcDateInZone('not-a-date', { timeZone: 'Asia/Tokyo' }),
+    undefined,
+  )
+  assert.equal(
+    formatUtcDateInZone(UTC_DATE, { timeZone: 'Nowhere/Unknown' }),
+    undefined,
+  )
+  assert.throws(() => utcDateFromMillis(Number.NaN), RangeError)
+})
+
 
