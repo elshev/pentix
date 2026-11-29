@@ -57,6 +57,9 @@ Allowed status values:
 | 2026-11-28 | [add-app-settings-and-storage-backup](../../openspec/changes/archive/2026-11-28-add-app-settings-and-storage-backup/design.md) | App settings file with the two storage paths, data file at `C:\db\pentix\pentix.db`, online backup named `<yyyyMMddHHmm>-pentix.db`, refused overwrite | Accepted |
 | 2026-11-28 | [add-highscore-api](../../openspec/changes/archive/2026-11-28-add-highscore-api/design.md) | Persisted `high_scores` table with 1000 rows per AI/human type, startup memory cache, finished-session submissions, empty-table backfill from UUIDv7 dates, `GET /v1/high-scores?type=ai\|human` | Accepted |
 | 2026-11-29 | [compact-game-session-storage](../../openspec/changes/archive/2026-11-29-compact-game-session-storage/design.md) | Compact game and session rows, schema version `2` reset, one log entry per played piece, demo log expansion helper | Accepted |
+| 2026-11-29 | [add-server-api-versioning](../../openspec/changes/archive/2026-11-29-add-server-api-versioning/design.md) | One `/v1` path segment from `versionedPath`, document version `1.0.0`, route-derived `404` message | Accepted |
+| 2026-11-29 | [add-high-score-game-details](../../openspec/changes/archive/2026-11-29-add-high-score-game-details/design.md) | `GET /v1/high-scores/{sessionId}` detail with the compact game line, per-piece actions, and best sessions | Accepted |
+| 2026-11-29 | [adopt-compact-wire-forms](../../openspec/changes/archive/2026-11-29-adopt-compact-wire-forms/design.md) | Compact game and session bodies with a `cells` value, codecs in `pentix-core`, one `/v1` body per operation | Accepted |
 
 ## Standing decisions
 

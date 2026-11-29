@@ -8,8 +8,7 @@ import {
   type BoardSnapshot,
   type GameSessionActionCounts,
   type GameSessionStatistics,
-  type PentixGame,
-  type PentixGameSession,
+  type GameSessionStatus,
   type PieceKey,
   type User,
 } from '../../../../packages/pentix-core/dist/index.js'
@@ -39,6 +38,9 @@ const PIECE_KEYS = PIECE_CATALOG.map((piece) => piece.key) as [
   PieceKey,
   ...PieceKey[],
 ]
+
+/** The standard base64 alphabet with up to two trailing padding characters. */
+const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/u
 
 /** A UUIDv7 string, documented with its pattern and an example. */
 export const UuidV7Schema = z
@@ -179,15 +181,43 @@ export const UserListSchema = z
   })
   .openapi('UserList')
 
-export const PentixGameSchema = z
+/** The compact game body that `POST /v1/games` returns. */
+export interface CompactPentixGame {
+  readonly id: string
+  readonly name: string
+  readonly width: number
+  readonly height: number
+  /** One base64 byte per cell: `0` is empty and `pieceId + 1` is settled. */
+  readonly cells: string
+  /** One base64 byte per available piece id. */
+  readonly availablePieceIds: string
+  /** One base64 byte per piece id. */
+  readonly pieceIds: string
+}
+
+export const CompactPentixGameSchema = z
   .object({
     id: UuidV7Schema,
     name: z.string(),
-    board: BoardSnapshotSchema,
-    availablePieceIds: z.array(z.number().int()).readonly(),
-    pieceIds: z.array(z.number().int()).readonly(),
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    cells: z
+      .string()
+      .regex(BASE64_PATTERN, 'Cells must be a base64 string.'),
+    availablePieceIds: z
+      .string()
+      .regex(
+        BASE64_PATTERN,
+        'Available piece ids must be a base64 string.',
+      ),
+    pieceIds: z
+      .string()
+      .regex(BASE64_PATTERN, 'Piece ids must be a base64 string.'),
   })
-  .openapi('PentixGame') satisfies z.ZodType<PentixGame>
+  .openapi('PentixGame') satisfies z.ZodType<CompactPentixGame>
+
+/** The documented game body. It carries the compact fields, not a snapshot. */
+export const PentixGameSchema = CompactPentixGameSchema
 
 export const GameSessionStatusSchema = z
   .enum(['active', 'game-over'])
@@ -223,23 +253,44 @@ export const ActivePieceStateSchema = z
   })
   .openapi('ActivePieceState') satisfies z.ZodType<ActivePieceState>
 
-export const PentixGameSessionSchema = z
+/** The compact session body that every game-session operation returns. */
+export interface CompactPentixGameSession {
+  readonly id: string
+  readonly userId: string
+  readonly gameId: string
+  readonly status: GameSessionStatus
+  readonly width: number
+  readonly height: number
+  /** One base64 byte per cell: `0` is empty and `pieceId + 1` is settled. */
+  readonly cells: string
+  readonly statistics: GameSessionStatistics
+  readonly activePiece: ActivePieceState
+  readonly nextPieceKey: PieceKey
+  readonly nextPieceIndex: number
+}
+
+export const CompactPentixGameSessionSchema = z
   .object({
     id: UuidV7Schema,
     userId: UuidV7Schema,
     gameId: UuidV7Schema,
     status: GameSessionStatusSchema,
-    board: BoardSnapshotSchema,
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    cells: z
+      .string()
+      .regex(BASE64_PATTERN, 'Cells must be a base64 string.'),
     statistics: GameSessionStatisticsSchema,
     activePiece: ActivePieceStateSchema,
     nextPieceKey: PieceKeySchema,
     nextPieceIndex: z.number().int(),
   })
-  .openapi('PentixGameSession') satisfies z.ZodType<PentixGameSession>
+  .openapi('PentixGameSession') satisfies z.ZodType<CompactPentixGameSession>
+
+/** The documented session body. It carries the compact fields, not a snapshot. */
+export const PentixGameSessionSchema = CompactPentixGameSessionSchema
 
 const HIGH_SCORE_ACTION_PATTERN = /^[TLRCAH]*$/u
-
-const HIGH_SCORE_PIECE_IDS_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/u
 
 export const HighScoreDetailStatisticsSchema = z
   .object({
@@ -262,10 +313,7 @@ export const HighScoreGameSchema = z
       .regex(/^[01]*$/u, 'Board must hold only 0 and 1 characters.'),
     pieceIds: z
       .string()
-      .regex(
-        HIGH_SCORE_PIECE_IDS_PATTERN,
-        'Piece ids must be a base64 string.',
-      ),
+      .regex(BASE64_PATTERN, 'Piece ids must be a base64 string.'),
   })
   .openapi('HighScoreGame') satisfies z.ZodType<HighScoreGameView>
 

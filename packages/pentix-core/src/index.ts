@@ -7,6 +7,14 @@ export {
 } from './board.js'
 export type { BoardCell, BoardSize, BoardSnapshot } from './board.js'
 export {
+  decodeBoardCells,
+  decodeBoardLine,
+  decodePieceIds,
+  encodeBoardCells,
+  encodeBoardLine,
+  encodePieceIds,
+} from './compact-game.js'
+export {
   createPentixGame,
   createTetrisGame,
   ensurePentixGamePieceAtIndex,

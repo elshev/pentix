@@ -8,6 +8,7 @@ import { buildHighScoreDetail } from '../high-score-details.js'
 import type { HighScoreService } from '../high-scores.js'
 import type { PentixGameLifecycle } from '../server.js'
 import { writeJson } from './responses.js'
+import { toCompactGame, toCompactSession } from './compact-views.js'
 import {
   CreateGameRequestSchema,
   CreateGameSessionRequestSchema,
@@ -425,7 +426,7 @@ export function buildPentixRoutes(
     return writeJson(
       c,
       HttpStatus.created201,
-      await lifecycle.createGame(body?.name ?? ''),
+      toCompactGame(await lifecycle.createGame(body?.name ?? '')),
     )
   }
 
@@ -436,7 +437,9 @@ export function buildPentixRoutes(
     return writeJson(
       c,
       HttpStatus.created201,
-      await lifecycle.createSession(userId, readGameId(body.gameId)),
+      toCompactSession(
+        await lifecycle.createSession(userId, readGameId(body.gameId)),
+      ),
     )
   }
 
@@ -461,29 +464,49 @@ export function buildPentixRoutes(
 
   const nextPiece: RouteHandler<typeof nextPieceRoute> = async (c) => {
     const { id } = c.req.valid('param')
-    return writeJson(c, HttpStatus.ok200, await lifecycle.advanceSession(id))
+    return writeJson(
+      c,
+      HttpStatus.ok200,
+      toCompactSession(await lifecycle.advanceSession(id)),
+    )
   }
 
   const move: RouteHandler<typeof moveRoute> = async (c) => {
     const { id } = c.req.valid('param')
     const { direction } = c.req.valid('json')
-    return writeJson(c, HttpStatus.ok200, await lifecycle.move(id, direction))
+    return writeJson(
+      c,
+      HttpStatus.ok200,
+      toCompactSession(await lifecycle.move(id, direction)),
+    )
   }
 
   const rotate: RouteHandler<typeof rotateRoute> = async (c) => {
     const { id } = c.req.valid('param')
     const { direction } = c.req.valid('json')
-    return writeJson(c, HttpStatus.ok200, await lifecycle.rotate(id, direction))
+    return writeJson(
+      c,
+      HttpStatus.ok200,
+      toCompactSession(await lifecycle.rotate(id, direction)),
+    )
   }
 
   const tick: RouteHandler<typeof tickRoute> = async (c) => {
     const { id } = c.req.valid('param')
-    return writeJson(c, HttpStatus.ok200, await lifecycle.tick(id))
+    return writeJson(
+      c,
+      HttpStatus.ok200,
+      toCompactSession(await lifecycle.tick(id)),
+    )
   }
 
   const drop: RouteHandler<typeof dropRoute> = async (c) => {
     const { id } = c.req.valid('param')
-    return writeJson(c, HttpStatus.ok200, await lifecycle.drop(id))
+    return writeJson(
+      c,
+      HttpStatus.ok200,
+      toCompactSession(await lifecycle.drop(id)),
+    )
   }
 
   const startDemoRun: RouteHandler<typeof startDemoRunRoute> = (c) => {

@@ -5,18 +5,16 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import {
   SESSION_ACTIONS,
   SESSION_ACTION_CODES,
+  decodeBoardLine,
+  decodePieceIds,
+  encodeBoardLine,
+  encodePieceIds,
   expandCompactDemoSessionLog,
   type PentixGame,
   type SessionActionLog,
   type User,
   type UserType,
 } from '../../../../packages/pentix-core/dist/index.js'
-import {
-  decodeBoardLine,
-  decodePieceIds,
-  encodeBoardLine,
-  encodePieceIds,
-} from '../compact-game.js'
 import type {
   GameCollection,
   GameSessionCollection,

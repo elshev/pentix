@@ -65,12 +65,14 @@ Given a game's piece sequence and a session's action log, the system SHALL repro
 
 `PentixServer` SHALL append one action code to the session's `SessionActionLog` for every gameplay request it accepts. The code SHALL be `L` or `R` for a move, and `C` or `A` for a rotation (clockwise or anticlockwise). A `T` code SHALL record a gravity tick, and an `H` code SHALL record a hard drop. The server SHALL still record a request that the engine rejects. Replaying that request is a no-op, and the log must stay an exact transcript of what the player did.
 
-The codes SHALL be grouped one entry per played piece. A new entry SHALL start when a new piece becomes active, even when that piece carries the same ID as the previous piece. The log SHALL carry the `sessionId`, `userId`, and `gameId` of the session it belongs to. The server SHALL persist the log through the session repository on every gameplay request. In this way the log — not a per-action board snapshot — is the retained form of the session. On startup the server SHALL rebuild each retained session by replaying its log through the deterministic shared engine against the parent game's piece sequence. The server SHALL extend that sequence when the log needs pieces the game does not yet hold.
+The codes SHALL be grouped under the numeric ID of the piece that was active when the request arrived. A new entry SHALL start when that piece ID changes. The log SHALL carry the `sessionId`, `userId`, and `gameId` of the session it belongs to. The server SHALL persist the log through the session repository on every gameplay request. In this way the log — not a per-action board snapshot — is the retained form of the session. On startup the server SHALL rebuild each retained session by replaying its log through the deterministic shared engine against the parent game's piece sequence. The server SHALL extend that sequence when the log needs pieces the game does not yet hold.
+
+The gameplay requests arrive at `POST /v1/game-sessions/{id}/move`, `POST /v1/game-sessions/{id}/rotate`, `POST /v1/game-sessions/{id}/tick`, and `POST /v1/game-sessions/{id}/drop`.
 
 #### Scenario: A move appends its direction code
 
 - **GIVEN** a retained session whose log ends with an entry for the active piece
-- **WHEN** a client sends `POST /game-sessions/{id}/move` with `left` and then with `right`
+- **WHEN** a client sends `POST /v1/game-sessions/{id}/move` with `left` and then with `right`
 - **THEN** the log's last entry for that piece ends with `LR`
 
 #### Scenario: Rotation and drop codes follow the request
@@ -82,7 +84,7 @@ The codes SHALL be grouped one entry per played piece. A new entry SHALL start w
 #### Scenario: A tick is recorded
 
 - **GIVEN** a retained session whose active piece can still move down
-- **WHEN** a client sends `POST /game-sessions/{id}/tick`
+- **WHEN** a client sends `POST /v1/game-sessions/{id}/tick`
 - **THEN** the log's entry for that piece ends with `T`
 
 #### Scenario: Settling a piece starts a new log entry
@@ -91,13 +93,6 @@ The codes SHALL be grouped one entry per played piece. A new entry SHALL start w
 - **WHEN** a request settles that piece and spawns the next one
 - **THEN** the log gains a new entry whose `pieceId` is the newly active piece
 - **AND** the previous entry's actions are unchanged
-
-#### Scenario: A repeated piece id starts a new log entry
-
-- **GIVEN** a retained session whose log has an entry for the active piece
-- **WHEN** the session spawns a next piece whose catalog id equals the entry's id
-- **THEN** the log gains a new entry for that piece
-- **AND** the two entries stay separate
 
 #### Scenario: A reloaded session is rebuilt from its log
 
@@ -156,4 +151,58 @@ compact list.
 - **WHEN** live playback records the log and the helper expands the compact plan
 - **THEN** both `SessionActionLog` values hold the same piece ids and actions
 - **AND** replay of either log reaches the same session state
+
+### Requirement: A stored session log is readable for replay
+
+`GET /v1/high-scores/{sessionId}` SHALL return every session log in
+`bestSessions` as per-piece action strings without changing it. Entry `i` of
+`actions` SHALL hold the actions of the piece at index `i` of `game.pieceIds`.
+A demo log SHALL omit every `T` code, because demo playback adds the tick after
+each action and after the log ends. A human log SHALL keep every recorded `T`
+code. The response SHALL carry the stored game as a compact board line and a
+base64 piece sequence. A client can then replay every returned action list
+against that game.
+
+A human game on the same piece sequence SHALL use `POST /v1/game-sessions` with
+the returned `gameId`. The new session SHALL start from the stored game board
+and piece sequence, and it SHALL carry a new session id. A detail read SHALL
+NOT append an action, rewrite a log, or change a game.
+
+#### Scenario: The returned actions match the store
+
+- **GIVEN** a stored demo log whose pieces hold `pieceId` `3` with actions `LCT`
+  and `pieceId` `7` with actions `HR`
+- **WHEN** a client reads its high-score detail
+- **THEN** `game.pieceIds` decodes to `3` and `7` in that order
+- **AND** its `actions` array holds `LC` and `HR` in that order
+- **AND** those strings are the stored actions without their `T` codes
+
+#### Scenario: A demo log keeps its opening fields
+
+- **GIVEN** a stored demo log with `level` `9` and `seedColumn` `7`
+- **WHEN** a client reads its high-score detail
+- **THEN** its entry carries `level` `9` and `seedColumn` `7`
+
+#### Scenario: A human log keeps its ticks
+
+- **GIVEN** a stored human log whose first piece holds actions `LTT`
+- **WHEN** a client reads its high-score detail
+- **THEN** its entry carries no `level` and no `seedColumn`
+- **AND** its first action string is `LTT`
+
+#### Scenario: A human replay opens on the stored game
+
+- **GIVEN** a detail response that carries game `G`
+- **WHEN** a human user starts a session with `POST /v1/game-sessions` and
+  `gameId` `G`
+- **THEN** the new session reports `gameId` `G`
+- **AND** its board equals the board that `game.board` encodes
+- **AND** its session id differs from the row's session id
+
+#### Scenario: A detail read appends nothing
+
+- **GIVEN** a stored log with `pieces` of length `12`
+- **WHEN** a client reads its high-score detail
+- **THEN** the stored log still holds `12` entries
+- **AND** every action string stays unchanged
 
