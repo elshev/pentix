@@ -71,12 +71,17 @@ The opening state SHALL use:
 
 ### Requirement: PentixServer can start a game session through REST
 
-`PentixServer` SHALL expose `POST /v1/game-sessions` as the supported endpoint for creating and retaining a new `PentixGameSession`. The required JSON `userId` field SHALL identify a retained `User`. The optional JSON `gameId` field SHALL select the parent game. An omitted or null `gameId`, or an empty/whitespace-only `gameId`, SHALL cause a new game to be initialized. A supplied valid ID SHALL reuse the existing game.
+`PentixServer` SHALL expose `POST /v1/game-sessions` as the supported endpoint
+for creating and retaining a new `PentixGameSession`. The required JSON `userId`
+field SHALL identify a retained `User`. The optional JSON `gameId` field SHALL
+select the parent game. An omitted or null `gameId`, or an empty/whitespace-only
+`gameId`, SHALL cause a new game to be initialized. A supplied valid ID SHALL
+reuse the existing game.
 
 The endpoint SHALL:
 
 - return `201 Created` on success,
-- return a JSON body that matches the shared `PentixGameSession` snapshot contract,
+- return the compact session body that `compact-game-wire` defines,
 - create a fresh independent session with a UUIDv7 `id` for each successful request,
 - return `400 Bad Request` for invalid JSON, invalid field types, a missing, non-string, or malformed `userId`, or a malformed nonempty `gameId`,
 - return `404 Not Found` for a well-formed `userId` that does not identify a retained user,
@@ -94,7 +99,8 @@ The endpoint SHALL:
 - **GIVEN** `PentixServer` is running and a user has been created
 - **WHEN** a client sends `POST /v1/game-sessions` with that user's `userId` and no `gameId`
 - **THEN** the server responds with `201 Created`
-- **AND** the response is an opening `PentixGameSession` whose `userId` equals the user id and whose UUIDv7 `gameId` identifies a newly retained game
+- **AND** the body holds `width`, `height`, `cells`, `statistics`, `activePiece`, and `nextPieceIndex`
+- **AND** the body holds no board snapshot
 
 #### Scenario: The server reuses a requested game
 
