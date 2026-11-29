@@ -125,29 +125,19 @@ same per-type row limit on `submit` and `replace`.
 
 ### Requirement: The server loads retained entities on startup
 
-On startup the server SHALL load previously persisted users, games, sessions,
-and high-score rows from the configured repository. The retained entities are
-then available without being recreated.
+On startup the server SHALL load previously persisted users, games, and sessions from the configured repository so retained entities are available without being recreated.
 
 #### Scenario: Previously created users survive a restart
 
 - **GIVEN** a server configured with a durable repository has created a user
 - **WHEN** the server restarts and loads from the same repository
-- **THEN** `GET /users` returns the previously created user
+- **THEN** `GET /v1/users` returns the previously created user
 
 #### Scenario: A missing database starts empty
 
 - **GIVEN** a durable repository whose database file does not yet exist
 - **WHEN** the server starts
 - **THEN** no retained entities are loaded and the server starts successfully
-- **AND** the high-score table holds no row
-
-#### Scenario: Stored score rows survive a restart
-
-- **GIVEN** a durable server whose high-score table holds one row
-- **WHEN** the server restarts
-- **THEN** `GET /v1/high-scores?type=human` or the matching AI request returns
-  that row
 
 ### Requirement: State-changing operations are persisted
 

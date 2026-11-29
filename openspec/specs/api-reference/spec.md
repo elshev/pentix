@@ -12,9 +12,10 @@ server exposes — `POST /games`, `POST /game-sessions`,
 `POST /game-sessions/{id}/next-piece`, `POST /game-sessions/{id}/move`,
 `POST /game-sessions/{id}/rotate`, `POST /game-sessions/{id}/tick`,
 `POST /game-sessions/{id}/drop`, `POST /users`, `GET /users`, `GET /users/{id}`,
-`POST /demo-runs`, `GET /demo-runs/{id}`, and `GET /high-scores` — without
-restating their business rules. The two documentation endpoints SHALL be
-excluded from the document, so the console lists API operations only.
+`POST /demo-runs`, `GET /demo-runs/{id}`, `GET /high-scores`, and
+`GET /high-scores/{sessionId}` — without restating their business rules. The two
+documentation endpoints SHALL be excluded from the document, so the console
+lists API operations only.
 
 Each operation in the document SHALL carry its HTTP method, path, and a summary.
 It SHALL carry a tag that groups the operation with the capability that owns it.
@@ -33,39 +34,48 @@ executes operations from the document then targets the running host and port.
 - **AND** its `paths` contain every endpoint listed in this requirement with the correct HTTP methods
 - **AND** every operation carries a summary and a tag
 
-#### Scenario: The high-score operation is documented
+#### Scenario: The document documents both high-score operations
 
 - **GIVEN** a running `PentixServer`
-- **WHEN** the document is read
-- **THEN** it lists `GET /v1/high-scores`
-- **AND** that operation carries the `High scores` tag
-- **AND** it documents the required `type` query parameter and the `200` and
-  `400` response schemas
+- **WHEN** a client reads the document
+- **THEN** it lists `GET /v1/high-scores` and `GET /v1/high-scores/{sessionId}`
+- **AND** both operations carry the `High scores` tag
+- **AND** the list operation documents the required `type` query parameter
+- **AND** the list operation documents the `sessionId` entry field
+- **AND** the detail operation documents the optional `bestSessionCount` query
+  parameter and the `200`, `400`, and `404` response schemas
+- **AND** the detail `game` schema documents `board` as a `0`/`1` line and
+  `pieceIds` as a base64 string
+- **AND** the detail `statistics` schema carries no `pieceCounts` field
+- **AND** each detail session schema documents an `actions` array of per-piece
+  action strings
 
 #### Scenario: The document declares OpenAPI 3.1
 
 - **GIVEN** a running `PentixServer`
-- **WHEN** the document is fetched
+- **WHEN** a client fetches the document
 - **THEN** its `openapi` field is `3.1.0`
 - **AND** its `info.title` names the Pentix server API
 
 #### Scenario: The document targets the running origin
 
 - **GIVEN** a `PentixServer` listening on an ephemeral test port
-- **WHEN** the document is fetched from that origin
+- **WHEN** a client fetches the document from that origin
 - **THEN** the document's `servers` entry reports that exact origin
 - **AND** operations executed from the document resolve against that origin
 
-#### Scenario: The document is generated from the route schemas
+#### Scenario: The route schemas generate the document
 
 - **GIVEN** the demo-run request body refuses a `gameCount` outside `1` to `256`
-- **WHEN** the document is read
+- **WHEN** a client reads the document
 - **THEN** the documented body schema states those integer bounds
 - **AND** no repository file other than the route schema definitions repeats those bounds for documentation purposes
 
 ### Requirement: PentixServer serves a Swagger UI to exercise the API
 
 `PentixServer` SHALL serve `GET /docs` with `200 OK` and an HTML page that renders the document from `GET /openapi.json` through Swagger UI, titled `PentixServer API`, with **Try it out** available on every operation. The page SHALL load the Swagger UI stylesheet and script from this server under `/docs/swagger-ui-dist/*`. The server SHALL serve those files from the installed `swagger-ui-dist` package, so the page needs no CDN, internet access, or build-time asset copy. Both the page and its assets SHALL be read-only and available whenever the server runs, without an extra command-line flag or environment variable.
+
+The page SHALL describe the current `/v1` API version, because the document it renders lists only `/v1` operations.
 
 #### Scenario: The browser console is served
 
@@ -85,10 +95,10 @@ executes operations from the document then targets the running host and port.
 
 #### Scenario: A browser executes a real request
 
-- **GIVEN** the page is open in a browser and the operator expands `POST /users`
+- **GIVEN** the page is open in a browser and the operator expands `POST /v1/users`
 - **WHEN** the operator executes it with `{ "name": "Ada" }` through **Try it out**
 - **THEN** the page reports `201 Created` with the new user
-- **AND** `GET /users` lists that user
+- **AND** `GET /v1/users` lists that user
 
 #### Scenario: Documentation requests change nothing
 
@@ -117,7 +127,7 @@ The server's test suite SHALL validate the responses of every endpoint against t
 
 ### Requirement: The API reference stays additive
 
-The documentation endpoints SHALL be read-only `GET` operations that add no state, no authentication requirement, and no behavior change to the existing API. `GET /` SHALL keep answering the `404 Not Found` fallback, and that fallback's message SHALL name `GET /docs` and `GET /openapi.json` alongside the supported API endpoints.
+The documentation endpoints SHALL be read-only `GET` operations that add no state, no authentication requirement, and no behavior change to the existing API. `GET /` SHALL keep answering the `404 Not Found` fallback, and that fallback's message SHALL name `GET /docs` and `GET /openapi.json` alongside the supported versioned API endpoints.
 
 #### Scenario: The root path is still not found
 
@@ -129,7 +139,7 @@ The documentation endpoints SHALL be read-only `GET` operations that add no stat
 #### Scenario: Existing endpoints are unchanged
 
 - **GIVEN** the server with the API reference in place
-- **WHEN** a client calls an existing endpoint such as `POST /games`
+- **WHEN** a client calls an existing endpoint such as `POST /v1/games`
 - **THEN** its status code, response body, and content type match the behavior defined by its owning capability
 - **AND** the response carries no documentation-specific fields
 

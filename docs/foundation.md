@@ -44,6 +44,19 @@ A `PentixGame` (Game) is a reusable playfield definition. It has a board of a de
 
 `POST /v1/game-sessions/{id}/next-piece` is intentionally a state-changing `POST`. It promotes the previous preview, extends the game's piece sequence on demand, advances the cursor, and returns the full updated session. The preview that the player sees is the piece after the current active piece ("next after one"). The engine draws it once the current piece settles and is persisted, or the engine caches it for later persistence. It is shown when the "show next piece" option is enabled. Games, sessions, and users are retained through repositories, so they survive a restart of the owning server process.
 
+## Compact Wire Forms
+
+`packages/pentix-core/src/compact-game.ts` holds the codecs that pack a board and a piece sequence into short strings. It exports `encodeBoardLine`, `decodeBoardLine`, `encodeBoardCells`, `decodeBoardCells`, `encodePieceIds`, and `decodePieceIds`. The module reads one byte per value. It converts base64 with its own encoder and decoder, so it needs no Node `Buffer` type. The browser client can therefore decode the same values that the server writes.
+
+The repository carries two board encodings, and each one serves its reader:
+
+- The **board line** is one row-major string of `0` and `1` characters with `width * height` characters. A stored game row and the high-score detail use it, because those readers need occupancy only.
+- The **cell value** is base64 with one byte per cell. Byte `0` is an empty cell and byte `pieceId + 1` is a settled cell of that catalog piece. The game and session bodies use it, because the browser client colours a settled cell by its piece key. One byte per id also carries a piece id list as base64.
+
+A decoder rejects a size that is not a pair of positive integers. It rejects a length that does not match the size, a character outside the alphabet, and a byte outside the catalog. Every rejection throws an `Error` that names the rejected value.
+
+`apps/pentix-server/src/api/compact-views.ts` maps a `PentixGame` and a `PentixGameSession` to those bodies through `toCompactGame` and `toCompactSession`. The routes in `apps/pentix-server/src/api/routes.ts` return the mapped value, and the zod schemas in `apps/pentix-server/src/api/schemas.ts` describe it in the OpenAPI document.
+
 ## Persistence
 
 The lifecycle depends on engine-agnostic repository interfaces in `apps/pentix-server/src/storage/repositories.ts`:

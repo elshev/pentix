@@ -1,6 +1,5 @@
 # game-session-start Specification
 
-
 ## Purpose
 
 Define the shared `PentixGameSession` snapshot, the opening defaults for a newly started session, and the `POST /game-sessions` endpoint that creates a retained session for a new or existing `PentixGame`.
@@ -71,7 +70,8 @@ The opening state SHALL use:
 - **AND** the active piece uses rotation angle `0` and origin row `1`, column `floor(width / 2)`
 
 ### Requirement: PentixServer can start a game session through REST
-`PentixServer` SHALL expose `POST /game-sessions` as the supported endpoint for creating and retaining a new `PentixGameSession`. The required JSON `userId` field SHALL identify a retained `User`. The optional JSON `gameId` field SHALL select the parent game. An omitted or null `gameId`, or an empty/whitespace-only `gameId`, SHALL cause a new game to be initialized. A supplied valid ID SHALL reuse the existing game.
+
+`PentixServer` SHALL expose `POST /v1/game-sessions` as the supported endpoint for creating and retaining a new `PentixGameSession`. The required JSON `userId` field SHALL identify a retained `User`. The optional JSON `gameId` field SHALL select the parent game. An omitted or null `gameId`, or an empty/whitespace-only `gameId`, SHALL cause a new game to be initialized. A supplied valid ID SHALL reuse the existing game.
 
 The endpoint SHALL:
 
@@ -85,42 +85,42 @@ The endpoint SHALL:
 #### Scenario: The server requires an assigned user to start a session
 
 - **GIVEN** `PentixServer` is running
-- **WHEN** a client sends `POST /game-sessions` without a `userId` or with a malformed `userId`
+- **WHEN** a client sends `POST /v1/game-sessions` without a `userId` or with a malformed `userId`
 - **THEN** the server responds with `400 Bad Request`
 - **AND** no session is created
 
 #### Scenario: The server returns a session with a newly initialized game
 
 - **GIVEN** `PentixServer` is running and a user has been created
-- **WHEN** a client sends `POST /game-sessions` with that user's `userId` and no `gameId`
+- **WHEN** a client sends `POST /v1/game-sessions` with that user's `userId` and no `gameId`
 - **THEN** the server responds with `201 Created`
 - **AND** the response is an opening `PentixGameSession` whose `userId` equals the user id and whose UUIDv7 `gameId` identifies a newly retained game
 
 #### Scenario: The server reuses a requested game
 
 - **GIVEN** a client has created a user and a game
-- **WHEN** the client sends `POST /game-sessions` with that user's `userId` and that game's ID in JSON
+- **WHEN** the client sends `POST /v1/game-sessions` with that user's `userId` and that game's ID in JSON
 - **THEN** the server responds with `201 Created`
 - **AND** the session's `gameId` equals the supplied ID, its `userId` equals the user id, and its pieces come from that game's sequence
 
 #### Scenario: Repeated start requests produce distinct sessions
 
 - **GIVEN** `PentixServer` is running and a user has been created
-- **WHEN** a client sends `POST /game-sessions` twice with that user's `userId`
+- **WHEN** a client sends `POST /v1/game-sessions` twice with that user's `userId`
 - **THEN** each response contains a different UUIDv7 session `id`
 - **AND** each returned session starts from its own empty opening state rather than sharing mutable session data
 
 #### Scenario: An unknown user is rejected
 
 - **GIVEN** no retained user has the well-formed UUIDv7 supplied by a client
-- **WHEN** the client sends `POST /game-sessions` with that `userId`
+- **WHEN** the client sends `POST /v1/game-sessions` with that `userId`
 - **THEN** the server responds with `404 Not Found`
 - **AND** no session is created
 
 #### Scenario: An unknown game is rejected
 
 - **GIVEN** a user has been created and no retained game has the well-formed UUIDv7 supplied by a client
-- **WHEN** the client sends `POST /game-sessions` with the user's `userId` and that `gameId`
+- **WHEN** the client sends `POST /v1/game-sessions` with the user's `userId` and that `gameId`
 - **THEN** the server responds with `404 Not Found`
 - **AND** no session is created
 

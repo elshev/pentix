@@ -23,7 +23,7 @@ The scaffold SHALL:
 - live in its own application directory,
 - have a dedicated TypeScript entry point,
 - integrate with repository-level scripts or workspace commands,
-- expose exactly the endpoints defined by the capabilities that own them, without restating their request and response contracts here. `game-lifecycle` owns `POST /games` and `POST /game-sessions/{id}/next-piece`, and `game-session-start` owns `POST /game-sessions`. `user-management` owns `POST /users`, `GET /users`, and `GET /users/{id}`. `gameplay-mechanics` owns the gameplay endpoints `POST /game-sessions/{id}/move`, `/rotate`, `/tick`, and `/drop`, which map one-to-one to the `GameSessionEngine` operations. `server-demo-run` owns `POST /demo-runs` and `GET /demo-runs/{id}`, and `api-reference` owns `GET /openapi.json` and `GET /docs`,
+- expose exactly the endpoints defined by the capabilities that own them, without restating their request and response contracts here. `game-lifecycle` owns `POST /v1/games` and `POST /v1/game-sessions/{id}/next-piece`, and `game-session-start` owns `POST /v1/game-sessions`. `user-management` owns `POST /v1/users`, `GET /v1/users`, and `GET /v1/users/{id}`. `gameplay-mechanics` owns the gameplay endpoints `POST /v1/game-sessions/{id}/move`, `/v1/game-sessions/{id}/rotate`, `/v1/game-sessions/{id}/tick`, and `/v1/game-sessions/{id}/drop`, which map one-to-one to the `GameSessionEngine` operations. `server-demo-run` owns `POST /v1/demo-runs` and `GET /v1/demo-runs/{id}`, and `api-reference` owns `GET /openapi.json` and `GET /docs`. `api-versioning` owns the `/v1` prefix that every API path carries,
 - serve its HTTP endpoints through an OpenAPI-aware Hono application (`OpenAPIHono`) mounted on a Node.js HTTP server via `@hono/node-server`. The application delegates routing, JSON serialization, and error handling to Hono. It declares every route's path parameters, request bodies, and responses with the zod schemas that validate the request and generate the OpenAPI document,
 - persist users, games, and sessions through the repositories defined by `storage-repositories`,
 - and remain intentionally limited with respect to multiplayer orchestration and durable history APIs.
@@ -49,7 +49,7 @@ The scaffold SHALL:
 #### Scenario: The demo-run endpoints belong to the demo capability
 
 - **GIVEN** the PentixServer application is running
-- **WHEN** a developer looks for the contract of `POST /demo-runs` or `GET /demo-runs/{id}`
+- **WHEN** a developer looks for the contract of `POST /v1/demo-runs` or `GET /v1/demo-runs/{id}`
 - **THEN** that contract lives in `server-demo-run`
 - **AND** the bootstrap spec does not restate its request body, statuses, or result shape
 
@@ -68,7 +68,7 @@ The PentixServer application SHALL provide user management, game creation, sessi
 - **WHEN** a developer reviews its implemented features
 - **THEN** it provides user create, list, and get endpoints, requires a `userId` when starting a session, and provides gameplay move, rotate, tick, and drop endpoints
 - **AND** it durably persists users, games, and sessions through engine-agnostic repositories
-- **AND** it can play demo batches on demand through `POST /demo-runs`, keeping their sessions and standings in memory only and out of those repositories
+- **AND** it can play demo batches on demand through `POST /v1/demo-runs`, keeping their sessions and standings in memory only and out of those repositories
 - **AND** it does not provide durable history or multiplayer orchestration
 
 #### Scenario: Demo runs stay out of the storage layer
@@ -87,15 +87,15 @@ A request whose body is present but whose `Content-Type` is not `application/jso
 #### Scenario: An invalid body is rejected before the handler runs
 
 - **GIVEN** a running `PentixServer` with retained users
-- **WHEN** a client sends `POST /users` with `{ "name": 42 }`
+- **WHEN** a client sends `POST /v1/users` with `{ "name": 42 }`
 - **THEN** the response status is `400`
 - **AND** the body is `{ message }` naming the name rule
-- **AND** `GET /users` still lists the same users
+- **AND** `GET /v1/users` still lists the same users
 
 #### Scenario: A demo run outside the range is named
 
 - **GIVEN** a running `PentixServer`
-- **WHEN** a client sends `POST /demo-runs` with `{ "gameCount": 257 }`
+- **WHEN** a client sends `POST /v1/demo-runs` with `{ "gameCount": 257 }`
 - **THEN** the response status is `400`
 - **AND** its message names the accepted `1` to `256` range
 - **AND** no demo run is created
@@ -103,7 +103,7 @@ A request whose body is present but whose `Content-Type` is not `application/jso
 #### Scenario: A non-JSON content type is refused
 
 - **GIVEN** a running `PentixServer`
-- **WHEN** a client sends `POST /games` with a body and `Content-Type: text/plain`
+- **WHEN** a client sends `POST /v1/games` with a body and `Content-Type: text/plain`
 - **THEN** the response status is `415`
 - **AND** its body is `{ message }`
 - **AND** no game is created
@@ -111,7 +111,7 @@ A request whose body is present but whose `Content-Type` is not `application/jso
 #### Scenario: Oversized and malformed bodies keep their answers
 
 - **GIVEN** a running `PentixServer`
-- **WHEN** a client sends a body larger than 1 MiB, or a body that is not valid JSON, to `POST /games`
+- **WHEN** a client sends a body larger than 1 MiB, or a body that is not valid JSON, to `POST /v1/games`
 - **THEN** each response status is `400`
 - **AND** each body is `{ message }`
 - **AND** the server keeps answering subsequent requests

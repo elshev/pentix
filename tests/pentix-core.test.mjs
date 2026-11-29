@@ -7,6 +7,12 @@ import {
   createBoardSnapshot,
   createPentixGame,
   createTetrisGame,
+  decodeBoardCells,
+  decodeBoardLine,
+  decodePieceIds,
+  encodeBoardCells,
+  encodeBoardLine,
+  encodePieceIds,
   ensurePentixGamePieceAtIndex,
   createPentixGameSession,
   createUser,
@@ -2750,6 +2756,134 @@ test('a full delphi5 game expands to its own live log', () => {
   assert.deepEqual(
     replayPentixGameSession(expanded, played.game),
     played.session,
+  )
+})
+
+
+// --- Compact codecs ----------------------------------------------------------
+
+/** A `12 × 22` board with the given settled cells, each with a piece key. */
+function settledBoard(cells) {
+  const board = new Board(12, 22)
+  for (const [row, column, pieceKey] of cells) {
+    board.setCell(row, column, pieceKey)
+  }
+
+  return createBoardSnapshot(board)
+}
+
+test('a board line round-trips occupancy', () => {
+  const board = settledBoard([
+    [0, 0, '4T'],
+    [21, 11, '5Cross'],
+  ])
+  const line = encodeBoardLine(board)
+
+  assert.equal(line.length, 264)
+  assert.equal(line[0], '1')
+  assert.equal(line[263], '1')
+
+  const decoded = decodeBoardLine(12, 22, line)
+  assert.equal(decoded.width, 12)
+  assert.equal(decoded.height, 22)
+  assert.equal(decoded.rows.flat().filter((cell) => cell.isOccupied).length, 2)
+  assert.equal(decoded.rows[0][0].isOccupied, true)
+  assert.equal(decoded.rows[21][11].isOccupied, true)
+  assert.equal(decoded.rows[0][0].pieceKey, undefined)
+})
+
+test('a cell value round-trips a piece colour', () => {
+  const board = settledBoard([[0, 0, '4T']])
+  const cells = encodeBoardCells(board)
+  const bytes = [...Buffer.from(cells, 'base64')]
+
+  assert.equal(bytes.length, 264)
+  assert.equal(bytes[0], 7)
+  assert.equal(bytes[1], 0)
+
+  const decoded = decodeBoardCells(12, 22, cells)
+  const settled = decoded.rows[0][0]
+  assert.equal(settled.isOccupied, true)
+  assert.equal(settled.pieceKey, '4T')
+  assert.equal(decoded.rows.flat().filter((cell) => cell.isOccupied).length, 1)
+  assert.equal(decoded.rows[1][0].isOccupied, false)
+  assert.equal(decoded.rows[1][0].pieceKey, undefined)
+})
+
+test('a piece sequence round-trips its ids', () => {
+  const pieceIds = [0, 3, 28]
+
+  assert.equal(encodePieceIds(pieceIds), 'AAMc')
+  assert.equal(encodePieceIds(pieceIds), Buffer.from(pieceIds).toString('base64'))
+  assert.deepEqual(decodePieceIds('AAMc'), pieceIds)
+})
+
+test('the base64 forms match the value an earlier build wrote', () => {
+  assert.equal(
+    encodeBoardCells(settledBoard([])),
+    Buffer.from(new Array(264).fill(0)).toString('base64'),
+  )
+  assert.equal(
+    encodePieceIds([3, 3, 0, 28]),
+    Buffer.from([3, 3, 0, 28]).toString('base64'),
+  )
+})
+
+test('a short board line is rejected', () => {
+  assert.throws(
+    () => decodeBoardLine(12, 22, '0'.repeat(100)),
+    /Board line holds 100 characters instead of 264/,
+  )
+})
+
+test('a character outside the line alphabet is rejected', () => {
+  assert.throws(
+    () => decodeBoardLine(12, 22, `2${'0'.repeat(263)}`),
+    /Board line holds the character "2"/,
+  )
+})
+
+test('a board size that is not positive is rejected', () => {
+  assert.throws(() => decodeBoardLine(0, 22, ''), /not a pair of positive integers/)
+  assert.throws(
+    () => decodeBoardCells(12, -1, ''),
+    /not a pair of positive integers/,
+  )
+})
+
+test('a cell value of the wrong length is rejected', () => {
+  assert.throws(
+    () => decodeBoardCells(12, 22, Buffer.from([1, 1, 1]).toString('base64')),
+    /Board cell value holds 3 bytes instead of 264/,
+  )
+})
+
+test('an unknown cell byte is rejected', () => {
+  const bytes = new Array(264).fill(0)
+  bytes[0] = 200
+
+  assert.throws(
+    () => decodeBoardCells(12, 22, Buffer.from(bytes).toString('base64')),
+    /Piece id 199 in the board cell value is not in the piece catalog/,
+  )
+})
+
+test('an empty id value is rejected', () => {
+  assert.throws(() => decodePieceIds(''), /Piece id value "" holds no piece id/)
+})
+
+test('an id outside the catalog is rejected', () => {
+  assert.throws(
+    () => decodePieceIds(Buffer.from([0, 200]).toString('base64')),
+    /Piece id 200 is not in the piece catalog/,
+  )
+})
+
+test('a value outside the base64 alphabet is rejected', () => {
+  assert.throws(() => decodePieceIds('AA$c'), /holds the character "\$"/)
+  assert.throws(
+    () => decodeBoardCells(12, 22, 'A'.repeat(351)),
+    /is not a padded base64 value/,
   )
 })
 

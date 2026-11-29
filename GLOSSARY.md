@@ -57,6 +57,9 @@ Avoid: square, tile, slot.
 **Board snapshot** (`BoardSnapshot`) — An immutable JSON-safe copy of the board that the server and the client can send.
 Avoid: dump, serialized board.
 
+**Cell value** (`cells`) — The compact board form of a game or session body. It holds base64 with one byte per cell, where byte `0` is an empty cell and byte `pieceId + 1` is a settled cell of that catalog piece. The codecs live in `packages/pentix-core/src/compact-game.ts`.
+Avoid: board blob, cell map, cell string.
+
 **Mino** — One square of a piece.
 Avoid: block, cell, box, square.
 

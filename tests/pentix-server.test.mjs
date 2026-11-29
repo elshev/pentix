@@ -53,6 +53,8 @@ import {
   createPentixGame,
   createPentixGameSession,
   createUser,
+  decodeBoardCells,
+  decodePieceIds,
   DEFAULT_DEMO_STARTING_LEVEL,
   demoEngineRegistry,
   PIECE_CATALOG,
@@ -104,16 +106,30 @@ async function createTestUser(handle, name = 'Ada') {
   return response.json()
 }
 
-function assertValidPieceIds(pieceIds) {
-  assert.equal(Array.isArray(pieceIds), true)
+function assertValidPieceIds(value) {
+  assert.equal(typeof value, 'string')
+  const pieceIds = decodePieceIds(value)
   assert.ok(pieceIds.length >= 2)
   assert.ok(
-    pieceIds.every(
-      (pieceId) =>
-        Number.isInteger(pieceId) &&
-        PIECE_CATALOG.some((piece) => piece.id === pieceId),
+    pieceIds.every((pieceId) =>
+      PIECE_CATALOG.some((piece) => piece.id === pieceId),
     ),
   )
+  return pieceIds
+}
+
+/** Returns the settled cells of one compact game or session body. */
+function occupiedCells(body) {
+  return decodeBoardCells(body.width, body.height, body.cells)
+    .rows.flat()
+    .filter((cell) => cell.isOccupied)
+}
+
+/** Asserts a body holds the compact board fields and no snapshot field. */
+function assertCompactBoard(body) {
+  assert.equal('board' in body, false)
+  assert.equal(typeof body.cells, 'string')
+  assert.equal('rows' in body, false)
 }
 
 function zeroPieceCounts() {
@@ -126,8 +142,9 @@ function assertOpeningSession(session, gameId, userId) {
   assert.equal(session.gameId, gameId)
   assert.equal(session.status, 'active')
   assert.equal('sessionId' in session, false)
-  assert.deepEqual([session.board.width, session.board.height], [12, 22])
-  assert.equal(session.board.rows.flat().some((cell) => cell.isOccupied), false)
+  assertCompactBoard(session)
+  assert.deepEqual([session.width, session.height], [12, 22])
+  assert.equal(occupiedCells(session).length, 0)
   assert.deepEqual(session.statistics, {
     score: 0,
     level: 1,
@@ -173,18 +190,27 @@ test('POST /games initializes independent games', async () => {
     )
     assertUuidV7(firstGame.id)
     assert.equal(firstGame.name, '')
-    assert.deepEqual([firstGame.board.width, firstGame.board.height], [12, 22])
-    assert.equal(
-      firstGame.board.rows.flat().some((cell) => cell.isOccupied),
-      false,
-    )
+    assertCompactBoard(firstGame)
+    assert.deepEqual([firstGame.width, firstGame.height], [12, 22])
+    assert.equal(occupiedCells(firstGame).length, 0)
     assertValidPieceIds(firstGame.pieceIds)
+    assert.deepEqual(
+      decodePieceIds(firstGame.availablePieceIds),
+      PIECE_CATALOG.map((piece) => piece.id),
+    )
 
     assert.equal(secondResponse.status, 201)
     assertUuidV7(secondGame.id)
     assert.notEqual(secondGame.id, firstGame.id)
     assert.equal(secondGame.name, 'Evening game')
-    assertValidPieceIds(secondGame.pieceIds)
+    assertCompactBoard(secondGame)
+    const secondPieceIds = assertValidPieceIds(secondGame.pieceIds)
+    const secondAvailablePieceIds = decodePieceIds(
+      secondGame.availablePieceIds,
+    )
+    assert.ok(
+      secondPieceIds.every((pieceId) => secondAvailablePieceIds.includes(pieceId)),
+    )
   } finally {
     await handle.close()
   }
@@ -286,13 +312,14 @@ test('POST /game-sessions reuses an existing game', async () => {
 
     assert.equal(sessionResponse.status, 201)
     assertOpeningSession(session, game.id, user.id)
+    const gamePieceIds = decodePieceIds(game.pieceIds)
     assert.equal(
       session.activePiece.key,
-      PIECE_CATALOG.find((piece) => piece.id === game.pieceIds[0]).key,
+      PIECE_CATALOG.find((piece) => piece.id === gamePieceIds[0]).key,
     )
     assert.equal(
       session.nextPieceKey,
-      PIECE_CATALOG.find((piece) => piece.id === game.pieceIds[1]).key,
+      PIECE_CATALOG.find((piece) => piece.id === gamePieceIds[1]).key,
     )
   } finally {
     await handle.close()
@@ -336,14 +363,8 @@ test('POST /game-sessions creates distinct independent sessions', async () => {
 
     assert.notEqual(firstSession.id, secondSession.id)
     assert.notEqual(firstSession.gameId, secondSession.gameId)
-    assert.equal(
-      firstSession.board.rows.flat().some((cell) => cell.isOccupied),
-      false,
-    )
-    assert.equal(
-      secondSession.board.rows.flat().some((cell) => cell.isOccupied),
-      false,
-    )
+    assert.equal(occupiedCells(firstSession).length, 0)
+    assert.equal(occupiedCells(secondSession).length, 0)
   } finally {
     await handle.close()
   }
@@ -530,7 +551,7 @@ test('server context makes identities and piece selection deterministic', async 
 
     assert.equal(user.id, '018cc251-f400-7000-8000-000000000001')
     assert.equal(game.id, '018cc251-f400-7000-8000-000000000002')
-    assert.deepEqual(game.pieceIds, [3, 3])
+    assert.deepEqual(decodePieceIds(game.pieceIds), [3, 3])
     assert.equal(newGameSession.id, '018cc251-f400-7000-8000-000000000004')
     assert.equal(newGameSession.gameId, '018cc251-f400-7000-8000-000000000003')
     assert.equal(newGameSession.userId, user.id)
@@ -740,11 +761,13 @@ test('POST /game-sessions/{id}/move shifts the active piece', async () => {
 
     assert.equal(response.status, 200)
     assert.equal(moved.id, session.id)
+    assertCompactBoard(moved)
     assert.equal(
       moved.activePiece.origin.column,
       session.activePiece.origin.column + 1,
     )
     assert.equal(moved.statistics.actions.moves, 1)
+    assert.equal(moved.nextPieceIndex, session.nextPieceIndex)
   } finally {
     await handle.close()
   }
@@ -818,10 +841,8 @@ test('POST /game-sessions/{id}/drop defers locking until the next tick', async (
     assert.equal(dropResponse.status, 200)
     assert.equal(dropped.status, 'active')
     assert.equal(dropped.activePiece.origin.row, 21)
-    assert.equal(
-      dropped.board.rows.flat().some((cell) => cell.isOccupied),
-      false,
-    )
+    assertCompactBoard(dropped)
+    assert.equal(occupiedCells(dropped).length, 0)
     assert.ok(dropped.statistics.score > 0)
     assert.equal(dropped.statistics.actions.drops, 1)
 
@@ -832,9 +853,12 @@ test('POST /game-sessions/{id}/drop defers locking until the next tick', async (
     assert.equal(settled.status, 'active')
     assert.equal(settled.statistics.blocks, 1)
     assert.equal(settled.statistics.pieceCounts[session.activePiece.key], 1)
-    assert.equal(
-      settled.board.rows.flat().some((cell) => cell.isOccupied),
-      true,
+    const settledCells = occupiedCells(settled)
+    assert.ok(settledCells.length > 0)
+    assert.ok(
+      settledCells.every(
+        (cell) => cell.isOccupied && cell.pieceKey === session.activePiece.key,
+      ),
     )
   } finally {
     await handle.close()
@@ -2423,6 +2447,34 @@ test('the document matches the registered routes', async () => {
         .pieceCounts,
       undefined,
     )
+
+    const gameBody = apiDocument.components.schemas.PentixGame
+    assert.deepEqual(Object.keys(gameBody.properties).sort(), [
+      'availablePieceIds',
+      'cells',
+      'height',
+      'id',
+      'name',
+      'pieceIds',
+      'width',
+    ])
+    assert.equal(gameBody.properties.board, undefined)
+
+    const sessionBody = apiDocument.components.schemas.PentixGameSession
+    assert.deepEqual(Object.keys(sessionBody.properties).sort(), [
+      'activePiece',
+      'cells',
+      'gameId',
+      'height',
+      'id',
+      'nextPieceIndex',
+      'nextPieceKey',
+      'statistics',
+      'status',
+      'userId',
+      'width',
+    ])
+    assert.equal(sessionBody.properties.board, undefined)
   } finally {
     await handle.close()
   }
@@ -3970,12 +4022,12 @@ test('a human game starts on the game of the expanded row', async () => {
     const session = PentixGameSessionSchema.parse(await response.json())
     assert.equal(session.gameId, detail.gameId)
     assert.notEqual(session.id, detail.sessionId)
-    assert.equal(detail.game.width, session.board.width)
-    assert.equal(detail.game.height, session.board.height)
+    assert.equal(detail.game.width, session.width)
+    assert.equal(detail.game.height, session.height)
     assert.equal(
       detail.game.board,
-      session.board.rows
-        .flat()
+      decodeBoardCells(session.width, session.height, session.cells)
+        .rows.flat()
         .map((cell) => (cell.isOccupied ? '1' : '0'))
         .join(''),
     )

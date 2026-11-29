@@ -6,14 +6,15 @@
  * The builder reads no repository. `PentixGameLifecycle.load` already replayed
  * every stored log, so the detail answers from the retained sessions and logs.
  */
-import type {
-  GameSessionActionCounts,
-  GameSessionStatistics,
-  PentixGame,
-  SessionActionLog,
-  UserType,
+import {
+  encodeBoardLine,
+  encodePieceIds,
+  type GameSessionActionCounts,
+  type GameSessionStatistics,
+  type PentixGame,
+  type SessionActionLog,
+  type UserType,
 } from '../../../packages/pentix-core/dist/index.js'
-import { encodeBoardLine, encodePieceIds } from './compact-game.js'
 import {
   achievedAtFromSessionId,
   type HighScoreService,
