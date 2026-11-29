@@ -10,9 +10,12 @@ import {
   decodeBoardCells,
   decodeBoardLine,
   decodePieceIds,
+  decodeTimestamp,
   encodeBoardCells,
   encodeBoardLine,
   encodePieceIds,
+  encodeTimestamp,
+  MAX_TIMESTAMP_MILLISECONDS,
   ensurePentixGamePieceAtIndex,
   createPentixGameSession,
   createUser,
@@ -2884,6 +2887,51 @@ test('a value outside the base64 alphabet is rejected', () => {
   assert.throws(
     () => decodeBoardCells(12, 22, 'A'.repeat(351)),
     /is not a padded base64 value/,
+  )
+})
+
+test('a timestamp round-trips its milliseconds', () => {
+  const milliseconds = 1795946400000
+  const value = encodeTimestamp(milliseconds)
+  const buffer = Buffer.alloc(6)
+  buffer.writeUIntBE(milliseconds, 0, 6)
+
+  assert.equal(value, 'AaImv0kA')
+  assert.equal(value.length, 8)
+  assert.equal(value, buffer.toString('base64'))
+  assert.equal(decodeTimestamp(value), milliseconds)
+
+  assert.equal(encodeTimestamp(0), 'AAAAAAAA')
+  assert.equal(decodeTimestamp(encodeTimestamp(0)), 0)
+  assert.equal(
+    decodeTimestamp(encodeTimestamp(MAX_TIMESTAMP_MILLISECONDS)),
+    MAX_TIMESTAMP_MILLISECONDS,
+  )
+})
+
+test('a timestamp outside the range is rejected', () => {
+  assert.throws(
+    () => encodeTimestamp(-1),
+    /Timestamp -1 is not an integer from 0 to 281474976710655/,
+  )
+  assert.throws(
+    () => encodeTimestamp(281474976710656),
+    /Timestamp 281474976710656 is not an integer from 0 to 281474976710655/,
+  )
+  assert.throws(() => encodeTimestamp(1.5), /Timestamp 1\.5 is not an integer/)
+})
+
+test('a timestamp value of the wrong byte count is rejected', () => {
+  assert.throws(
+    () => decodeTimestamp('AAAA'),
+    /Timestamp value "AAAA" holds 3 bytes instead of 6/,
+  )
+})
+
+test('a timestamp character outside the base64 alphabet is rejected', () => {
+  assert.throws(
+    () => decodeTimestamp('AA-AAA=='),
+    /Timestamp value "AA-AAA==" holds the character "-"/,
   )
 })
 

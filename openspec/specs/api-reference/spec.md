@@ -8,14 +8,15 @@ Define the OpenAPI 3.1 document and the browser Swagger UI that expose and exerc
 
 `PentixServer` SHALL serve `GET /openapi.json` with `200 OK` and an OpenAPI
 `3.1.0` JSON document. The document SHALL describe every API endpoint the
-server exposes — `POST /v1/games`, `POST /v1/game-sessions`,
-`POST /v1/game-sessions/{id}/next-piece`, `POST /v1/game-sessions/{id}/move`,
-`POST /v1/game-sessions/{id}/rotate`, `POST /v1/game-sessions/{id}/tick`,
-`POST /v1/game-sessions/{id}/drop`, `POST /v1/users`, `GET /v1/users`,
-`GET /v1/users/{id}`, `POST /v1/demo-runs`, `GET /v1/demo-runs/{id}`,
-`GET /v1/high-scores`, and `GET /v1/high-scores/{sessionId}` — without
-restating their business rules. The two documentation endpoints SHALL be
-excluded from the document, so the console lists API operations only.
+server exposes — `POST /v1/games`, `GET /v1/games/{gameId}/replays`,
+`POST /v1/game-sessions`, `POST /v1/game-sessions/{id}/next-piece`,
+`POST /v1/game-sessions/{id}/move`, `POST /v1/game-sessions/{id}/rotate`,
+`POST /v1/game-sessions/{id}/tick`, `POST /v1/game-sessions/{id}/drop`,
+`POST /v1/users`, `GET /v1/users`, `GET /v1/users/{id}`,
+`POST /v1/demo-runs`, `GET /v1/demo-runs/{id}`, `GET /v1/high-scores`, and
+`GET /v1/high-scores/{sessionId}` — without restating their business rules. The
+two documentation endpoints SHALL be excluded from the document, so the console
+lists API operations only.
 
 Each operation in the document SHALL carry its HTTP method, path, and a summary.
 It SHALL carry a tag that groups the operation with the capability that owns it.
@@ -42,43 +43,47 @@ SHALL report `1.0.0`.
 #### Scenario: The document reports version 1.0.0
 
 - **GIVEN** a running `PentixServer`
-- **WHEN** the document is fetched
+- **WHEN** a client fetches the document
 - **THEN** its `info.version` field is `1.0.0`
 
-#### Scenario: The document documents both high-score operations
+#### Scenario: The document documents the three score reads
 
 - **GIVEN** a running `PentixServer`
 - **WHEN** a client reads the document
-- **THEN** it lists `GET /v1/high-scores` and `GET /v1/high-scores/{sessionId}`
-- **AND** both operations carry the `High scores` tag
+- **THEN** it lists `GET /v1/high-scores`, `GET /v1/high-scores/{sessionId}`,
+  and `GET /v1/games/{gameId}/replays`
+- **AND** the two high-score operations carry the `High scores` tag
+- **AND** the replay operation carries the `Games` tag
 - **AND** the list operation documents the required `type` query parameter
-- **AND** the list operation documents the `sessionId` entry field
+- **AND** the list entry schema documents the four positions in order
 - **AND** the detail operation documents the optional `bestSessionCount` query
   parameter and the `200`, `400`, and `404` response schemas
-- **AND** the detail `game` schema documents `board` as a `0`/`1` line and
+- **AND** the detail schema carries no `game` field and no `actions` field
+- **AND** the replay operation documents its path parameter, the
+  `bestSessionCount` parameter, and the `200`, `400`, and `404` schemas
+- **AND** the replay `game` schema documents `board` as a `0`/`1` line and
   `pieceIds` as a base64 string
-- **AND** the detail `statistics` schema carries no `pieceCounts` field
-- **AND** each detail session schema documents an `actions` array of per-piece
+- **AND** each replay session schema documents an `actions` array of per-piece
   action strings
 
 #### Scenario: The document declares OpenAPI 3.1
 
 - **GIVEN** a running `PentixServer`
-- **WHEN** the document is fetched
+- **WHEN** a client fetches the document
 - **THEN** its `openapi` field is `3.1.0`
 - **AND** its `info.title` names the Pentix server API
 
 #### Scenario: The document targets the running origin
 
 - **GIVEN** a `PentixServer` listening on an ephemeral test port
-- **WHEN** the document is fetched from that origin
+- **WHEN** a client fetches the document from that origin
 - **THEN** the document's `servers` entry reports that exact origin
 - **AND** operations executed from the document resolve against that origin
 
-#### Scenario: The document is generated from the route schemas
+#### Scenario: The document comes from the route schemas
 
 - **GIVEN** the demo-run request body refuses a `gameCount` outside `1` to `256`
-- **WHEN** the document is read
+- **WHEN** a client reads the document
 - **THEN** the documented body schema states those integer bounds
 - **AND** no repository file other than the route schema definitions repeats those bounds for documentation purposes
 

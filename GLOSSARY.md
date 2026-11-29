@@ -34,8 +34,14 @@ Avoid: state, phase.
 **High score** (`HighScoreEntry`) — One finished session reduced to the values of a high-score table: `sessionId`, `userId`, `name`, `type`, `score`, and `achievedAt`. The `type` is `ai` or `human`, and each table keeps the best `1000` rows of its type.
 Avoid: best score, leaderboard row.
 
-**High-score detail** (`HighScoreDetail`) — One high-score row with its session `statistics`, its stored game in compact form, and the best finished sessions of that game. `GET /v1/high-scores/{sessionId}` returns it. `game.board` is one row-major `0`/`1` line, `game.pieceIds` is base64 with one byte per id, and each best-session entry carries `type` and an `actions` array aligned with `game.pieceIds`. The list orders by score descending, then `achievedAt`, then the session id.
+**High-score detail** (`HighScoreDetail`) — One high-score row with its session `statistics`, its `gameId`, and the score statistics of the best finished sessions of that game. `GET /v1/high-scores/{sessionId}` returns it. Each best-session entry carries `sessionId`, `userId`, `name`, `type`, `score`, `clearedLines`, `blocks`, and `achievedAt`, and it carries no action strings. The list orders by score descending, then `achievedAt`, then the session id. Read the `Game replay` term for the stored game and the actions.
 Avoid: score card, score page, row expansion.
+
+**Compact high-score row** — One entry of the `GET /v1/high-scores` list. It is one array of four positions. Position `0` is the session id as a UUIDv7 string. Position `1` is the name, and position `2` is the score. Position `3` is the achievement date as base64 of its `6`-byte big-endian Unix millisecond count. `encodeTimestamp` and `decodeTimestamp` in `packages/pentix-core/src/compact-values.ts` convert the date. The entry carries no property name.
+Avoid: score tuple, short row.
+
+**Game replay** (`GameReplay`) — One stored game with the best finished sessions of that game and their per-piece action strings. `GET /v1/games/{gameId}/replays` returns it. `game.board` is one row-major `0`/`1` line, `game.pieceIds` is base64 with one byte per id, and entry `j` of `bestSessions[i].actions` applies to `game.pieceIds[j]`. The list orders by score descending, then `achievedAt`, then the session id, and `bestSessionCount` caps it.
+Avoid: replay file, playback page.
 
 **Compact game row** (`games`) — One `games` row of the SQLite store. It holds `id`, `name`, `width`, and `height`. It also holds one row-major `0`/`1` board line and both piece id lists as base64 bytes, with one byte per id. The board line holds occupancy only, so a reloaded occupied cell carries no piece key.
 Avoid: JSON game row, board blob, piece snapshot.

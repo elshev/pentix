@@ -13,6 +13,7 @@ import {
   DemoRunGameStandingSchema,
   DemoRunSnapshotSchema,
   ErrorResponseSchema,
+  GameReplaySchema,
   HighScoreDetailSchema,
   HighScoreListSchema,
   PentixGameSchema,
@@ -24,10 +25,9 @@ import {
   buildPentixRoutes,
   listPentixRouteKeys,
 } from '../apps/pentix-server/dist/api/routes.js'
-import {
-  DEFAULT_BEST_SESSION_COUNT,
-  buildHighScoreDetail,
-} from '../apps/pentix-server/dist/high-score-details.js'
+import { DEFAULT_BEST_SESSION_COUNT } from '../apps/pentix-server/dist/best-sessions.js'
+import { buildGameReplay } from '../apps/pentix-server/dist/game-replays.js'
+import { buildHighScoreDetail } from '../apps/pentix-server/dist/high-score-details.js'
 import { createInMemoryStorage } from '../apps/pentix-server/dist/storage/memory.js'
 import {
   STORAGE_SCHEMA_VERSION,
@@ -55,6 +55,8 @@ import {
   createUser,
   decodeBoardCells,
   decodePieceIds,
+  decodeTimestamp,
+  encodeTimestamp,
   DEFAULT_DEMO_STARTING_LEVEL,
   demoEngineRegistry,
   PIECE_CATALOG,
@@ -2375,7 +2377,7 @@ test('GET /openapi.json serves the documented API', async () => {
     assert.deepEqual(apiDocument.servers, [
       { url: handle.url, description: 'This server' },
     ])
-    assert.equal(Object.keys(apiDocument.paths).length, 13)
+    assert.equal(Object.keys(apiDocument.paths).length, 14)
 
     for (const path of Object.keys(apiDocument.paths)) {
       assert.ok(
@@ -2425,6 +2427,18 @@ test('the document matches the registered routes', async () => {
       assert.ok(detailOperation.responses[status])
     }
 
+    const replayOperation =
+      apiDocument.paths[`${API_BASE_PATH}/games/{gameId}/replays`].get
+    assert.deepEqual(replayOperation.tags, ['Games'])
+    const replayParameters = replayOperation.parameters.map(
+      (parameter) => `${parameter.in}:${parameter.name}`,
+    )
+    assert.ok(replayParameters.includes('path:gameId'))
+    assert.ok(replayParameters.includes('query:bestSessionCount'))
+    for (const status of ['200', '400', '404']) {
+      assert.ok(replayOperation.responses[status])
+    }
+
     const listOperation = apiDocument.paths[`${API_BASE_PATH}/high-scores`].get
     assert.deepEqual(listOperation.tags, ['High scores'])
     const entrySchema = resolveSchema(
@@ -2433,19 +2447,43 @@ test('the document matches the registered routes', async () => {
     )
     assert.ok(entrySchema.properties.scores)
     const scoreEntry = apiDocument.components.schemas.HighScoreEntry
-    assert.ok(scoreEntry.properties.sessionId)
+    assert.equal(scoreEntry.type, 'array')
+    assert.equal(scoreEntry.minItems, 4)
+    assert.equal(scoreEntry.maxItems, 4)
+    assert.equal(scoreEntry.properties, undefined)
+    assert.equal(scoreEntry.items.anyOf.length, 4)
+    assert.match(
+      scoreEntry.description,
+      /session id, name, score, and achievement date/,
+    )
     for (const schemaName of [
       'HighScoreDetail',
       'HighScoreDetailStatistics',
-      'HighScoreGame',
       'HighScoreSessionSummary',
+      'GameReplay',
+      'GameReplayGame',
+      'GameReplaySession',
     ]) {
       assert.ok(apiDocument.components.schemas[schemaName])
     }
     assert.equal(
+      apiDocument.components.schemas.HighScoreDetail.properties.game,
+      undefined,
+    )
+    assert.equal(
+      apiDocument.components.schemas.HighScoreSessionSummary.properties.actions,
+      undefined,
+    )
+    assert.equal(
       apiDocument.components.schemas.HighScoreDetailStatistics.properties
         .pieceCounts,
       undefined,
+    )
+    assert.ok(
+      apiDocument.components.schemas.GameReplayGame.properties.board,
+    )
+    assert.ok(
+      apiDocument.components.schemas.GameReplaySession.properties.actions,
     )
 
     const gameBody = apiDocument.components.schemas.PentixGame
@@ -2532,7 +2570,7 @@ test('every route config has exactly one handler', () => {
 
 test('every route key carries the /v1 prefix', () => {
   const keys = listPentixRouteKeys()
-  assert.equal(keys.length, 14)
+  assert.equal(keys.length, 15)
 
   for (const key of keys) {
     const path = key.split(' ')[1]
@@ -3488,12 +3526,12 @@ test('a finished human session enters the human high-score table', async () => {
 
     const parsed = HighScoreListSchema.parse(body)
     assert.deepEqual(parsed.scores, [
-      {
-        sessionId: finished.id,
-        name: 'Ada',
-        score: finished.statistics.score,
-        achievedAt: clock.toISOString(),
-      },
+      [
+        finished.id,
+        'Ada',
+        finished.statistics.score,
+        encodeTimestamp(Date.parse(clock.toISOString())),
+      ],
     ])
 
     const detail = HighScoreDetailSchema.parse(
@@ -3512,15 +3550,30 @@ test('a finished human session enters the human high-score table', async () => {
     assert.equal('level' in human, false)
     assert.equal('seedColumn' in human, false)
     assert.equal('engineId' in human, false)
+    assert.equal('actions' in human, false)
+
+    const replay = GameReplaySchema.parse(
+      (
+        await getJson(
+          handle.url,
+          apiPath(`/games/${detail.gameId}/replays`),
+        )
+      ).body,
+    )
+    assert.equal(replay.bestSessions.length, 1)
+    const humanReplay = replay.bestSessions[0]
+    assert.equal(humanReplay.type, 'human')
+    assert.equal('level' in humanReplay, false)
+    assert.equal('seedColumn' in humanReplay, false)
     const storedLog = (await storage.sessions.load()).sessions.find(
       (log) => log.sessionId === finished.id,
     )
     assert.ok(storedLog)
     assert.deepEqual(
-      human.actions,
+      humanReplay.actions,
       storedLog.pieces.map((piece) => piece.actions),
     )
-    assert.equal(human.actions.join('').includes('T'), true)
+    assert.equal(humanReplay.actions.join('').includes('T'), true)
   } finally {
     await handle.close()
     storage.close()
@@ -3580,7 +3633,7 @@ test('GET /v1/high-scores rejects a missing or bad type filter', async () => {
   }
 })
 
-test('a high-score read changes no stored row', async () => {
+test('a high-score read and a replay read change no stored row', async () => {
   const base = createInMemoryStorage()
   const writes = { create: 0, save: 0, submit: 0, replace: 0 }
   const storage = {
@@ -3671,9 +3724,16 @@ test('a high-score read changes no stored row', async () => {
     }
     const detail = await getJson(
       handle.url,
-      apiPath(`/high-scores/${row.sessionId}`),
+      apiPath(`/high-scores/${row[0]}`),
     )
     assert.equal(detail.status, 200)
+
+    const replay = await getJson(
+      handle.url,
+      apiPath(`/games/${detail.body.gameId}/replays`),
+    )
+    assert.equal(replay.status, 200)
+    assert.ok(replay.body.bestSessions.length > 0)
 
     assert.deepEqual(writes, { create: 0, save: 0, submit: 0, replace: 0 })
     assert.equal(await snapshot(), before)
@@ -3865,13 +3925,15 @@ test('the AI high-score table lists finished demo sessions', async () => {
     const parsed = HighScoreListSchema.parse(body)
     assert.equal(parsed.type, 'ai')
     assert.equal(parsed.scores.length, 2)
+    for (const entry of parsed.scores) {
+      assert.equal(entry.length, 4)
+      assertUuidV7(entry[0])
+      assert.equal(typeof entry[2], 'number')
+      assert.equal(decodeTimestamp(entry[3]), Date.parse(clock.toISOString()))
+    }
     assert.deepEqual(
-      parsed.scores.map((score) => score.name).sort(),
+      parsed.scores.map((entry) => entry[1]).sort(),
       ['Engine alpha', 'Engine beta'],
-    )
-    assert.deepEqual(
-      parsed.scores.map((score) => score.achievedAt),
-      [clock.toISOString(), clock.toISOString()],
     )
   } finally {
     await handle.close()
@@ -3879,8 +3941,9 @@ test('the AI high-score table lists finished demo sessions', async () => {
 })
 
 
-test('the high-score list schema requires a session id', () => {
+test('the high-score list schema accepts four positions only', () => {
   const legacyEntry = {
+    sessionId: uuidv7(),
     name: 'Ada',
     score: 10,
     achievedAt: FIXED_HIGH_SCORE_DATE,
@@ -3896,13 +3959,51 @@ test('the high-score list schema requires a session id', () => {
   assert.equal(
     HighScoreListSchema.safeParse({
       type: 'human',
-      scores: [{ sessionId: uuidv7(), ...legacyEntry }],
+      scores: [
+        [
+          legacyEntry.sessionId,
+          legacyEntry.name,
+          legacyEntry.score,
+          encodeTimestamp(Date.parse(legacyEntry.achievedAt)),
+        ],
+      ],
     }).success,
     true,
   )
+  assert.equal(
+    HighScoreListSchema.safeParse({
+      type: 'human',
+      scores: [[legacyEntry.sessionId, legacyEntry.name, -1, 'x']],
+    }).success,
+    false,
+  )
 })
 
-test('GET /v1/high-scores/{sessionId} expands a row into its game sessions', async () => {
+test('a compact high-score entry saves 56 characters of a row', () => {
+  const row = {
+    sessionId: '018f0f3a-4a3f-7000-8000-000000000000',
+    name: 'Ada',
+    score: 1200,
+    achievedAt: '2026-11-29T10:00:00.000Z',
+  }
+  const legacy = JSON.stringify({
+    sessionId: row.sessionId,
+    name: row.name,
+    score: row.score,
+    achievedAt: row.achievedAt,
+  })
+  const compact = JSON.stringify([
+    row.sessionId,
+    row.name,
+    row.score,
+    encodeTimestamp(Date.parse(row.achievedAt)),
+  ])
+
+  assert.equal(legacy.length, 118)
+  assert.equal(compact.length, 62)
+})
+
+test('GET /v1/high-scores/{sessionId} expands a row into its statistics', async () => {
   const clock = new Date(FIXED_HIGH_SCORE_DATE)
   const storage = createInMemoryStorage()
   const handle = await startDemoServer({
@@ -3926,31 +4027,79 @@ test('GET /v1/high-scores/{sessionId} expands a row into its game sessions', asy
     )
     const list = await getJson(handle.url, apiPath('/high-scores?type=ai'))
     assert.equal(list.status, 200)
+    assert.equal(list.body.scores[0].length, 4)
     const row = list.body.scores.find(
-      (entry) => sessionGame.get(entry.sessionId) === firstGameId,
+      (entry) => sessionGame.get(entry[0]) === firstGameId,
     )
     assert.ok(row)
 
     const { status, body } = await getJson(
       handle.url,
-      apiPath(`/high-scores/${row.sessionId}`),
+      apiPath(`/high-scores/${row[0]}`),
     )
     assert.equal(status, 200)
     const detail = HighScoreDetailSchema.parse(body)
 
-    assert.equal(detail.sessionId, row.sessionId)
-    assert.equal(detail.name, row.name)
-    assert.equal(detail.score, row.score)
+    assert.equal(detail.sessionId, row[0])
+    assert.equal(detail.name, row[1])
+    assert.equal(detail.score, row[2])
+    assert.equal(decodeTimestamp(row[3]), Date.parse(clock.toISOString()))
     assert.equal(detail.achievedAt, clock.toISOString())
     assert.equal(detail.type, 'ai')
     assert.equal(detail.gameId, firstGameId)
-    assert.equal(detail.statistics.score, row.score)
+    assert.equal(detail.statistics.score, row[2])
     assert.equal('pieceCounts' in detail.statistics, false)
+    assert.equal('game' in detail, false)
+
+    assert.equal(detail.bestSessions.length, 2)
+    for (const entry of detail.bestSessions) {
+      assert.equal(sessionGame.get(entry.sessionId), firstGameId)
+      assert.equal(entry.achievedAt, clock.toISOString())
+      assert.equal(entry.type, 'ai')
+      assert.equal('log' in entry, false)
+      assert.equal('actions' in entry, false)
+      assert.equal('engineId' in entry, false)
+      assert.equal('level' in entry, false)
+      assert.equal('seedColumn' in entry, false)
+    }
+  } finally {
+    await handle.close()
+    storage.close()
+  }
+})
+
+test('GET /v1/games/{gameId}/replays returns the game and its session logs', async () => {
+  const clock = new Date(FIXED_HIGH_SCORE_DATE)
+  const storage = createInMemoryStorage()
+  const handle = await startDemoServer({
+    storage,
+    highScoreClock: () => clock,
+  })
+
+  try {
+    const runResponse = await post(handle.url, apiPath('/demo-runs'), {
+      gameCount: 2,
+    })
+    assert.equal(runResponse.status, 202)
+    const run = await runResponse.json()
+    const finished = await waitForDemoRun(handle.url, run.id)
+
+    const firstGameId = finished.games[0].id
+    const sessionLogs = (await storage.sessions.load()).sessions
+    const sessionGame = new Map(
+      sessionLogs.map((log) => [log.sessionId, log.gameId]),
+    )
+    const { status, body } = await getJson(
+      handle.url,
+      apiPath(`/games/${firstGameId}/replays`),
+    )
+    assert.equal(status, 200)
+    const replay = GameReplaySchema.parse(body)
 
     const storedGames = (await storage.games.load()).games
     const storedGame = storedGames.find((game) => game.id === firstGameId)
     assert.ok(storedGame)
-    assert.deepEqual(detail.game, {
+    assert.deepEqual(replay.game, {
       id: storedGame.id,
       name: storedGame.name,
       width: storedGame.board.width,
@@ -3961,15 +4110,17 @@ test('GET /v1/high-scores/{sessionId} expands a row into its game sessions', asy
         .join(''),
       pieceIds: Buffer.from(storedGame.pieceIds).toString('base64'),
     })
-    const decodedPieceIds = [...Buffer.from(detail.game.pieceIds, 'base64')]
+    const decodedPieceIds = [...Buffer.from(replay.game.pieceIds, 'base64')]
     assert.deepEqual(decodedPieceIds, storedGame.pieceIds)
 
-    assert.equal(detail.bestSessions.length, 2)
-    for (const entry of detail.bestSessions) {
+    assert.equal(replay.bestSessions.length, 2)
+    for (const entry of replay.bestSessions) {
       assert.equal(sessionGame.get(entry.sessionId), firstGameId)
       assert.equal(entry.achievedAt, clock.toISOString())
       assert.equal(entry.type, 'ai')
+      assert.equal(typeof entry.engineId, 'string')
       assert.equal('log' in entry, false)
+
       const stored = sessionLogs.find(
         (log) => log.sessionId === entry.sessionId,
       )
@@ -3983,6 +4134,7 @@ test('GET /v1/high-scores/{sessionId} expands a row into its game sessions', asy
       for (const [index, piece] of stored.pieces.entries()) {
         assert.equal(piece.pieceId, decodedPieceIds[index])
       }
+
       const standing = finished.games[0].standings.find(
         (line) => line.engineId === entry.engineId,
       )
@@ -3997,7 +4149,7 @@ test('GET /v1/high-scores/{sessionId} expands a row into its game sessions', asy
   }
 })
 
-test('a human game starts on the game of the expanded row', async () => {
+test('a human game starts on the game of the replay read', async () => {
   const storage = createInMemoryStorage()
   const handle = await startDemoServer({ storage })
 
@@ -4010,22 +4162,28 @@ test('a human game starts on the game of the expanded row', async () => {
     const list = await getJson(handle.url, apiPath('/high-scores?type=ai'))
     const row = list.body.scores[0]
     const detail = (
-      await getJson(handle.url, apiPath(`/high-scores/${row.sessionId}`))
+      await getJson(handle.url, apiPath(`/high-scores/${row[0]}`))
     ).body
+    const replay = GameReplaySchema.parse(
+      (await getJson(handle.url, apiPath(`/games/${detail.gameId}/replays`)))
+        .body,
+    )
 
     const user = await createTestUser(handle, 'Grace')
     const response = await post(handle.url, apiPath('/game-sessions'), {
       userId: user.id,
-      gameId: detail.gameId,
+      gameId: replay.game.id,
     })
     assert.equal(response.status, 201)
     const session = PentixGameSessionSchema.parse(await response.json())
-    assert.equal(session.gameId, detail.gameId)
-    assert.notEqual(session.id, detail.sessionId)
-    assert.equal(detail.game.width, session.width)
-    assert.equal(detail.game.height, session.height)
+    assert.equal(session.gameId, replay.game.id)
+    for (const entry of replay.bestSessions) {
+      assert.notEqual(session.id, entry.sessionId)
+    }
+    assert.equal(replay.game.width, session.width)
+    assert.equal(replay.game.height, session.height)
     assert.equal(
-      detail.game.board,
+      replay.game.board,
       decodeBoardCells(session.width, session.height, session.cells)
         .rows.flat()
         .map((cell) => (cell.isOccupied ? '1' : '0'))
@@ -4075,8 +4233,7 @@ test('the detail returns at most the requested best-session count', async () => 
     const row = list.body.scores[0]
 
     const all = HighScoreDetailSchema.parse(
-      (await getJson(handle.url, apiPath(`/high-scores/${row.sessionId}`)))
-        .body,
+      (await getJson(handle.url, apiPath(`/high-scores/${row[0]}`))).body,
     )
     assert.equal(all.bestSessions.length, DEFAULT_BEST_SESSION_COUNT)
     const scored = all.bestSessions.map((entry) => entry.score)
@@ -4086,13 +4243,27 @@ test('the detail returns at most the requested best-session count', async () => 
       (
         await getJson(
           handle.url,
-          apiPath(`/high-scores/${row.sessionId}?bestSessionCount=3`),
+          apiPath(`/high-scores/${row[0]}?bestSessionCount=3`),
         )
       ).body,
     )
     assert.equal(limited.bestSessions.length, 3)
     assert.deepEqual(
       limited.bestSessions.map((entry) => entry.sessionId),
+      all.bestSessions.slice(0, 3).map((entry) => entry.sessionId),
+    )
+
+    const replay = GameReplaySchema.parse(
+      (
+        await getJson(
+          handle.url,
+          apiPath(`/games/${all.gameId}/replays?bestSessionCount=3`),
+        )
+      ).body,
+    )
+    assert.equal(replay.bestSessions.length, 3)
+    assert.deepEqual(
+      replay.bestSessions.map((entry) => entry.sessionId),
       all.bestSessions.slice(0, 3).map((entry) => entry.sessionId),
     )
   } finally {
@@ -4202,18 +4373,7 @@ test('the detail ranks best sessions by score, date, then session id', async () 
     assert.equal(detail.statistics.clearedLines, 1201)
     assert.equal(detail.statistics.blocks, 1202)
     assert.equal('pieceCounts' in detail.statistics, false)
-    assert.deepEqual(detail.game, {
-      id: gameA.id,
-      name: gameA.name,
-      width: gameA.board.width,
-      height: gameA.board.height,
-      board: '0'.repeat(gameA.board.width * gameA.board.height),
-      pieceIds: Buffer.from(gameA.pieceIds).toString('base64'),
-    })
-    assert.deepEqual(
-      [...Buffer.from(detail.game.pieceIds, 'base64')],
-      gameA.pieceIds,
-    )
+    assert.equal('game' in detail, false)
     assert.deepEqual(
       detail.bestSessions.map((entry) => entry.sessionId),
       [S3, S2, S1, S5],
@@ -4224,11 +4384,12 @@ test('the detail ranks best sessions by score, date, then session id', async () 
     )
     const firstSession = detail.bestSessions[0]
     assert.equal(firstSession.type, 'ai')
-    assert.equal(firstSession.level, 9)
-    assert.equal(firstSession.seedColumn, 7)
-    assert.deepEqual(firstSession.actions, ['LC'])
+    assert.equal(firstSession.score, 1200)
+    assert.equal(firstSession.clearedLines, 1201)
+    assert.equal(firstSession.blocks, 1202)
+    assert.equal(firstSession.name, 'Gamma')
     assert.equal('log' in firstSession, false)
-    assert.equal(firstSession.engineId, 'gamma')
+    assert.equal('actions' in firstSession, false)
 
     const limited = buildHighScoreDetail(lifecycle, highScores, S2, 3)
     assert.deepEqual(
@@ -4243,6 +4404,55 @@ test('the detail ranks best sessions by score, date, then session id', async () 
     )
 
     assert.equal(buildHighScoreDetail(lifecycle, highScores, uuidv7(), 9), undefined)
+
+    const replay = buildGameReplay(
+      lifecycle,
+      highScores,
+      gameA.id,
+      DEFAULT_BEST_SESSION_COUNT,
+    )
+    assert.deepEqual(replay.game, {
+      id: gameA.id,
+      name: gameA.name,
+      width: gameA.board.width,
+      height: gameA.board.height,
+      board: '0'.repeat(gameA.board.width * gameA.board.height),
+      pieceIds: Buffer.from(gameA.pieceIds).toString('base64'),
+    })
+    assert.deepEqual(
+      [...Buffer.from(replay.game.pieceIds, 'base64')],
+      gameA.pieceIds,
+    )
+    assert.deepEqual(
+      replay.bestSessions.map((entry) => entry.sessionId),
+      [S3, S2, S1, S5],
+    )
+    const firstReplaySession = replay.bestSessions[0]
+    assert.equal(firstReplaySession.type, 'ai')
+    assert.equal(firstReplaySession.level, 9)
+    assert.equal(firstReplaySession.seedColumn, 7)
+    assert.deepEqual(firstReplaySession.actions, ['LC'])
+    assert.equal(firstReplaySession.engineId, 'gamma')
+    assert.equal('log' in firstReplaySession, false)
+
+    const replayLimited = buildGameReplay(lifecycle, highScores, gameA.id, 3)
+    assert.deepEqual(
+      replayLimited.bestSessions.map((entry) => entry.sessionId),
+      [S3, S2, S1],
+    )
+
+    const replayOtherGame = buildGameReplay(
+      lifecycle,
+      highScores,
+      gameB.id,
+      9,
+    )
+    assert.deepEqual(
+      replayOtherGame.bestSessions.map((entry) => entry.sessionId),
+      [S4],
+    )
+
+    assert.equal(buildGameReplay(lifecycle, highScores, uuidv7(), 9), undefined)
   } finally {
     storage.close()
   }
@@ -4281,6 +4491,65 @@ test('the high-score detail rejects a bad id or count', async () => {
     assert.deepEqual(missing.body, {
       message: `High score session ${UNKNOWN_UUID_V7} was not found.`,
     })
+  } finally {
+    await handle.close()
+  }
+})
+test('the game replay rejects a bad id or count', async () => {
+  const handle = await startTestServer()
+
+  try {
+    const badId = await getJson(
+      handle.url,
+      apiPath('/games/not-a-uuid/replays'),
+    )
+    assert.equal(badId.status, 400)
+    assert.deepEqual(badId.body, {
+      message: 'Game id must be a UUIDv7 value.',
+    })
+
+    for (const count of ['0', '33', '1.5']) {
+      const response = await getJson(
+        handle.url,
+        apiPath(`/games/${UNKNOWN_UUID_V7}/replays?bestSessionCount=${count}`),
+      )
+      assert.equal(response.status, 400)
+      assert.deepEqual(response.body, {
+        message: 'High score session count must be an integer from 1 to 32.',
+      })
+    }
+
+    const missing = await getJson(
+      handle.url,
+      apiPath(`/games/${UNKNOWN_UUID_V7}/replays`),
+    )
+    assert.equal(missing.status, 404)
+    assert.deepEqual(missing.body, {
+      message: `PentixGame ${UNKNOWN_UUID_V7} was not found.`,
+    })
+  } finally {
+    await handle.close()
+  }
+})
+
+
+
+test('a stored game with no finished session answers an empty replay', async () => {
+  const handle = await startTestServer()
+
+  try {
+    const created = await post(handle.url, apiPath('/games'))
+    assert.equal(created.status, 201)
+    const game = PentixGameSchema.parse(await created.json())
+
+    const { status, body } = await getJson(
+      handle.url,
+      apiPath(`/games/${game.id}/replays`),
+    )
+    assert.equal(status, 200)
+    const replay = GameReplaySchema.parse(body)
+    assert.equal(replay.game.id, game.id)
+    assert.deepEqual(replay.bestSessions, [])
   } finally {
     await handle.close()
   }
@@ -4389,12 +4658,12 @@ test('a server start backfills an empty table from stored sessions', async () =>
     )
     assert.equal(status, 200)
     assert.equal(body.scores.length, 1)
-    assert.deepEqual(body.scores[0], {
-      sessionId: played.session.id,
-      name: 'Ada',
-      score: played.session.statistics.score,
-      achievedAt: achievedAtFromSessionId(played.session.id),
-    })
+    assert.deepEqual(body.scores[0], [
+      played.session.id,
+      'Ada',
+      played.session.statistics.score,
+      encodeTimestamp(Date.parse(achievedAtFromSessionId(played.session.id))),
+    ])
   } finally {
     await handle.close()
     reopened.close()
