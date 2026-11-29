@@ -9,6 +9,7 @@ import {
   encodeBoardCells,
   encodePieceIds,
   encodeTimestamp,
+  millisFromUtcDate,
   type PentixGame,
   type PentixGameSession,
 } from '../../../../packages/pentix-core/dist/index.js'
@@ -23,12 +24,14 @@ export type CompactHighScoreEntry = [string, string, number, string]
 
 /** Returns one list entry as its four positions, in a fixed order. */
 export function toCompactHighScore(view: HighScoreView): CompactHighScoreEntry {
-  return [
-    view.sessionId,
-    view.name,
-    view.score,
-    encodeTimestamp(Date.parse(view.achievedAt)),
-  ]
+  const milliseconds = millisFromUtcDate(view.achievedAt)
+  if (milliseconds === undefined) {
+    throw new Error(
+      `High score ${view.sessionId} holds a date outside the UTC date form.`,
+    )
+  }
+
+  return [view.sessionId, view.name, view.score, encodeTimestamp(milliseconds)]
 }
 
 /** Returns the compact body of one game. */

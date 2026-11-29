@@ -1,4 +1,5 @@
 /** Pentix game screen wiring the board, HUD, controls, settings, and game loop. */
+import { utcMillisNow } from '#pentix/core'
 import { useMemo, useReducer, useRef, useState } from 'react'
 
 import {
@@ -40,7 +41,7 @@ function defaultCreateId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
   }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+  return `${utcMillisNow().toString(36)}-${Math.random().toString(36).slice(2)}`
 }
 
 export function Game() {

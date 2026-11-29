@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync, backup } from 'node:sqlite'
+import { DateTime } from 'luxon'
 
+import { UTC_ZONE, utcInstantNow } from '../../../../packages/pentix-core/dist/index.js'
 import { StorageError } from './errors.js'
 
 /** The name suffix that every backup file carries. */
@@ -26,19 +28,12 @@ export interface StorageBackupResult {
 }
 
 /**
- * Formats a local date as `yyyyMMddHHmm`. The local clock decides every field,
- * so a name sort orders the backup files by their creation minute.
+ * Formats one instant as `yyyyMMddHHmm` in UTC. The UTC minute decides every
+ * field, so a name sort orders the backup files by their creation instant and a
+ * daylight-saving change never repeats a name.
  */
 export function formatBackupStamp(date: Date): string {
-  const pad = (value: number): string => String(value).padStart(2, '0')
-
-  return [
-    date.getFullYear(),
-    pad(date.getMonth() + 1),
-    pad(date.getDate()),
-    pad(date.getHours()),
-    pad(date.getMinutes()),
-  ].join('')
+  return DateTime.fromJSDate(date, { zone: UTC_ZONE }).toFormat('yyyyMMddHHmm')
 }
 
 /**
@@ -61,7 +56,7 @@ export async function createStorageBackup(
 
   const backupFile = path.join(
     backupDirectory,
-    `${formatBackupStamp(options.now ?? new Date())}${BACKUP_FILE_SUFFIX}`,
+    `${formatBackupStamp(options.now ?? utcInstantNow())}${BACKUP_FILE_SUFFIX}`,
   )
 
   if (existsSync(backupFile)) {

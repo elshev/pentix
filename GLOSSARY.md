@@ -212,8 +212,16 @@ Avoid: database path, storage file, db file.
 **Backup directory** (`backupDirectory`) — The folder that receives the backup files. The shipped app settings name `C:\db\Backups\pentix`, and `PENTIX_BACKUP_DIRECTORY` overrides that value.
 Avoid: dump folder, archive folder, export folder.
 
-**Storage backup** (`createStorageBackup`) — One consistent copy of the data file, written by `npm run backup:server` through the `node:sqlite` backup call. The command names the file `<yyyyMMddHHmm>-pentix.db` after the local minute, and it never replaces an existing file.
+**Storage backup** (`createStorageBackup`) — One consistent copy of the data file, written by `npm run backup:server` through the `node:sqlite` backup call. The command names the file `<yyyyMMddHHmm>-pentix.db` after the UTC minute of the run instant, and it never replaces an existing file. A name sort therefore orders the files by their creation instant.
 Avoid: dump, snapshot, export, database copy.
+
+## Time
+
+**UTC date string** (`UTC_DATE_PATTERN`) — The only date form that a stored row or an API body carries. It holds `24` characters in the form `YYYY-MM-DDTHH:mm:ss.sssZ`, for example `2026-11-29T10:00:00.000Z`. `utcDateFromMillis` and `utcDateFromInstant` write it, and `millisFromUtcDate` reads it. Every conversion passes the `utc` zone to `luxon` inside `packages/pentix-core/src/datetime.ts`. A native local-clock member is an ESLint error outside that module.
+Avoid: timestamp, ISO date, date string, locale date.
+
+**Local display date** (`formatLocalDateTime`) — The wall clock that the browser displays for one UTC date string. `apps/pentix-web/src/time/format.ts` reads the browser zone and locale and calls `formatUtcDateInZone`. A view calls the function at render, and a client value that crosses state or the network stays a UTC date string. A value outside the UTC date form reaches the view unchanged.
+Avoid: formatted date, display string, local time.
 
 ## Process artifacts
 

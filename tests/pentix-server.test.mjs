@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { promisify } from 'node:util'
 import { v7 as uuidv7 } from 'uuid'
 
 import { PentixGameLifecycle, startPentixServer } from '../apps/pentix-server/dist/server.js'
@@ -16,6 +18,7 @@ import {
   GameReplaySchema,
   HighScoreDetailSchema,
   HighScoreListSchema,
+  HighScoreSessionSummarySchema,
   PentixGameSchema,
   PentixGameSessionSchema,
   UserListSchema,
@@ -29,6 +32,11 @@ import { DEFAULT_BEST_SESSION_COUNT } from '../apps/pentix-server/dist/best-sess
 import { buildGameReplay } from '../apps/pentix-server/dist/game-replays.js'
 import { buildHighScoreDetail } from '../apps/pentix-server/dist/high-score-details.js'
 import { createInMemoryStorage } from '../apps/pentix-server/dist/storage/memory.js'
+import {
+  compareHighScoreEntries,
+  orderHighScoreEntries,
+} from '../apps/pentix-server/dist/storage/high-scores.js'
+import { toCompactHighScore } from '../apps/pentix-server/dist/api/compact-views.js'
 import {
   STORAGE_SCHEMA_VERSION,
   createSqliteStorage,
@@ -2888,9 +2896,74 @@ test('a broken settings file throws a named SettingsError', async () => {
   }
 })
 
-test('the backup stamp carries the local minute', () => {
-  assert.equal(formatBackupStamp(new Date(2026, 10, 28, 15, 30)), '202611281530')
-  assert.equal(formatBackupStamp(new Date(2026, 0, 5, 4, 7)), '202601050407')
+test('the backup stamp carries the UTC minute', () => {
+  assert.equal(
+    formatBackupStamp(new Date(Date.UTC(2026, 10, 28, 15, 30))),
+    '202611281530',
+  )
+  assert.equal(
+    formatBackupStamp(new Date(Date.UTC(2026, 0, 5, 4, 7))),
+    '202601050407',
+  )
+})
+
+test('a daylight-saving change does not repeat a backup name', () => {
+  // Both instants read 02:30 on the local clock of Europe/Berlin, one before
+  // the fall-back and one after it. The UTC minute keeps them apart.
+  const beforeFallBack = new Date(Date.UTC(2026, 9, 25, 0, 30))
+  const afterFallBack = new Date(Date.UTC(2026, 9, 25, 1, 30))
+
+  assert.equal(formatBackupStamp(beforeFallBack), '202610250030')
+  assert.equal(formatBackupStamp(afterFallBack), '202610250130')
+  assert.notEqual(
+    formatBackupStamp(beforeFallBack),
+    formatBackupStamp(afterFallBack),
+  )
+})
+
+/**
+ * Reads the backup stamp and the UTC date of one instant in a child process
+ * whose machine zone is `timeZone`. The parent process reads its zone once, so
+ * a child with its own environment is the only portable way.
+ */
+async function readStampInZone(timeZone) {
+  const backupModule = new URL(
+    '../apps/pentix-server/dist/storage/backup.js',
+    import.meta.url,
+  ).href
+  const coreModule = new URL(
+    '../packages/pentix-core/dist/index.js',
+    import.meta.url,
+  ).href
+  const script = `
+    import { formatBackupStamp } from ${JSON.stringify(backupModule)}
+    import { utcDateFromInstant } from ${JSON.stringify(coreModule)}
+    const instant = new Date(1795946400000)
+    console.log(JSON.stringify({
+      stamp: formatBackupStamp(instant),
+      date: utcDateFromInstant(instant),
+    }))
+  `
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ['--input-type=module', '--eval', script],
+    { env: { ...process.env, TZ: timeZone } },
+  )
+
+  return JSON.parse(stdout.trim())
+}
+
+test('the datetime helpers ignore the machine zone', async () => {
+  for (const timeZone of [
+    'Pacific/Kiritimati',
+    'America/New_York',
+    'Europe/Saratov',
+  ]) {
+    assert.deepEqual(await readStampInZone(timeZone), {
+      stamp: '202611291000',
+      date: '2026-11-29T10:00:00.000Z',
+    })
+  }
 })
 
 test('a storage backup copies the retained rows', async () => {
@@ -2918,7 +2991,7 @@ test('a storage backup copies the retained rows', async () => {
     storage.close()
   }
 
-  const now = new Date(2026, 10, 28, 15, 30)
+  const now = new Date(Date.UTC(2026, 10, 28, 15, 30))
   const result = await createStorageBackup({
     dataFile: temp.dataFile,
     backupDirectory,
@@ -2957,7 +3030,7 @@ test('a backup creates a missing backup directory', async () => {
     const { backupFile } = await createStorageBackup({
       dataFile: temp.dataFile,
       backupDirectory,
-      now: new Date(2026, 10, 28, 15, 30),
+      now: new Date(Date.UTC(2026, 10, 28, 15, 30)),
     })
 
     assert.equal(path.dirname(backupFile), backupDirectory)
@@ -2996,7 +3069,7 @@ test('a second backup in the same minute is refused', async () => {
     storage.close()
   }
 
-  const now = new Date(2026, 10, 28, 15, 30)
+  const now = new Date(Date.UTC(2026, 10, 28, 15, 30))
   const first = await createStorageBackup({
     dataFile: temp.dataFile,
     backupDirectory,
@@ -3038,7 +3111,7 @@ test('a backup reads a live write-ahead-logging store', async () => {
     const { backupFile } = await createStorageBackup({
       dataFile: temp.dataFile,
       backupDirectory,
-      now: new Date(2026, 10, 28, 15, 30),
+      now: new Date(Date.UTC(2026, 10, 28, 15, 30)),
     })
     const copy = createSqliteStorage({ dataFile: backupFile })
 
@@ -3134,6 +3207,106 @@ test('SQLite high scores round-trip in table order', async () => {
   } finally {
     reopened.close()
     await temp.cleanup()
+  }
+})
+
+test('the SQLite store rejects a stored date outside the UTC form', async () => {
+  const storedDates = [
+    '2026-11-28T10:15:00',
+    '2026-11-28T14:15:00.000+04:00',
+    '2026-11-28 10:15:00.000Z',
+  ]
+
+  for (const storedDate of storedDates) {
+    const temp = await createTempDataFile()
+    const entry = highScoreEntry({
+      sessionId: '018f0000-0000-7000-8000-0000000000aa',
+    })
+
+    const storage = createSqliteStorage({ dataFile: temp.dataFile })
+    try {
+      await storage.highScores.submit(entry, HIGH_SCORE_TABLE_SIZE)
+    } finally {
+      storage.close()
+    }
+
+    const raw = new DatabaseSync(temp.dataFile)
+    raw.prepare('UPDATE high_scores SET achieved_at = ?').run(storedDate)
+    raw.close()
+
+    const reopened = createSqliteStorage({ dataFile: temp.dataFile })
+    try {
+      await assert.rejects(
+        reopened.highScores.load(),
+        (error) =>
+          error instanceof StorageError &&
+          error.message.includes(entry.sessionId),
+        storedDate,
+      )
+    } finally {
+      reopened.close()
+      await temp.cleanup()
+    }
+  }
+})
+
+test('high-score rows order by instant across a date boundary', () => {
+  const earlier = highScoreEntry({
+    score: 100,
+    achievedAt: '2026-11-29T23:30:00.000Z',
+  })
+  const later = highScoreEntry({
+    score: 100,
+    achievedAt: '2026-11-30T00:30:00.000Z',
+  })
+
+  assert.equal(compareHighScoreEntries(earlier, later), -1)
+  assert.equal(compareHighScoreEntries(later, earlier), 1)
+  assert.deepEqual(
+    orderHighScoreEntries([later, earlier], 2).map((entry) => entry.sessionId),
+    [earlier.sessionId, later.sessionId],
+  )
+})
+
+test('a compact entry carries the millisecond count of its date', () => {
+  const view = {
+    sessionId: '018f0000-0000-7000-8000-0000000000bb',
+    name: 'Ada',
+    score: 1200,
+    achievedAt: FIXED_HIGH_SCORE_DATE,
+  }
+  const entry = toCompactHighScore(view)
+
+  assert.equal(entry.length, 4)
+  assert.equal(decodeTimestamp(entry[3]), Date.parse(FIXED_HIGH_SCORE_DATE))
+  assert.throws(
+    () => toCompactHighScore({ ...view, achievedAt: '2026-11-28T10:15:00' }),
+    /outside the UTC date form/,
+  )
+})
+
+test('a date outside the UTC form fails the published schema', () => {
+  const body = {
+    sessionId: uuidv7(),
+    userId: uuidv7(),
+    name: 'Ada',
+    type: 'human',
+    score: 100,
+    clearedLines: 1,
+    blocks: 2,
+    achievedAt: FIXED_HIGH_SCORE_DATE,
+  }
+
+  assert.equal(HighScoreSessionSummarySchema.safeParse(body).success, true)
+  for (const achievedAt of [
+    '2026-11-28T10:15:00',
+    '2026-11-28T14:15:00.000+04:00',
+  ]) {
+    assert.equal(
+      HighScoreSessionSummarySchema.safeParse({ ...body, achievedAt }).success,
+      false,
+      achievedAt,
+    )
   }
 })
 

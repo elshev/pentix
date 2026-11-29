@@ -20,6 +20,19 @@ export {
   MAX_TIMESTAMP_MILLISECONDS,
 } from './compact-values.js'
 export {
+  compareUtcDates,
+  formatUtcDateInZone,
+  isUtcDate,
+  millisFromUtcDate,
+  utcDateFromInstant,
+  utcDateFromMillis,
+  utcInstantNow,
+  utcMillisNow,
+  UTC_DATE_PATTERN,
+  UTC_ZONE,
+} from './datetime.js'
+export type { UtcDateFormatOptions } from './datetime.js'
+export {
   createPentixGame,
   createTetrisGame,
   ensurePentixGamePieceAtIndex,

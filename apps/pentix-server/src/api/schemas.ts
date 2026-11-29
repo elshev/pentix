@@ -3,6 +3,7 @@ import { z } from '@hono/zod-openapi'
 
 import {
   PIECE_CATALOG,
+  UTC_DATE_PATTERN,
   type ActivePieceState,
   type BoardCell,
   type BoardSnapshot,
@@ -124,6 +125,16 @@ const TimestampSchema = z
   .describe(
     'Base64 of the six big-endian bytes of the Unix millisecond count.',
   )
+
+/**
+ * A UTC date string: `YYYY-MM-DDTHH:mm:ss.sssZ`, the only date form that the
+ * store and the API carry.
+ */
+const UtcDateSchema = z
+  .string()
+  .regex(UTC_DATE_PATTERN, 'Achievement date must be a UTC date string.')
+  .openapi({ example: '2026-11-29T10:00:00.000Z' })
+  .describe('A UTC date string in the form YYYY-MM-DDTHH:mm:ss.sssZ.')
 
 /** One compact high-score entry: four positions, in a fixed order. */
 export const HighScoreEntrySchema = z
@@ -350,7 +361,7 @@ export const GameReplaySessionSchema = z
     score: z.number().int().nonnegative(),
     clearedLines: z.number().int().nonnegative(),
     blocks: z.number().int().nonnegative(),
-    achievedAt: z.string().min(1),
+    achievedAt: UtcDateSchema,
     actions: z
       .array(
         z
@@ -390,7 +401,7 @@ export const HighScoreSessionSummarySchema = z
     score: z.number().int().nonnegative(),
     clearedLines: z.number().int().nonnegative(),
     blocks: z.number().int().nonnegative(),
-    achievedAt: z.string().min(1),
+    achievedAt: UtcDateSchema,
   })
   .openapi('HighScoreSessionSummary') satisfies z.ZodType<BestSessionSummary>
 
@@ -399,7 +410,7 @@ export const HighScoreDetailSchema = z
     sessionId: UuidV7Schema,
     name: z.string().min(1),
     score: z.number().int().nonnegative(),
-    achievedAt: z.string().min(1),
+    achievedAt: UtcDateSchema,
     type: UserTypeSchema,
     gameId: UuidV7Schema,
     statistics: HighScoreDetailStatisticsSchema,

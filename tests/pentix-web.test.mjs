@@ -1,7 +1,7 @@
 ﻿import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { PIECE_CATALOG, demoEngineRegistry, delphi5DemoEngine, getPieceDefinitionById } from '#pentix/core'
+import { PIECE_CATALOG, demoEngineRegistry, delphi5DemoEngine, formatUtcDateInZone, getPieceDefinitionById } from '#pentix/core'
 
 import { buildRenderGrid, getActiveCells } from '../apps/pentix-web/src/engine/projection.ts'
 import {
@@ -21,6 +21,11 @@ import {
 } from '../apps/pentix-web/src/engine/demo.ts'
 import { getTickInterval } from '../apps/pentix-web/src/engine/gameLoop.ts'
 import { mapKeyToAction } from '../apps/pentix-web/src/engine/keyMap.ts'
+import {
+  DEFAULT_LOCAL_DATE_FORMAT,
+  browserTimeZone,
+  formatLocalDateTime,
+} from '../apps/pentix-web/src/time/format.ts'
 
 function createDeps(pieceIds = [0]) {
   let idCounter = 0
@@ -1881,4 +1886,51 @@ test('the main board names the player or the demo engine', () => {
   const swapped = reducer(demo, { type: 'swapBoard', boardId: random.id })
   assert.equal(mainBoardName(swapped), 'Random')
 })
+
+const DISPLAY_UTC_DATE = '2026-11-29T10:00:00.000Z'
+
+test('a UTC date displays in the browser zone', () => {
+  assert.equal(DEFAULT_LOCAL_DATE_FORMAT, 'yyyy-LL-dd HH:mm')
+  assert.equal(
+    formatLocalDateTime(DISPLAY_UTC_DATE),
+    formatUtcDateInZone(DISPLAY_UTC_DATE, {
+      timeZone: browserTimeZone(),
+      locale: navigator.language,
+      format: DEFAULT_LOCAL_DATE_FORMAT,
+    }),
+  )
+  assert.match(formatLocalDateTime(DISPLAY_UTC_DATE), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+})
+
+test('a named zone decides the displayed wall clock', () => {
+  assert.equal(
+    formatUtcDateInZone(DISPLAY_UTC_DATE, {
+      timeZone: 'Asia/Tokyo',
+      locale: 'en-GB',
+      format: 'yyyy-LL-dd HH:mm',
+    }),
+    '2026-11-29 19:00',
+  )
+  assert.equal(
+    formatUtcDateInZone(DISPLAY_UTC_DATE, {
+      timeZone: 'Europe/Saratov',
+      locale: 'en-GB',
+      format: 'yyyy-LL-dd HH:mm',
+    }),
+    '2026-11-29 14:00',
+  )
+})
+
+test('a value outside the UTC date form reaches the view unchanged', () => {
+  assert.equal(formatLocalDateTime('not-a-date'), 'not-a-date')
+  assert.equal(
+    formatLocalDateTime('2026-11-29T10:00:00'),
+    '2026-11-29T10:00:00',
+  )
+  assert.equal(
+    formatLocalDateTime('2026-11-29T14:00:00.000+04:00'),
+    '2026-11-29T14:00:00.000+04:00',
+  )
+})
+
 

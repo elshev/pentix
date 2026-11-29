@@ -1,3 +1,4 @@
+import { compareUtcDates } from '../../../../packages/pentix-core/dist/index.js'
 import type { HighScoreEntry } from './entities.js'
 
 /**
@@ -11,7 +12,7 @@ export function compareHighScoreEntries(
 ): number {
   return (
     b.score - a.score ||
-    (a.achievedAt < b.achievedAt ? -1 : a.achievedAt > b.achievedAt ? 1 : 0) ||
+    compareUtcDates(a.achievedAt, b.achievedAt) ||
     (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0)
   )
 }
