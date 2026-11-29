@@ -42,6 +42,7 @@ import {
   demoLandingRow,
   demoPieceCells,
   delphi5DemoEngine,
+  expandCompactDemoSessionLog,
   getDemoEngine,
   isDemoAction,
   randomDemoEngine,
@@ -2607,5 +2608,148 @@ test('a discarded settling code is not recorded', () => {
   assert.equal(dropped.log.pieces[0].actions, 'H')
   assert.equal(dropped.log.seedColumn, 0)
   assert.equal(dropped.log.level, resting.session.statistics.level)
+})
+
+// --- Compact demo log expansion ---------------------------------------------
+
+/** Plays one seeded demo game with a stub engine and the given plan. */
+function playedDemo(plan, seedColumn = 0) {
+  const game = createPentixGame({ id: 'compact-game', selectPieceId: () => 3 })
+  const session = createDemoSession({
+    id: 'compact-session',
+    userId: 'demo',
+    game,
+    level: DEFAULT_DEMO_STARTING_LEVEL,
+    seedColumn,
+  })
+
+  return playDemoSession({
+    engine: demoPlaybackEngine('stub', plan),
+    game,
+    session,
+  })
+}
+
+/** The compact form of a played log: one string per piece, no ticks. */
+function compactOf(played) {
+  return {
+    sessionId: played.log.sessionId,
+    userId: played.log.userId,
+    gameId: played.log.gameId,
+    level: played.log.level,
+    seedColumn: played.log.seedColumn,
+    pieces: played.log.pieces.map((piece) =>
+      piece.actions.replaceAll('T', ''),
+    ),
+  }
+}
+
+/** A compact log with the given action strings on a fresh game. */
+function expandCodes(pieces, seedColumn = 0) {
+  const game = createPentixGame({ id: 'compact-game', selectPieceId: () => 3 })
+
+  return expandCompactDemoSessionLog(
+    {
+      sessionId: 'compact-session',
+      userId: 'demo',
+      gameId: game.id,
+      level: DEFAULT_DEMO_STARTING_LEVEL,
+      seedColumn,
+      pieces,
+    },
+    game,
+  )
+}
+
+test('a compact action string gains one tick after each code', () => {
+  const expanded = expandCodes(['LC'])
+  const actions = expanded.pieces[0].actions
+
+  assert.equal(expanded.pieces.length, 1)
+  assert.equal(expanded.pieces[0].pieceId, 3)
+  assert.equal(actions[0], SESSION_ACTIONS.left)
+  assert.equal(actions[1], SESSION_ACTIONS.tick)
+  assert.equal(
+    actions[actions.indexOf(SESSION_ACTIONS.clockwise) + 1],
+    SESSION_ACTIONS.tick,
+  )
+  assert.match(actions, /^LTCTTT+$/)
+})
+
+test('a compact log keeps its opening level and seed column', () => {
+  const expanded = expandCodes([], 5)
+  const game = createPentixGame({ id: 'compact-game', selectPieceId: () => 3 })
+  const session = replayPentixGameSession(expanded, game)
+  const occupied = session.board.rows.flat().filter((cell) => cell.isOccupied)
+
+  assert.equal(expanded.level, DEFAULT_DEMO_STARTING_LEVEL)
+  assert.equal(expanded.seedColumn, 5)
+  assert.equal(expanded.sessionId, 'compact-session')
+  assert.equal(expanded.pieces.length, 0)
+  assert.equal(session.statistics.level, DEFAULT_DEMO_STARTING_LEVEL)
+  assert.equal(occupied.length, 1)
+  assert.deepEqual([occupied[0].row, occupied[0].column], [20, 5])
+})
+
+test('a hard drop keeps its side-step before the locking tick', () => {
+  const expanded = expandCodes(['HL'])
+
+  assert.equal(expanded.pieces.length, 1)
+  assert.equal(expanded.pieces[0].actions, 'HLT')
+})
+
+test('a piece that ticks alone gains a trailing tick run', () => {
+  const expanded = expandCodes(['L'])
+
+  assert.equal(expanded.pieces.length, 1)
+  assert.match(expanded.pieces[0].actions, /^LTT+$/)
+})
+
+test('an empty action string ticks until the piece settles', () => {
+  const expanded = expandCodes([''])
+
+  assert.equal(expanded.pieces.length, 1)
+  assert.match(expanded.pieces[0].actions, /^TT+$/)
+  assert.equal(
+    [...expanded.pieces[0].actions].every(
+      (code) => code === SESSION_ACTIONS.tick,
+    ),
+    true,
+  )
+})
+
+test('an unknown compact code is rejected', () => {
+  assert.throws(() => expandCodes(['HX']), /unknown compact demo action/)
+  assert.throws(() => expandCodes(['T']), /unknown compact demo action/)
+})
+
+test('the expanded compact log matches live playback', () => {
+  for (const plan of ['H', 'HL', 'LC', 'RRRRR', '']) {
+    const played = playedDemo(() => plan)
+    const expanded = expandCompactDemoSessionLog(compactOf(played), played.game)
+
+    assert.deepEqual(expanded.pieces, played.log.pieces)
+    assert.deepEqual(
+      replayPentixGameSession(expanded, played.game),
+      played.session,
+    )
+    assert.equal(expanded.level, DEFAULT_DEMO_STARTING_LEVEL)
+    assert.equal(expanded.seedColumn, 0)
+  }
+})
+
+test('a full delphi5 game expands to its own live log', () => {
+  const played = playedDemo((board, piece, position) =>
+    delphi5DemoEngine.plan(board, piece, position),
+  )
+  const expanded = expandCompactDemoSessionLog(compactOf(played), played.game)
+
+  assert.equal(played.session.status, 'game-over')
+  assert.equal(expanded.pieces.length, played.log.pieces.length)
+  assert.deepEqual(expanded.pieces, played.log.pieces)
+  assert.deepEqual(
+    replayPentixGameSession(expanded, played.game),
+    played.session,
+  )
 })
 

@@ -31,11 +31,13 @@ export type {
   PentixGameSession,
 } from './session.js'
 export {
+  expandCompactDemoSessionLog,
   replayPentixGameSession,
   SESSION_ACTION_CODES,
   SESSION_ACTIONS,
 } from './session-log.js'
 export type {
+  CompactSessionActionLog,
   PieceActionLog,
   SessionAction,
   SessionActionLog,

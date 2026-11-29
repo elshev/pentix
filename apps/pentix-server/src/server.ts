@@ -375,7 +375,9 @@ export class PentixGameLifecycle {
     }))
 
     const lastPiece = pieces[pieces.length - 1]
-    if (lastPiece === undefined || lastPiece.pieceId !== pieceId) {
+    // One entry per played piece, so an entry index aligns with the active
+    // piece index even when two pieces in a row carry the same id.
+    if (lastPiece === undefined || pieces.length <= session.nextPieceIndex - 1) {
       pieces.push({ pieceId, actions: action })
     } else {
       lastPiece.actions += action

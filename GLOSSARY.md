@@ -37,6 +37,12 @@ Avoid: best score, leaderboard row.
 **High-score detail** (`HighScoreDetail`) — One high-score row with its session `statistics`, its stored game in compact form, and the best finished sessions of that game. `GET /v1/high-scores/{sessionId}` returns it. `game.board` is one row-major `0`/`1` line, `game.pieceIds` is base64 with one byte per id, and each best-session entry carries `type` and an `actions` array aligned with `game.pieceIds`. The list orders by score descending, then `achievedAt`, then the session id.
 Avoid: score card, score page, row expansion.
 
+**Compact game row** (`games`) — One `games` row of the SQLite store. It holds `id`, `name`, `width`, and `height`. It also holds one row-major `0`/`1` board line and both piece id lists as base64 bytes, with one byte per id. The board line holds occupancy only, so a reloaded occupied cell carries no piece key.
+Avoid: JSON game row, board blob, piece snapshot.
+
+**Compact session row** (`game_sessions`) — One `game_sessions` row of the SQLite store: `id`, `user_id`, `game_id`, the optional opening `level`, the optional demo `seed_column`, and one `actions` field. The field holds one action string per played piece, joined by `|`. A demo row holds no `T` code, and the loader reads the piece ids from the joined game row.
+Avoid: pieces column, JSON session row, action list.
+
 **Game session engine** (`GameSessionEngine`) — The stateless shared engine that provides `move`, `rotate`, `tick`, and `drop`. It returns new values and never mutates its inputs.
 Avoid: gameplay engine, game engine, server engine.
 

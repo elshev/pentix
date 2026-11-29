@@ -3,16 +3,20 @@ import path from 'node:path'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 
 import {
+  SESSION_ACTIONS,
   SESSION_ACTION_CODES,
-  type BoardCell,
-  type BoardSnapshot,
+  expandCompactDemoSessionLog,
   type PentixGame,
-  type PieceActionLog,
-  type PieceKey,
   type SessionActionLog,
   type User,
   type UserType,
 } from '../../../../packages/pentix-core/dist/index.js'
+import {
+  decodeBoardLine,
+  decodePieceIds,
+  encodeBoardLine,
+  encodePieceIds,
+} from '../compact-game.js'
 import type {
   GameCollection,
   GameSessionCollection,
@@ -49,6 +53,13 @@ export interface SqliteStorage extends PentixStorage {
   pragmas(): SqliteStoragePragmas
 }
 
+/**
+ * The schema version this build writes. A file below this version loses its
+ * game, session, and high-score rows on the first open, because the previous
+ * columns hold JSON that the compact tables cannot accept.
+ */
+export const STORAGE_SCHEMA_VERSION = 2
+
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -60,6 +71,8 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS games (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  width INTEGER NOT NULL,
+  height INTEGER NOT NULL,
   board TEXT NOT NULL,
   available_piece_ids TEXT NOT NULL,
   piece_ids TEXT NOT NULL
@@ -71,7 +84,7 @@ CREATE TABLE IF NOT EXISTS game_sessions (
   game_id TEXT NOT NULL,
   level INTEGER,
   seed_column INTEGER,
-  pieces TEXT NOT NULL
+  actions TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS high_scores (
@@ -85,6 +98,13 @@ CREATE TABLE IF NOT EXISTS high_scores (
 
 CREATE INDEX IF NOT EXISTS high_scores_rank
   ON high_scores (user_type, score DESC, achieved_at ASC, session_id ASC);
+`
+
+/** Drops the tables whose earlier shapes this build cannot read. */
+const RESET_TABLES_SQL = `
+DROP TABLE IF EXISTS games;
+DROP TABLE IF EXISTS game_sessions;
+DROP TABLE IF EXISTS high_scores;
 `
 
 /** A column that a database written by an earlier version does not yet hold. */
@@ -102,14 +122,6 @@ const USER_MIGRATION_COLUMNS: readonly MissingColumn[] = [
   { name: 'engine_id', sql: 'ALTER TABLE users ADD COLUMN engine_id TEXT' },
 ]
 
-const GAME_SESSION_MIGRATION_COLUMNS: readonly MissingColumn[] = [
-  { name: 'level', sql: 'ALTER TABLE game_sessions ADD COLUMN level INTEGER' },
-  {
-    name: 'seed_column',
-    sql: 'ALTER TABLE game_sessions ADD COLUMN seed_column INTEGER',
-  },
-]
-
 interface UserRow {
   readonly id: string
   readonly name: string
@@ -120,18 +132,28 @@ interface UserRow {
 interface GameRow {
   readonly id: string
   readonly name: string
+  readonly width: number
+  readonly height: number
   readonly board: string
   readonly available_piece_ids: string
   readonly piece_ids: string
 }
 
+/** One session row with the columns of its game from the load join. */
 interface GameSessionRow {
   readonly id: string
   readonly user_id: string
   readonly game_id: string
   readonly level: number | null
   readonly seed_column: number | null
-  readonly pieces: string
+  readonly actions: string
+  readonly game_row_id: string | null
+  readonly game_name: string | null
+  readonly game_width: number | null
+  readonly game_height: number | null
+  readonly game_board: string | null
+  readonly game_available_piece_ids: string | null
+  readonly game_piece_ids: string | null
 }
 
 interface HighScoreRow {
@@ -186,7 +208,6 @@ function addMissingColumns(
  */
 function migrateSchema(database: DatabaseSync): void {
   addMissingColumns(database, 'users', USER_MIGRATION_COLUMNS)
-  addMissingColumns(database, 'game_sessions', GAME_SESSION_MIGRATION_COLUMNS)
 }
 
 /**
@@ -229,9 +250,36 @@ function configureWriteAheadLogging(
   }
 }
 
+/** Reads `PRAGMA user_version`, or `0` for a file that never wrote one. */
+function readSchemaVersion(database: DatabaseSync): number {
+  const row = database.prepare('PRAGMA user_version').get() as unknown as
+    | { readonly user_version?: unknown }
+    | undefined
+  const version = row?.user_version
+
+  return typeof version === 'number' ? version : 0
+}
+
 /**
- * Opens the SQLite file and creates the table set, failing fast with a
- * `StorageError` when the file exists but is not a readable SQLite database.
+ * Brings the file to the current schema. A version below the current one drops
+ * the game, session, and high-score tables before they are created, so those
+ * collections start empty. User rows survive, and the user column migration
+ * still runs.
+ */
+function prepareSchema(database: DatabaseSync): void {
+  if (readSchemaVersion(database) < STORAGE_SCHEMA_VERSION) {
+    database.exec(RESET_TABLES_SQL)
+  }
+
+  database.exec(SCHEMA_SQL)
+  migrateSchema(database)
+  database.exec(`PRAGMA user_version = ${STORAGE_SCHEMA_VERSION}`)
+}
+
+/**
+ * Opens the SQLite file with write-ahead logging, then brings the schema to the
+ * current version. A file that exists but is not a readable SQLite database
+ * fails fast with a `StorageError`.
  */
 function openDatabase(dataFile: string): DatabaseSync {
   const dataDirectory = path.dirname(dataFile)
@@ -258,8 +306,7 @@ function openDatabase(dataFile: string): DatabaseSync {
   try {
     assertDatabaseIsReadable(database, dataFile)
     configureWriteAheadLogging(database, dataFile)
-    database.exec(SCHEMA_SQL)
-    migrateSchema(database)
+    prepareSchema(database)
   } catch (error) {
     database.close()
     if (error instanceof StorageError) {
@@ -300,107 +347,6 @@ function assertDatabaseIsReadable(
   }
 }
 
-function decodeJson(value: string, label: string): unknown {
-  try {
-    return JSON.parse(value) as unknown
-  } catch (error) {
-    throw new StorageError(
-      `Pentix storage contains invalid JSON in ${label}.`,
-      error,
-    )
-  }
-}
-
-function decodeObject<T extends object>(value: string, label: string): T {
-  const decoded = decodeJson(value, label)
-  if (
-    typeof decoded !== 'object' ||
-    decoded === null ||
-    Array.isArray(decoded)
-  ) {
-    throw new StorageError(`Pentix storage contains an invalid ${label}.`)
-  }
-
-  return decoded as T
-}
-
-function decodeNumberArray(value: string, label: string): readonly number[] {
-  const decoded = decodeJson(value, label)
-  if (
-    !Array.isArray(decoded) ||
-    !decoded.every((item) => typeof item === 'number')
-  ) {
-    throw new StorageError(`Pentix storage contains an invalid ${label}.`)
-  }
-
-  return Object.freeze(decoded as number[])
-}
-
-function readBoardCell(cell: unknown, label: string): BoardCell {
-  if (typeof cell !== 'object' || cell === null || Array.isArray(cell)) {
-    throw new StorageError(`Pentix storage contains an invalid ${label}.`)
-  }
-
-  const record = cell as {
-    readonly row?: unknown
-    readonly column?: unknown
-    readonly isOccupied?: unknown
-    readonly pieceKey?: unknown
-  }
-
-  if (
-    !Number.isInteger(record.row) ||
-    !Number.isInteger(record.column) ||
-    typeof record.isOccupied !== 'boolean'
-  ) {
-    throw new StorageError(`Pentix storage contains an invalid ${label}.`)
-  }
-
-  const pieceKey =
-    typeof record.pieceKey === 'string'
-      ? (record.pieceKey as PieceKey)
-      : undefined
-
-  return Object.freeze({
-    row: record.row as number,
-    column: record.column as number,
-    isOccupied: record.isOccupied,
-    // Rebuild the optional cell field so a round trip preserves the snapshot
-    // shape even though JSON drops `undefined` properties.
-    pieceKey: record.isOccupied ? pieceKey : undefined,
-  })
-}
-
-function decodeBoard(value: string, label: string): BoardSnapshot {
-  const decoded = decodeObject<{
-    readonly width?: unknown
-    readonly height?: unknown
-    readonly rows?: unknown
-  }>(value, label)
-
-  if (
-    !Number.isInteger(decoded.width) ||
-    !Number.isInteger(decoded.height) ||
-    !Array.isArray(decoded.rows)
-  ) {
-    throw new StorageError(`Pentix storage contains an invalid ${label}.`)
-  }
-
-  const rows = decoded.rows.map((row) => {
-    if (!Array.isArray(row)) {
-      throw new StorageError(`Pentix storage contains an invalid ${label}.`)
-    }
-
-    return Object.freeze(row.map((cell) => readBoardCell(cell, label)))
-  })
-
-  return Object.freeze({
-    width: decoded.width as number,
-    height: decoded.height as number,
-    rows: Object.freeze(rows),
-  })
-}
-
 function readUserType(value: unknown): UserType {
   if (value !== 'human' && value !== 'ai') {
     throw new StorageError('Pentix storage contains an invalid user type.')
@@ -426,41 +372,49 @@ function readUserRow(row: UserRow): User {
 function readGameRow(row: GameRow): PentixGame {
   const label = `game ${row.id}`
 
-  return Object.freeze({
-    id: row.id,
-    name: row.name,
-    board: decodeBoard(row.board, `${label} board`),
-    availablePieceIds: decodeNumberArray(
-      row.available_piece_ids,
-      `${label} available piece ids`,
-    ),
-    pieceIds: decodeNumberArray(row.piece_ids, `${label} piece ids`),
-  })
+  try {
+    return Object.freeze({
+      id: row.id,
+      name: row.name,
+      board: decodeBoardLine(row.width, row.height, row.board),
+      availablePieceIds: decodePieceIds(row.available_piece_ids),
+      pieceIds: decodePieceIds(row.piece_ids),
+    })
+  } catch (error) {
+    throw new StorageError(
+      `Pentix storage contains an invalid ${label}: ${describeError(error)}`,
+      error,
+    )
+  }
 }
 
 const SESSION_ACTION_SET: ReadonlySet<string> = new Set(SESSION_ACTION_CODES)
 
-function readPieceLog(value: unknown, label: string): PieceActionLog {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    throw new StorageError(`Pentix storage contains an invalid ${label}.`)
+/** The codes a stored demo action string may hold: every code except `T`. */
+const DEMO_ACTION_SET: ReadonlySet<string> = new Set(
+  SESSION_ACTION_CODES.filter((code) => code !== SESSION_ACTIONS.tick),
+)
+
+/** Splits the `|`-separated action field into one string per piece entry. */
+function readActionSegments(value: string): readonly string[] {
+  return value.length === 0 ? [] : value.split('|')
+}
+
+/** Rejects a code that the log kind does not allow. */
+function assertActionCodes(
+  segments: readonly string[],
+  codes: ReadonlySet<string>,
+  label: string,
+): void {
+  for (const segment of segments) {
+    for (const code of segment) {
+      if (!codes.has(code)) {
+        throw new StorageError(
+          `Pentix storage contains an invalid ${label} action "${code}".`,
+        )
+      }
+    }
   }
-
-  const record = value as { readonly pieceId?: unknown; readonly actions?: unknown }
-  const pieceId = record.pieceId
-  const actions = record.actions
-
-  if (
-    !Number.isInteger(pieceId) ||
-    typeof actions !== 'string' ||
-    ![...actions].every((action) => SESSION_ACTION_SET.has(action))
-  ) {
-    throw new StorageError(`Pentix storage contains an invalid ${label}.`)
-  }
-
-  return Object.freeze({
-    pieceId: pieceId as number,
-    actions,
-  })
 }
 
 /** Reads an optional integer column, rejecting a value of the wrong kind. */
@@ -479,24 +433,76 @@ function readOptionalInteger(
   return value
 }
 
-function readSessionLog(row: GameSessionRow): SessionActionLog {
-  const label = `game session ${row.id}`
-  const decoded = decodeJson(row.pieces, `${label} pieces`)
-  if (!Array.isArray(decoded)) {
-    throw new StorageError(`Pentix storage contains an invalid ${label} pieces.`)
+/** Rebuilds the game of one session row from the load join. */
+function readSessionGame(row: GameSessionRow): PentixGame {
+  if (
+    row.game_row_id === null ||
+    row.game_name === null ||
+    row.game_width === null ||
+    row.game_height === null ||
+    row.game_board === null ||
+    row.game_available_piece_ids === null ||
+    row.game_piece_ids === null
+  ) {
+    throw new StorageError(
+      `Pentix storage contains game session ${row.id} whose game ${row.game_id} is missing.`,
+    )
   }
 
+  return readGameRow({
+    id: row.game_row_id,
+    name: row.game_name,
+    width: row.game_width,
+    height: row.game_height,
+    board: row.game_board,
+    available_piece_ids: row.game_available_piece_ids,
+    piece_ids: row.game_piece_ids,
+  })
+}
+
+/**
+ * Reads one session row. A demo row expands its action strings into the full
+ * tick log that live playback recorded. A human row keeps its recorded codes
+ * and takes each piece id from the game sequence.
+ */
+function readSessionLog(row: GameSessionRow): SessionActionLog {
+  const label = `game session ${row.id}`
   const level = readOptionalInteger(row.level, `${label} level`)
   const seedColumn = readOptionalInteger(row.seed_column, `${label} seed column`)
+  const segments = readActionSegments(row.actions)
+  const demo = level !== undefined || seedColumn !== undefined
+
+  assertActionCodes(segments, demo ? DEMO_ACTION_SET : SESSION_ACTION_SET, label)
+
+  const game = readSessionGame(row)
+  if (segments.length > game.pieceIds.length) {
+    throw new StorageError(
+      `Pentix storage contains an invalid ${label}: ${segments.length} action strings for ${game.pieceIds.length} game piece ids.`,
+    )
+  }
+
+  if (demo) {
+    return expandCompactDemoSessionLog(
+      {
+        sessionId: row.id,
+        userId: row.user_id,
+        gameId: row.game_id,
+        ...(level === undefined ? {} : { level }),
+        ...(seedColumn === undefined ? {} : { seedColumn }),
+        pieces: segments,
+      },
+      game,
+    )
+  }
 
   return Object.freeze({
     sessionId: row.id,
     userId: row.user_id,
     gameId: row.game_id,
-    ...(level === undefined ? {} : { level }),
-    ...(seedColumn === undefined ? {} : { seedColumn }),
     pieces: Object.freeze(
-      decoded.map((piece) => readPieceLog(piece, `${label} piece`)),
+      segments.map((actions, index) =>
+        Object.freeze({ pieceId: game.pieceIds[index], actions }),
+      ),
     ),
   })
 }
@@ -546,7 +552,8 @@ function inTransaction<T>(database: DatabaseSync, action: () => T): T {
 
 /**
  * Durable storage backed by a single SQLite file. Users, games, and sessions
- * live in separate tables. A game's piece sequence is one ordered JSON field.
+ * live in separate tables. A game's board is one `0`/`1` line, its piece ids
+ * are base64 bytes, and a session's actions are one `|`-separated field.
  */
 export function createSqliteStorage(
   options: SqliteStorageOptions,
@@ -573,9 +580,11 @@ function writeGameRow(statement: StatementSync, game: PentixGame): void {
   statement.run(
     game.id,
     game.name,
-    JSON.stringify(game.board),
-    JSON.stringify(game.availablePieceIds),
-    JSON.stringify(game.pieceIds),
+    game.board.width,
+    game.board.height,
+    encodeBoardLine(game.board),
+    encodePieceIds(game.availablePieceIds),
+    encodePieceIds(game.pieceIds),
   )
 }
 
@@ -583,14 +592,25 @@ function writeUserRow(statement: StatementSync, user: User): void {
   statement.run(user.id, user.name, user.type, user.engineId ?? null)
 }
 
+/**
+ * Writes one session log as one `|`-separated action field. A log entry holds
+ * one played piece, so the entry index aligns with the game piece sequence. A
+ * demo log loses every tick, because the loader rebuilds them. A human log
+ * keeps every recorded code.
+ */
 function writeSessionLog(statement: StatementSync, log: SessionActionLog): void {
+  const demo = log.level !== undefined || log.seedColumn !== undefined
+  const actions = log.pieces.map((piece) =>
+    demo ? piece.actions.replaceAll(SESSION_ACTIONS.tick, '') : piece.actions,
+  )
+
   statement.run(
     log.sessionId,
     log.userId,
     log.gameId,
     log.level ?? null,
     log.seedColumn ?? null,
-    JSON.stringify(log.pieces),
+    actions.join('|'),
   )
 }
 
@@ -625,33 +645,43 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
   )
 
   const selectGames = database.prepare(
-    'SELECT id, name, board, available_piece_ids, piece_ids FROM games ORDER BY rowid',
+    'SELECT id, name, width, height, board, available_piece_ids, piece_ids FROM games ORDER BY rowid',
   )
   const selectGameById = database.prepare(
-    'SELECT id, name, board, available_piece_ids, piece_ids FROM games WHERE id = ?',
+    'SELECT id, name, width, height, board, available_piece_ids, piece_ids FROM games WHERE id = ?',
   )
   const upsertGame = database.prepare(
-    `INSERT INTO games (id, name, board, available_piece_ids, piece_ids)
-     VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO games (id, name, width, height, board, available_piece_ids, piece_ids)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name,
+       width = excluded.width,
+       height = excluded.height,
        board = excluded.board,
        available_piece_ids = excluded.available_piece_ids,
        piece_ids = excluded.piece_ids`,
   )
 
   const selectSessions = database.prepare(
-    'SELECT id, user_id, game_id, level, seed_column, pieces FROM game_sessions ORDER BY rowid',
+    `SELECT s.id, s.user_id, s.game_id, s.level, s.seed_column, s.actions,
+            g.id AS game_row_id, g.name AS game_name,
+            g.width AS game_width, g.height AS game_height,
+            g.board AS game_board,
+            g.available_piece_ids AS game_available_piece_ids,
+            g.piece_ids AS game_piece_ids
+       FROM game_sessions AS s
+       LEFT JOIN games AS g ON g.id = s.game_id
+      ORDER BY s.rowid`,
   )
   const upsertSession = database.prepare(
-    `INSERT INTO game_sessions (id, user_id, game_id, level, seed_column, pieces)
+    `INSERT INTO game_sessions (id, user_id, game_id, level, seed_column, actions)
      VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        user_id = excluded.user_id,
        game_id = excluded.game_id,
        level = excluded.level,
        seed_column = excluded.seed_column,
-       pieces = excluded.pieces`,
+       actions = excluded.actions`,
   )
 
   const selectHighScores = database.prepare(
