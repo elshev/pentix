@@ -21,10 +21,13 @@ import type {
 import {
   DEFAULT_BEST_SESSION_COUNT,
   MAX_BEST_SESSION_COUNT,
-  type HighScoreDetail,
-  type HighScoreDetailStatistics,
-  type HighScoreGameView,
-  type HighScoreSessionSummary,
+  type BestSessionSummary,
+  type ReplaySession,
+} from '../best-sessions.js'
+import type { GameReplay, GameReplayGameView } from '../game-replays.js'
+import type {
+  HighScoreDetail,
+  HighScoreDetailStatistics,
 } from '../high-score-details.js'
 
 const UUID_V7_PATTERN =
@@ -110,14 +113,25 @@ export const HighScoreQuerySchema = z
   })
   .openapi('HighScoreQuery')
 
+/**
+ * A compact achievement date: base64 of the six big-endian bytes of a Unix
+ * millisecond count. The value holds eight characters.
+ */
+const TimestampSchema = z
+  .string()
+  .regex(BASE64_PATTERN, 'Achievement date must be a base64 timestamp.')
+  .openapi({ example: 'AaImv0kA' })
+  .describe(
+    'Base64 of the six big-endian bytes of the Unix millisecond count.',
+  )
+
+/** One compact high-score entry: four positions, in a fixed order. */
 export const HighScoreEntrySchema = z
-  .object({
-    sessionId: UuidV7Schema,
-    name: z.string().min(1),
-    score: z.number().int().nonnegative(),
-    achievedAt: z.string().min(1),
-  })
+  .tuple([UuidV7Schema, z.string().min(1), z.number().int().nonnegative(), TimestampSchema])
   .openapi('HighScoreEntry')
+  .describe(
+    'Four positions: session id, name, score, and achievement date.',
+  )
 
 export const HighScoreListSchema = z
   .object({
@@ -126,15 +140,16 @@ export const HighScoreListSchema = z
   })
   .openapi('HighScoreList')
 
-const HIGH_SCORE_SESSION_COUNT_MESSAGE = `High score session count must be an integer from 1 to ${MAX_BEST_SESSION_COUNT}.`
+const BEST_SESSION_COUNT_MESSAGE = `High score session count must be an integer from 1 to ${MAX_BEST_SESSION_COUNT}.`
 
-export const HighScoreDetailQuerySchema = z
+/** The `bestSessionCount` query parameter of the two best-session reads. */
+export const BestSessionCountQuerySchema = z
   .object({
     bestSessionCount: z.coerce
-      .number({ error: HIGH_SCORE_SESSION_COUNT_MESSAGE })
-      .int(HIGH_SCORE_SESSION_COUNT_MESSAGE)
-      .min(1, HIGH_SCORE_SESSION_COUNT_MESSAGE)
-      .max(MAX_BEST_SESSION_COUNT, HIGH_SCORE_SESSION_COUNT_MESSAGE)
+      .number({ error: BEST_SESSION_COUNT_MESSAGE })
+      .int(BEST_SESSION_COUNT_MESSAGE)
+      .min(1, BEST_SESSION_COUNT_MESSAGE)
+      .max(MAX_BEST_SESSION_COUNT, BEST_SESSION_COUNT_MESSAGE)
       .default(DEFAULT_BEST_SESSION_COUNT)
       .openapi({
         param: {
@@ -145,7 +160,7 @@ export const HighScoreDetailQuerySchema = z
         },
       }),
   })
-  .openapi('HighScoreDetailQuery')
+  .openapi('BestSessionCountQuery')
 
 /** Path parameters for one high-score detail request. */
 export const HighScoreDetailParamsSchema = z
@@ -219,6 +234,19 @@ export const CompactPentixGameSchema = z
 /** The documented game body. It carries the compact fields, not a snapshot. */
 export const PentixGameSchema = CompactPentixGameSchema
 
+/** Path parameters for one game replay request. */
+export const GameReplayParamsSchema = z
+  .object({
+    gameId: z
+      .string()
+      .regex(UUID_V7_PATTERN, 'Game id must be a UUIDv7 value.')
+      .openapi({
+        param: { name: 'gameId', in: 'path' },
+        example: UUID_V7_EXAMPLE,
+      }),
+  })
+  .openapi('GameReplayParams')
+
 export const GameSessionStatusSchema = z
   .enum(['active', 'game-over'])
   .openapi('GameSessionStatus')
@@ -290,19 +318,9 @@ export const CompactPentixGameSessionSchema = z
 /** The documented session body. It carries the compact fields, not a snapshot. */
 export const PentixGameSessionSchema = CompactPentixGameSessionSchema
 
-const HIGH_SCORE_ACTION_PATTERN = /^[TLRCAH]*$/u
+const SESSION_ACTION_PATTERN = /^[TLRCAH]*$/u
 
-export const HighScoreDetailStatisticsSchema = z
-  .object({
-    score: z.number().int(),
-    level: z.number().int(),
-    clearedLines: z.number().int(),
-    blocks: z.number().int(),
-    actions: GameSessionActionCountsSchema,
-  })
-  .openapi('HighScoreDetailStatistics') satisfies z.ZodType<HighScoreDetailStatistics>
-
-export const HighScoreGameSchema = z
+export const GameReplayGameSchema = z
   .object({
     id: UuidV7Schema,
     name: z.string(),
@@ -315,9 +333,9 @@ export const HighScoreGameSchema = z
       .string()
       .regex(BASE64_PATTERN, 'Piece ids must be a base64 string.'),
   })
-  .openapi('HighScoreGame') satisfies z.ZodType<HighScoreGameView>
+  .openapi('GameReplayGame') satisfies z.ZodType<GameReplayGameView>
 
-export const HighScoreSessionSummarySchema = z
+export const GameReplaySessionSchema = z
   .object({
     sessionId: UuidV7Schema,
     userId: UuidV7Schema,
@@ -338,13 +356,43 @@ export const HighScoreSessionSummarySchema = z
         z
           .string()
           .regex(
-            HIGH_SCORE_ACTION_PATTERN,
+            SESSION_ACTION_PATTERN,
             'Actions must use T, L, R, C, A, or H.',
           ),
       )
       .readonly(),
   })
-  .openapi('HighScoreSessionSummary') satisfies z.ZodType<HighScoreSessionSummary>
+  .openapi('GameReplaySession') satisfies z.ZodType<ReplaySession>
+
+export const GameReplaySchema = z
+  .object({
+    game: GameReplayGameSchema,
+    bestSessions: z.array(GameReplaySessionSchema).readonly(),
+  })
+  .openapi('GameReplay') satisfies z.ZodType<GameReplay>
+
+export const HighScoreDetailStatisticsSchema = z
+  .object({
+    score: z.number().int(),
+    level: z.number().int(),
+    clearedLines: z.number().int(),
+    blocks: z.number().int(),
+    actions: GameSessionActionCountsSchema,
+  })
+  .openapi('HighScoreDetailStatistics') satisfies z.ZodType<HighScoreDetailStatistics>
+
+export const HighScoreSessionSummarySchema = z
+  .object({
+    sessionId: UuidV7Schema,
+    userId: UuidV7Schema,
+    name: z.string().min(1),
+    type: UserTypeSchema,
+    score: z.number().int().nonnegative(),
+    clearedLines: z.number().int().nonnegative(),
+    blocks: z.number().int().nonnegative(),
+    achievedAt: z.string().min(1),
+  })
+  .openapi('HighScoreSessionSummary') satisfies z.ZodType<BestSessionSummary>
 
 export const HighScoreDetailSchema = z
   .object({
@@ -355,7 +403,6 @@ export const HighScoreDetailSchema = z
     type: UserTypeSchema,
     gameId: UuidV7Schema,
     statistics: HighScoreDetailStatisticsSchema,
-    game: HighScoreGameSchema,
     bestSessions: z.array(HighScoreSessionSummarySchema).readonly(),
   })
   .openapi('HighScoreDetail') satisfies z.ZodType<HighScoreDetail>

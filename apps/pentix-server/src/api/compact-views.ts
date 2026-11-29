@@ -8,13 +8,28 @@
 import {
   encodeBoardCells,
   encodePieceIds,
+  encodeTimestamp,
   type PentixGame,
   type PentixGameSession,
 } from '../../../../packages/pentix-core/dist/index.js'
+import type { HighScoreView } from '../high-scores.js'
 import type {
   CompactPentixGame,
   CompactPentixGameSession,
 } from './schemas.js'
+
+/** One compact high-score entry: session id, name, score, achievement date. */
+export type CompactHighScoreEntry = [string, string, number, string]
+
+/** Returns one list entry as its four positions, in a fixed order. */
+export function toCompactHighScore(view: HighScoreView): CompactHighScoreEntry {
+  return [
+    view.sessionId,
+    view.name,
+    view.score,
+    encodeTimestamp(Date.parse(view.achievedAt)),
+  ]
+}
 
 /** Returns the compact body of one game. */
 export function toCompactGame(game: PentixGame): CompactPentixGame {

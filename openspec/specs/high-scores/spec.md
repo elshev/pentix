@@ -158,9 +158,13 @@ the rows and SHALL NOT rewrite them.
 `GET /v1/high-scores` SHALL require a `type` query parameter with the value
 `ai` or `human`. It SHALL return `200 OK` with an object that carries `type`
 and `scores`. `scores` SHALL be an array in table order, and each entry SHALL
-carry `sessionId`, `name`, `score`, and `achievedAt`. The array SHALL be empty
-when the table holds no row for that type. A missing `type` value, a repeated
-`type` value, or another value SHALL return `400 Bad Request` with the message
+be one array of four positions and SHALL NOT carry a property name. Position
+`0` SHALL hold the session id as its UUIDv7 string. Position `1` SHALL hold the
+name. Position `2` SHALL hold the score as an integer. Position `3` SHALL hold
+the achievement date as base64 of its `6`-byte big-endian Unix millisecond
+count. The array SHALL be empty when the table holds no row for that type. A
+missing `type` value, a repeated `type` value, or another value SHALL return
+`400 Bad Request` with the message
 `High score type must be one of: ai, human.` The response content type SHALL
 be `application/json`. The endpoint SHALL be read-only.
 
@@ -171,7 +175,16 @@ be `application/json`. The endpoint SHALL be read-only.
 - **THEN** the response status is `200`
 - **AND** the body carries `type` `human`
 - **AND** its `scores` array lists `1200` before `800`
-- **AND** every entry carries `sessionId`, `name`, `score`, and `achievedAt`
+
+#### Scenario: Each entry holds the four positions in order
+
+- **GIVEN** a stored human row for session `S` with name `Ada`, score `1200`,
+  and date `2026-11-29T10:00:00.000Z`
+- **WHEN** a client sends `GET /v1/high-scores?type=human`
+- **THEN** its only entry holds `4` positions
+- **AND** position `0` is session id `S`
+- **AND** position `1` is `Ada` and position `2` is `1200`
+- **AND** position `3` decodes to `1795946400000`
 
 #### Scenario: A client reads the AI table
 
@@ -241,36 +254,22 @@ run SHALL report the run as `failed` with the storage message.
 - **THEN** the run reports `failed`
 - **AND** the snapshot carries the storage error message
 
-### Requirement: One high-score row expands to its game and its best sessions
+### Requirement: One high-score row expands to its statistics and its best sessions
 
-`GET /v1/high-scores/{sessionId}` SHALL return `200 OK` with one row's values,
-that session's `statistics`, its stored game in compact form, and
-`bestSessions`. The response SHALL carry `sessionId`, `name`, `score`,
-`achievedAt`, `type`, `gameId`, `statistics`, `game`, and `bestSessions`.
+`GET /v1/high-scores/{sessionId}` SHALL return `200 OK` with `sessionId`,
+`name`, `score`, `achievedAt`, `type`, `gameId`, `statistics`, and
+`bestSessions`. The body SHALL NOT carry a `game` field.
 
 `statistics` SHALL carry `score`, `level`, `clearedLines`, `blocks`, and
 `actions`. It SHALL NOT carry `pieceCounts`.
 
-`game` SHALL carry `id`, `name`, `width`, `height`, `board`, and `pieceIds`.
-`board` SHALL be one row-major line of `width * height` characters. The
-character `1` marks an occupied cell, and `0` marks a free cell. `pieceIds`
-SHALL be a base64 string with one byte per piece id in stored order. The piece
-catalog keeps every id below `255`, so one byte holds each id. `game` SHALL NOT
-carry a nested board snapshot and SHALL NOT carry `availablePieceIds`.
-
 `bestSessions` SHALL hold only sessions with status `game-over` whose `gameId`
 matches the row's session. Each entry SHALL carry `sessionId`, `userId`, `name`,
-`engineId` when the user has one, `type`, `level` when the log has one,
-`seedColumn` when the log has one, `score`, `clearedLines`, `blocks`,
-`achievedAt`, and `actions`. `name` SHALL be the retained user name, or the user
-id when the user is no longer retained. `type` SHALL be the retained user type,
-or `human` when the user is no longer retained.
-
-`actions` SHALL be an array of action strings. Entry `i` SHALL hold the actions
-of the piece at index `i` of `game.pieceIds`, so an entry SHALL NOT repeat a
-piece id. An entry of type `ai` SHALL omit every `T` code, because demo playback
-adds one tick after each action and after the log ends. An entry of type `human`
-SHALL keep every recorded `T` code.
+`type`, `score`, `clearedLines`, `blocks`, and `achievedAt`. An entry SHALL NOT
+carry `actions`, `engineId`, `level`, or `seedColumn`. `name` SHALL be the
+retained user name, or the user id when the user is no longer retained. `type`
+SHALL be the retained user type, or `human` when the user is no longer
+retained.
 
 The list SHALL order by `score` descending, then `achievedAt` ascending, then
 `sessionId` ascending. `achievedAt` SHALL be the stored high-score row value
@@ -293,9 +292,7 @@ NOT create, update, or delete a high-score row, session log, game, or user.
 - **AND** it carries `sessionId` `S`, score `1200`, and `gameId` `G`
 - **AND** its `statistics` reports score `1200`
 - **AND** its `statistics` carries no `pieceCounts` field
-- **AND** `game` reports the stored width and height
-- **AND** `game.board` holds `width * height` characters of `0` and `1`
-- **AND** decoding `game.pieceIds` yields the stored piece id sequence
+- **AND** the body carries no `game` field
 
 #### Scenario: Best sessions come from the same game
 
@@ -321,27 +318,14 @@ NOT create, update, or delete a high-score row, session log, game, or user.
 - **THEN** `bestSessions` holds three entries
 - **AND** they are the three highest scores in table order
 
-#### Scenario: The default count covers one session per engine
+#### Scenario: A best-session entry carries no replay data
 
-- **GIVEN** nine finished engine sessions on one game
-- **WHEN** a client sends `GET /v1/high-scores/S`
-- **THEN** `bestSessions` holds nine entries
-
-#### Scenario: An AI entry drops its tick codes
-
-- **GIVEN** a demo log with `level` `9`, `seedColumn` `7`, and actions `LCT` on
-  its first piece
+- **GIVEN** a stored demo session with level `9`, seed column `7`, and a
+  retained user with engine id `corner-ai`
 - **WHEN** a client reads its high-score detail
-- **THEN** its entry reports `type` `ai`, `level` `9`, and `seedColumn` `7`
-- **AND** its `actions` array holds `LC` at that piece index
-
-#### Scenario: A human entry keeps its tick codes
-
-- **GIVEN** a human log whose first piece holds actions `LTT`
-- **WHEN** a client reads its high-score detail
-- **THEN** its entry reports `type` `human`
-- **AND** it carries no `level` and no `seedColumn`
-- **AND** its `actions` array holds `LTT` at that piece index
+- **THEN** its entry carries `type` `ai`
+- **AND** it carries no `actions`, no `engineId`, no `level`, and no
+  `seedColumn`
 
 #### Scenario: A missing row or log answers 404
 

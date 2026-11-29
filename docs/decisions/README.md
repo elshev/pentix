@@ -60,6 +60,8 @@ Allowed status values:
 | 2026-11-29 | [add-server-api-versioning](../../openspec/changes/archive/2026-11-29-add-server-api-versioning/design.md) | One `/v1` path segment from `versionedPath`, document version `1.0.0`, route-derived `404` message | Accepted |
 | 2026-11-29 | [add-high-score-game-details](../../openspec/changes/archive/2026-11-29-add-high-score-game-details/design.md) | `GET /v1/high-scores/{sessionId}` detail with the compact game line, per-piece actions, and best sessions | Accepted |
 | 2026-11-29 | [adopt-compact-wire-forms](../../openspec/changes/archive/2026-11-29-adopt-compact-wire-forms/design.md) | Compact game and session bodies with a `cells` value, codecs in `pentix-core`, one `/v1` body per operation | Accepted |
+| 2026-11-29 | [split-high-score-reads](../../openspec/changes/archive/2026-11-29-split-high-score-reads/design.md) | Four-position high-score list entry with a compact timestamp, statistics-only detail, and `GET /v1/games/{gameId}/replays` under the `Games` tag | Accepted |
+
 
 ## Standing decisions
 

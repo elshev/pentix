@@ -4,19 +4,26 @@ import { createRoute, type RouteHandler } from '@hono/zod-openapi'
 import { HttpError, HttpStatus } from '../http.js'
 import { checkUuid } from '../request.js'
 import { DEFAULT_DEMO_RUN_GAME_COUNT, type DemoRunService } from '../demo-runs.js'
+import { buildGameReplay } from '../game-replays.js'
 import { buildHighScoreDetail } from '../high-score-details.js'
 import type { HighScoreService } from '../high-scores.js'
 import type { PentixGameLifecycle } from '../server.js'
 import { writeJson } from './responses.js'
-import { toCompactGame, toCompactSession } from './compact-views.js'
 import {
+  toCompactGame,
+  toCompactHighScore,
+  toCompactSession,
+} from './compact-views.js'
+import {
+  BestSessionCountQuerySchema,
   CreateGameRequestSchema,
   CreateGameSessionRequestSchema,
   CreateUserRequestSchema,
   DemoRunSnapshotSchema,
   ErrorResponseSchema,
+  GameReplayParamsSchema,
+  GameReplaySchema,
   HighScoreDetailParamsSchema,
-  HighScoreDetailQuerySchema,
   HighScoreDetailSchema,
   HighScoreListSchema,
   HighScoreQuerySchema,
@@ -53,6 +60,31 @@ const createGameRoute = createRoute({
     },
     415: {
       description: 'A body was sent without a JSON content type.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+  },
+})
+
+const getGameReplayRoute = createRoute({
+  method: 'get',
+  path: versionedPath('/games/{gameId}/replays'),
+  tags: ['Games'],
+  summary: 'Read one stored game with the action logs of its best sessions',
+  request: {
+    params: GameReplayParamsSchema,
+    query: BestSessionCountQuerySchema,
+  },
+  responses: {
+    200: {
+      description: 'The stored game and its best finished sessions.',
+      content: { 'application/json': { schema: GameReplaySchema } },
+    },
+    400: {
+      description: 'The game id or the session count is invalid.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    404: {
+      description: 'The stored game was not found.',
       content: { 'application/json': { schema: ErrorResponseSchema } },
     },
   },
@@ -352,14 +384,15 @@ const getHighScoreDetailRoute = createRoute({
   method: 'get',
   path: versionedPath('/high-scores/{sessionId}'),
   tags: ['High scores'],
-  summary: 'Read one high-score row with its game and best sessions',
+  summary: 'Read one high-score row with its statistics and best sessions',
   request: {
     params: HighScoreDetailParamsSchema,
-    query: HighScoreDetailQuerySchema,
+    query: BestSessionCountQuerySchema,
   },
   responses: {
     200: {
-      description: 'The row, its statistics, its game, and its best sessions.',
+      description:
+        'The row, its statistics, and the score statistics of its best sessions.',
       content: { 'application/json': { schema: HighScoreDetailSchema } },
     },
     400: {
@@ -376,6 +409,7 @@ const getHighScoreDetailRoute = createRoute({
 /** Every API route, in registration order. The table below pairs them with handlers. */
 export const PENTIX_ROUTE_CONFIGS = [
   createGameRoute,
+  getGameReplayRoute,
   createGameSessionRoute,
   createUserRoute,
   listUsersRoute,
@@ -428,6 +462,25 @@ export function buildPentixRoutes(
       HttpStatus.created201,
       toCompactGame(await lifecycle.createGame(body?.name ?? '')),
     )
+  }
+
+  const getGameReplay: RouteHandler<typeof getGameReplayRoute> = (c) => {
+    const { gameId } = c.req.valid('param')
+    const { bestSessionCount } = c.req.valid('query')
+    const replay = buildGameReplay(
+      lifecycle,
+      highScores,
+      gameId,
+      bestSessionCount,
+    )
+    if (replay === undefined) {
+      throw new HttpError(
+        HttpStatus.notFound404,
+        `PentixGame ${gameId} was not found.`,
+      )
+    }
+
+    return writeJson(c, HttpStatus.ok200, replay)
   }
 
   const createGameSession: RouteHandler<typeof createGameSessionRoute> = async (c) => {
@@ -536,7 +589,7 @@ export function buildPentixRoutes(
     const { type } = c.req.valid('query')
     return writeJson(c, HttpStatus.ok200, {
       type,
-      scores: highScores.list(type),
+      scores: highScores.list(type).map((view) => toCompactHighScore(view)),
     })
   }
 
@@ -563,6 +616,7 @@ export function buildPentixRoutes(
 
   return [
     { route: createGameRoute, handler: createGame },
+    { route: getGameReplayRoute, handler: getGameReplay },
     { route: createGameSessionRoute, handler: createGameSession },
     { route: createUserRoute, handler: createUser },
     { route: listUsersRoute, handler: listUsers },

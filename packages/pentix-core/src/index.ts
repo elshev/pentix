@@ -15,6 +15,11 @@ export {
   encodePieceIds,
 } from './compact-game.js'
 export {
+  decodeTimestamp,
+  encodeTimestamp,
+  MAX_TIMESTAMP_MILLISECONDS,
+} from './compact-values.js'
+export {
   createPentixGame,
   createTetrisGame,
   ensurePentixGamePieceAtIndex,
