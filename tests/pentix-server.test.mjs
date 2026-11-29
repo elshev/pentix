@@ -29,7 +29,10 @@ import {
   buildHighScoreDetail,
 } from '../apps/pentix-server/dist/high-score-details.js'
 import { createInMemoryStorage } from '../apps/pentix-server/dist/storage/memory.js'
-import { createSqliteStorage } from '../apps/pentix-server/dist/storage/sqlite.js'
+import {
+  STORAGE_SCHEMA_VERSION,
+  createSqliteStorage,
+} from '../apps/pentix-server/dist/storage/sqlite.js'
 import {
   HIGH_SCORE_TABLE_SIZE,
   HighScoreService,
@@ -1166,6 +1169,402 @@ test('SQLite session storage rejects actions outside the alphabet', async () => 
     await assert.rejects(reopened.sessions.load(), /invalid/)
   } finally {
     reopened.close()
+    await temp.cleanup()
+  }
+})
+
+// --- Compact game and session rows ------------------------------------------
+
+/** Plays one seeded demo game with a stub engine and one shared piece id. */
+function playedSqliteDemo(plan = () => 'HL') {
+  const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 0 })
+  const session = createDemoSession({
+    id: uuidv7(),
+    userId: uuidv7(),
+    game,
+    level: DEFAULT_DEMO_STARTING_LEVEL,
+    seedColumn: 0,
+  })
+
+  return playDemoSession({
+    engine: stubDemoEngine('stub', plan),
+    game,
+    session,
+    selectPieceId: () => 0,
+  })
+}
+
+test('SQLite stores a game and a demo session in compact rows', async () => {
+  const temp = await createTempDataFile()
+  const user = createUser({ id: uuidv7(), name: 'Ada' })
+  const played = playedSqliteDemo()
+
+  const storage = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    await storage.users.create(user)
+    await storage.games.create(played.game)
+    await storage.sessions.create(played.log)
+  } finally {
+    storage.close()
+  }
+
+  const raw = new DatabaseSync(temp.dataFile)
+  try {
+    const version = raw.prepare('PRAGMA user_version').get().user_version
+    assert.equal(version, STORAGE_SCHEMA_VERSION)
+    assert.equal(STORAGE_SCHEMA_VERSION, 2)
+
+    const gameRow = raw.prepare('SELECT * FROM games').get()
+    assert.deepEqual([gameRow.width, gameRow.height], [12, 22])
+    assert.equal(gameRow.board.length, gameRow.width * gameRow.height)
+    assert.equal(
+      [...gameRow.board].every((character) => /^[01]$/.test(character)),
+      true,
+    )
+    assert.equal(
+      [...Buffer.from(gameRow.piece_ids, 'base64')].join(','),
+      played.game.pieceIds.join(','),
+    )
+    assert.equal(
+      [...Buffer.from(gameRow.available_piece_ids, 'base64')].join(','),
+      played.game.availablePieceIds.join(','),
+    )
+
+    const sessionRow = raw.prepare('SELECT * FROM game_sessions').get()
+    assert.equal('pieces' in sessionRow, false)
+    assert.equal(sessionRow.level, DEFAULT_DEMO_STARTING_LEVEL)
+    assert.equal(sessionRow.seed_column, 0)
+    assert.equal(sessionRow.actions.includes('T'), false)
+    assert.equal(/["{}]/.test(sessionRow.actions), false)
+    assert.equal(sessionRow.actions.split('|').length, played.log.pieces.length)
+  } finally {
+    raw.close()
+  }
+
+  const reopened = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    assert.deepEqual(await reopened.users.load(), { users: [user] })
+    assert.deepEqual(await reopened.games.load(), { games: [played.game] })
+    assert.deepEqual(await reopened.sessions.load(), {
+      sessions: [played.log],
+    })
+  } finally {
+    reopened.close()
+    await temp.cleanup()
+  }
+})
+
+test('a reloaded demo session replays to its live playback state', async () => {
+  const temp = await createTempDataFile()
+  const played = playedSqliteDemo(() => 'LC')
+
+  const storage = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    await storage.games.create(played.game)
+    await storage.sessions.create(played.log)
+  } finally {
+    storage.close()
+  }
+
+  const reopened = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    const game = (await reopened.games.load()).games[0]
+    const [log] = (await reopened.sessions.load()).sessions
+    assert.deepEqual(log.pieces, played.log.pieces)
+
+    const replayed = replayPentixGameSession(log, game)
+    assert.equal(replayed.status, played.session.status)
+    assert.equal(replayed.statistics.score, played.session.statistics.score)
+    assert.deepEqual(replayed, played.session)
+  } finally {
+    reopened.close()
+    await temp.cleanup()
+  }
+})
+
+test('a human session row keeps its ticks and its entries', async () => {
+  const temp = await createTempDataFile()
+  const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 0 })
+  const log = {
+    sessionId: uuidv7(),
+    userId: uuidv7(),
+    gameId: game.id,
+    pieces: [
+      { pieceId: 0, actions: 'LTT' },
+      { pieceId: 0, actions: 'RC' },
+    ],
+  }
+
+  const storage = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    await storage.games.create(game)
+    await storage.sessions.create(log)
+  } finally {
+    storage.close()
+  }
+
+  const raw = new DatabaseSync(temp.dataFile)
+  try {
+    const row = raw.prepare('SELECT actions FROM game_sessions').get()
+    assert.equal(row.actions, 'LTT|RC')
+  } finally {
+    raw.close()
+  }
+
+  const reopened = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    assert.deepEqual(await reopened.sessions.load(), { sessions: [log] })
+  } finally {
+    reopened.close()
+    await temp.cleanup()
+  }
+})
+
+test('a session row without its game answers a StorageError', async () => {
+  const temp = await createTempDataFile()
+  const storage = createSqliteStorage({ dataFile: temp.dataFile })
+  storage.close()
+
+  const sessionId = uuidv7()
+  const database = new DatabaseSync(temp.dataFile)
+  database
+    .prepare(
+      `INSERT INTO game_sessions (id, user_id, game_id, level, seed_column, actions)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(sessionId, uuidv7(), 'missing-game', 9, 0, 'H')
+  database.close()
+
+  const reopened = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    await assert.rejects(
+      reopened.sessions.load(),
+      new RegExp(`game session ${sessionId} whose game missing-game is missing`),
+    )
+  } finally {
+    reopened.close()
+    await temp.cleanup()
+  }
+})
+
+test('a bad action or too many action strings answers a StorageError', async () => {
+  const temp = await createTempDataFile()
+  const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 0 })
+  const storage = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    await storage.games.create(game)
+  } finally {
+    storage.close()
+  }
+
+  const invalidId = uuidv7()
+  const first = new DatabaseSync(temp.dataFile)
+  first
+    .prepare(
+      `INSERT INTO game_sessions (id, user_id, game_id, level, seed_column, actions)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(invalidId, uuidv7(), game.id, null, null, 'S')
+  first.close()
+
+  const withInvalid = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    await assert.rejects(
+      withInvalid.sessions.load(),
+      new RegExp(`invalid game session ${invalidId} action "S"`),
+    )
+  } finally {
+    withInvalid.close()
+  }
+
+  const tooLongId = uuidv7()
+  const second = new DatabaseSync(temp.dataFile)
+  second.prepare('DELETE FROM game_sessions WHERE id = ?').run(invalidId)
+  second
+    .prepare(
+      `INSERT INTO game_sessions (id, user_id, game_id, level, seed_column, actions)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(tooLongId, uuidv7(), game.id, 9, 0, 'H|H|H')
+  second.close()
+
+  const withTooMany = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    await assert.rejects(
+      withTooMany.sessions.load(),
+      new RegExp(`invalid game session ${tooLongId}: 3 action strings`),
+    )
+  } finally {
+    withTooMany.close()
+    await temp.cleanup()
+  }
+})
+
+/** Writes one version 1 data file with a row in every collection. */
+function createVersion1File(dataFile) {
+  const userId = uuidv7()
+  const gameId = uuidv7()
+  const sessionId = uuidv7()
+  const database = new DatabaseSync(dataFile)
+
+  database.exec(`
+    CREATE TABLE users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL DEFAULT 'human',
+      engine_id TEXT
+    );
+    CREATE TABLE games (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      board TEXT NOT NULL,
+      available_piece_ids TEXT NOT NULL,
+      piece_ids TEXT NOT NULL
+    );
+    CREATE TABLE game_sessions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      game_id TEXT NOT NULL,
+      level INTEGER,
+      seed_column INTEGER,
+      pieces TEXT NOT NULL
+    );
+    CREATE TABLE high_scores (
+      session_id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      user_type TEXT NOT NULL,
+      score INTEGER NOT NULL,
+      achieved_at TEXT NOT NULL
+    );
+  `)
+  database
+    .prepare('INSERT INTO users (id, name) VALUES (?, ?)')
+    .run(userId, 'Ada')
+  database
+    .prepare(
+      'INSERT INTO games (id, name, board, available_piece_ids, piece_ids) VALUES (?, ?, ?, ?, ?)',
+    )
+    .run(gameId, 'Old game', '{"width":12}', '[0,1]', '[0,1]')
+  database
+    .prepare(
+      `INSERT INTO game_sessions (id, user_id, game_id, level, seed_column, pieces)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(sessionId, userId, gameId, 9, 0, '[{"pieceId":0,"actions":"HT"}]')
+  database
+    .prepare(
+      `INSERT INTO high_scores (session_id, user_id, name, user_type, score, achieved_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(sessionId, userId, 'Ada', 'human', 900, FIXED_HIGH_SCORE_DATE)
+  database.exec('PRAGMA user_version = 1')
+  database.close()
+
+  return { userId, gameId, sessionId }
+}
+
+test('a version 1 file keeps its users and loses game rows', async () => {
+  const temp = await createTempDataFile()
+  const rows = createVersion1File(temp.dataFile)
+
+  const storage = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    assert.deepEqual((await storage.users.load()).users, [
+      { id: rows.userId, name: 'Ada', type: 'human' },
+    ])
+    assert.deepEqual(await storage.games.load(), { games: [] })
+    assert.deepEqual(await storage.sessions.load(), { sessions: [] })
+    assert.deepEqual(await storage.highScores.load(), { entries: [] })
+  } finally {
+    storage.close()
+  }
+
+  const raw = new DatabaseSync(temp.dataFile)
+  try {
+    const version = raw.prepare('PRAGMA user_version').get().user_version
+    assert.equal(version, STORAGE_SCHEMA_VERSION)
+    const columns = raw
+      .prepare('PRAGMA table_info(game_sessions)')
+      .all()
+      .map((column) => column.name)
+    assert.equal(columns.includes('actions'), true)
+    assert.equal(columns.includes('pieces'), false)
+  } finally {
+    raw.close()
+  }
+
+  const reopened = createSqliteStorage({ dataFile: temp.dataFile })
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage: reopened, demoEngines: [] },
+  })
+
+  try {
+    const { status, body } = await getJson(
+      handle.url,
+      apiPath('/high-scores?type=human'),
+    )
+    assert.equal(status, 200)
+    assert.deepEqual(body.scores, [])
+  } finally {
+    await handle.close()
+    reopened.close()
+    await temp.cleanup()
+  }
+})
+
+test('a repeated open keeps version 2 rows and a new file starts empty', async () => {
+  const temp = await createTempDataFile()
+  const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 0 })
+  const user = createUser({ id: uuidv7(), name: 'Ada' })
+
+  const first = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    await first.users.create(user)
+    await first.games.create(game)
+  } finally {
+    first.close()
+  }
+
+  const second = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    assert.deepEqual(await second.games.load(), { games: [game] })
+    assert.deepEqual((await second.users.load()).users, [user])
+  } finally {
+    second.close()
+  }
+
+  const raw = new DatabaseSync(temp.dataFile)
+  try {
+    assert.equal(
+      raw.prepare('PRAGMA user_version').get().user_version,
+      STORAGE_SCHEMA_VERSION,
+    )
+  } finally {
+    raw.close()
+  }
+
+  const emptyFile = path.join(temp.directory, 'empty.db')
+  const fresh = createSqliteStorage({ dataFile: emptyFile })
+  try {
+    assert.deepEqual(await fresh.users.load(), { users: [] })
+    assert.deepEqual(await fresh.games.load(), { games: [] })
+    assert.deepEqual(await fresh.sessions.load(), { sessions: [] })
+    assert.deepEqual(await fresh.highScores.load(), { entries: [] })
+  } finally {
+    fresh.close()
+  }
+
+  const emptyRaw = new DatabaseSync(emptyFile)
+  try {
+    assert.equal(
+      emptyRaw.prepare('PRAGMA user_version').get().user_version,
+      STORAGE_SCHEMA_VERSION,
+    )
+  } finally {
+    emptyRaw.close()
     await temp.cleanup()
   }
 })
@@ -2717,6 +3116,17 @@ test('an old SQLite file gains the high-score table', async () => {
       .map((row) => row.name)
     assert.equal(names.includes('high_scores'), true)
     assert.equal(names.includes('high_scores_rank'), true)
+    // The first open drops the earlier session table and recreates it compact.
+    assert.equal(
+      check.prepare('PRAGMA user_version').get().user_version,
+      STORAGE_SCHEMA_VERSION,
+    )
+    const columns = check
+      .prepare('PRAGMA table_info(game_sessions)')
+      .all()
+      .map((column) => column.name)
+    assert.equal(columns.includes('actions'), true)
+    assert.equal(columns.includes('pieces'), false)
   } finally {
     check.close()
   }

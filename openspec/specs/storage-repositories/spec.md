@@ -27,18 +27,51 @@ SHALL depend only on these interfaces.
 ### Requirement: Users, games, and sessions are stored separately
 
 The system SHALL store users, games, sessions, and high scores as separate
-collections. A game's piece sequence SHALL be stored as a single field
-containing the ordered list of its piece IDs. A user record SHALL hold its
-`type` and its optional demo engine binding as their own columns. A session
-record SHALL hold its optional opening level and its optional demo seed column
-as their own columns. A high-score record SHALL hold its session id, user id,
-user name, user type, score, and achievement date as their own fields.
+collections. A game's board SHALL be stored as one row-major line of `0` and `1`
+characters, with its `width` and `height` in their own columns. A game's piece
+sequence and its available piece ids SHALL be stored as base64 strings with one
+byte per id. A session row SHALL store its per-piece action strings in one
+`|`-separated field, aligned with the game's piece sequence. A demo session row
+SHALL omit every `T` code. A human session row SHALL keep every recorded code. A
+user record SHALL hold its `type` and its optional demo engine binding as their
+own columns. A session record SHALL hold its optional opening level and its
+optional demo seed column as their own columns. A high-score record SHALL hold
+its session id, user id, user name, user type, score, and achievement date as
+their own fields.
 
-#### Scenario: A game persists its sequence as one field
+#### Scenario: A game persists its compact sequence and board
 
-- **GIVEN** a game with a piece sequence
-- **WHEN** it is saved to and reloaded from storage
-- **THEN** its piece sequence is recovered as one ordered list equal to the original
+- **GIVEN** a game with a piece sequence and an empty `12 × 22` board
+- **WHEN** it is saved to and reloaded from SQLite storage
+- **THEN** its piece sequence is recovered as one ordered list equal to the
+  original
+- **AND** its board is recovered with every cell in its original state
+- **AND** the stored board field holds `264` characters of `0` and `1`
+- **AND** the stored piece field holds one byte per id in base64
+
+#### Scenario: A demo session row omits its ticks
+
+- **GIVEN** a demo log with `level` `9`, `seedColumn` `7`, and piece actions
+  `LCT` and `HR`
+- **WHEN** the log is saved to SQLite storage
+- **THEN** its row holds `level` `9` and `seedColumn` `7`
+- **AND** its action field holds `LCHR` in one `|`-separated value
+- **AND** the row holds no `pieceId` value
+
+#### Scenario: A human session row keeps its ticks
+
+- **GIVEN** a human log whose piece actions hold `LTT` and `RC`
+- **WHEN** the log is saved to SQLite storage
+- **THEN** its action field holds `LTT|RC`
+- **AND** every recorded code appears in the row
+
+#### Scenario: Session actions align with the game sequence
+
+- **GIVEN** a stored session whose action field holds `LCHR`
+- **WHEN** the session repository loads that row
+- **THEN** it joins the game row and recovers its piece ids
+- **AND** the first action string belongs to the first game piece id
+- **AND** the second action string belongs to the second game piece id
 
 #### Scenario: Entities live in distinct collections
 
@@ -50,12 +83,6 @@ user name, user type, score, and achievement date as their own fields.
 
 - **GIVEN** an AI user with `type` `ai` and `engineId` `delphi5`
 - **WHEN** the user is saved to and reloaded from storage
-- **THEN** both values are recovered unchanged
-
-#### Scenario: A demo session stores its opening level and seed
-
-- **GIVEN** a session log with `level` `9` and `seedColumn` `7`
-- **WHEN** the log is saved to and reloaded from storage
 - **THEN** both values are recovered unchanged
 
 #### Scenario: A high-score row keeps every field
@@ -133,50 +160,6 @@ The server SHALL persist through the matching repository after every successful 
 - **THEN** the entity is retrievable after a restart
 - **AND** its identity and relationships are preserved
 
-### Requirement: An older database file migrates in place
-
-The SQLite implementation SHALL create every current column in a new file.
-When the file already holds a `users` or `game_sessions` table without a
-current column, the implementation SHALL add the missing column with
-`ALTER TABLE ... ADD COLUMN`. The `users.type` column SHALL be
-`NOT NULL DEFAULT 'human'`, so every existing user row becomes a human user.
-The `users.engine_id`, `game_sessions.level`, and `game_sessions.seed_column`
-columns SHALL be nullable. The implementation SHALL create the `high_scores`
-table and its order index when they are missing, including in a file written
-by an earlier version. The migration SHALL run once per missing column or
-table and SHALL be safe to repeat.
-
-#### Scenario: An old file gains the new columns
-
-- **GIVEN** a SQLite file whose `users` table holds `id` and `name` only
-- **WHEN** `createSqliteStorage` opens that file
-- **THEN** the `users` table also holds `type` and `engine_id`
-- **AND** the `game_sessions` table also holds `level` and `seed_column`
-- **AND** every earlier user row reports `type` `human`
-
-#### Scenario: An old file gains the high-score table
-
-- **GIVEN** a SQLite file without a `high_scores` table
-- **WHEN** `createSqliteStorage` opens that file
-- **THEN** the file holds the `high_scores` table and its order index
-- **AND** the table loads no row
-
-#### Scenario: A repeated start adds nothing twice
-
-- **GIVEN** a SQLite file that this version already migrated
-- **WHEN** the storage opens that file again
-- **THEN** the open succeeds
-- **AND** no column or table is added a second time
-- **AND** stored rows are unchanged
-
-#### Scenario: Existing rows stay readable
-
-- **GIVEN** a migrated file with a human user, a game, and a session log
-- **WHEN** the repositories load
-- **THEN** each entity loads with its earlier values
-- **AND** the session log reports no `level` and no `seedColumn`
-- **AND** the high-score collection is empty
-
 ### Requirement: The SQLite store uses write-ahead logging and normal synchronization
 
 The SQLite implementation SHALL set `PRAGMA journal_mode = WAL` and `PRAGMA synchronous = NORMAL` when it opens a writable data file. It SHALL read both values back before it creates the schema or applies a migration. It SHALL fail startup with a `StorageError` that names the data file when the mode is not `wal` or the level is not `1`. The store SHALL report the active values through `pragmas()` on the object that `createSqliteStorage` returns. The setting SHALL apply to a new file and to an existing file. The store SHALL keep its rows across a close and a reopen, and a missing file SHALL start empty. The store SHALL accept the `-wal` and `-shm` sidecar files that the mode creates. A crash or power loss MAY lose the most recent commits, and the reopened database SHALL NOT contain corrupt pages.
@@ -219,4 +202,36 @@ The SQLite implementation SHALL set `PRAGMA journal_mode = WAL` and `PRAGMA sync
 - **THEN** it throws a `StorageError`
 - **AND** the message names the data file
 - **AND** the store sets no journal mode on that file
+
+### Requirement: A new schema version resets game, session, and high-score rows
+
+`createSqliteStorage` SHALL read `PRAGMA user_version` before it creates the
+schema. A version below `2` SHALL drop `games`, `game_sessions`, and
+`high_scores` before it creates the current tables. The store SHALL then write
+version `2`. User rows SHALL survive the reset, and the user column migration
+SHALL still run. A file that already reports version `2` SHALL keep its rows. A
+new file SHALL drop nothing.
+
+#### Scenario: An older file keeps its users and loses game rows
+
+- **GIVEN** a version `1` file with one user, one game, one session, and one
+  high-score row
+- **WHEN** `createSqliteStorage` opens the file
+- **THEN** the user row survives
+- **AND** the game, session, and high-score collections load empty
+- **AND** `PRAGMA user_version` reports `2`
+
+#### Scenario: A repeated open keeps the version 2 rows
+
+- **GIVEN** a version `2` file with one user and one game
+- **WHEN** `createSqliteStorage` opens the file again
+- **THEN** the user and game rows load unchanged
+- **AND** no table is dropped
+
+#### Scenario: A new file starts empty at version 2
+
+- **GIVEN** a data file path that does not exist yet
+- **WHEN** `createSqliteStorage` opens that path
+- **THEN** every collection loads empty
+- **AND** `PRAGMA user_version` reports `2`
 

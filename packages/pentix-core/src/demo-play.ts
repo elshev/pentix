@@ -20,7 +20,6 @@ import {
 } from './demo-actions.js'
 import type { DemoActionLog } from './demo-actions.js'
 import type { DemoEngine } from './demo-engine.js'
-import { getPieceDefinition } from './catalog.js'
 import {
   DEMO_SEED_PIECE_KEY,
   demoSeedColumnOf,
@@ -32,10 +31,11 @@ import {
   createPentixGameSession,
   type PentixGameSession,
 } from './session.js'
-import type {
-  PieceActionLog,
-  SessionAction,
-  SessionActionLog,
+import {
+  appendPieceCode,
+  type PieceActionLog,
+  type SessionAction,
+  type SessionActionLog,
 } from './session-log.js'
 
 export { DEMO_SEED_PIECE_KEY, withSeededDemoMino }
@@ -140,32 +140,6 @@ function defaultClock(): number {
  */
 function mergeGame(shared: PentixGame, next: PentixGame): PentixGame {
   return next.pieceIds.length > shared.pieceIds.length ? next : shared
-}
-
-/** Appends one applied code under the piece that was active at the time. */
-function appendPieceCode(
-  pieces: readonly PieceActionLog[],
-  session: PentixGameSession,
-  code: SessionAction,
-): readonly PieceActionLog[] {
-  const pieceId = getPieceDefinition(session.activePiece.key).id
-  const next = pieces.map((piece) => ({
-    pieceId: piece.pieceId,
-    actions: piece.actions,
-  }))
-  const lastPiece = next[next.length - 1]
-
-  if (lastPiece === undefined || lastPiece.pieceId !== pieceId) {
-    next.push({ pieceId, actions: code })
-  } else {
-    lastPiece.actions += code
-  }
-
-  return Object.freeze(
-    next.map((piece) =>
-      Object.freeze({ pieceId: piece.pieceId, actions: piece.actions }),
-    ),
-  )
 }
 
 /** Records one applied code in the playback log. */
