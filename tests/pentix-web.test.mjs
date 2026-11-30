@@ -1,7 +1,7 @@
 ﻿import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { PIECE_CATALOG, demoEngineRegistry, delphi5DemoEngine, formatUtcDateInZone, getPieceDefinitionById } from '#pentix/core'
+import { PIECE_CATALOG, demoEngineRegistry, delphi5DemoEngine, encodeTimestamp, formatUtcDateInZone, getPieceDefinitionById } from '#pentix/core'
 
 import { buildRenderGrid, getActiveCells } from '../apps/pentix-web/src/engine/projection.ts'
 import {
@@ -35,6 +35,19 @@ import {
   clientLogEndpoint,
   configuredClientLogOrigin,
 } from '../apps/pentix-web/src/logging/endpoint.ts'
+import {
+  configuredServerOrigin,
+  highScoreEndpoint,
+  sessionImportEndpoint,
+} from '../apps/pentix-web/src/api/endpoint.ts'
+import {
+  buildSessionImportBody,
+  importSession,
+} from '../apps/pentix-web/src/api/sessionImport.ts'
+import {
+  decodeHighScoreList,
+  fetchHighScores,
+} from '../apps/pentix-web/src/api/highScores.ts'
 import {
   configuredSentryDsn,
   configuredSentryEnvironment,
@@ -2735,6 +2748,296 @@ test('a throwing delivery sink keeps the page running', async () => {
   await logger.flush()
 
   assert.equal(logger.pendingRecords.length, 0)
+})
+
+
+/** One compact high-score entry as the server sends it. */
+function highScoreWireEntry({
+  sessionId = 'session-1',
+  name = 'Ada',
+  score = 1200,
+  achievedAt = '2026-11-29T10:00:00.000Z',
+  type = 'human',
+} = {}) {
+  return [sessionId, name, score, encodeTimestamp(Date.parse(achievedAt)), type]
+}
+
+/** One response shape that `fetchHighScores` reads. */
+function highScoreResponse(status, body) {
+  return { status, json: async () => body }
+}
+
+test('the high-score endpoint names the requested table set', () => {
+  assert.equal(
+    highScoreEndpoint('http://127.0.0.1:3100', 'human'),
+    'http://127.0.0.1:3100/v1/high-scores?type=human',
+  )
+  assert.equal(
+    highScoreEndpoint('http://127.0.0.1:3100/', 'both'),
+    'http://127.0.0.1:3100/v1/high-scores?type=both',
+  )
+  assert.equal(highScoreEndpoint('', 'human'), '/v1/high-scores?type=human')
+  assert.equal(configuredServerOrigin(), '')
+})
+
+test('a compact human entry becomes one row', () => {
+  const rows = decodeHighScoreList(
+    { type: 'human', scores: [highScoreWireEntry()] },
+    'human',
+  )
+
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].sessionId, 'session-1')
+  assert.equal(rows[0].name, 'Ada')
+  assert.equal(rows[0].score, 1200)
+  assert.equal(rows[0].achievedAt, '2026-11-29T10:00:00.000Z')
+  assert.equal(rows[0].type, 'human')
+})
+
+test('a compact AI entry keeps its type', () => {
+  const rows = decodeHighScoreList(
+    {
+      type: 'both',
+      scores: [
+        highScoreWireEntry({ name: 'Corner AI', score: 900, type: 'ai' }),
+      ],
+    },
+    'both',
+  )
+
+  assert.equal(rows[0].type, 'ai')
+})
+
+test('a short entry fails the whole read', () => {
+  assert.throws(
+    () =>
+      decodeHighScoreList(
+        { type: 'human', scores: [highScoreWireEntry().slice(0, 4)] },
+        'human',
+      ),
+    /five positions/,
+  )
+})
+
+test('an unknown entry type fails the whole read', () => {
+  assert.throws(
+    () =>
+      decodeHighScoreList(
+        {
+          type: 'human',
+          scores: [highScoreWireEntry({ type: 'bot' })],
+        },
+        'human',
+      ),
+    /unknown user type/,
+  )
+})
+
+test('an undecodable date fails the whole read', () => {
+  assert.throws(
+    () =>
+      decodeHighScoreList(
+        { type: 'human', scores: [['session-1', 'Ada', 1200, 'x', 'human']] },
+        'human',
+      ),
+    /not a padded base64 value/,
+  )
+})
+
+test('a body of another table set fails the read', () => {
+  assert.throws(
+    () => decodeHighScoreList({ type: 'both', scores: [] }, 'human'),
+    /is not human/,
+  )
+})
+
+test('a 200 answer gives the rows of its table set', async () => {
+  const rows = await fetchHighScores(
+    async () =>
+      highScoreResponse(200, {
+        type: 'human',
+        scores: [highScoreWireEntry()],
+      }),
+    '/v1/high-scores?type=human',
+    'human',
+  )
+
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].score, 1200)
+})
+
+test('a bad status fails the read', async () => {
+  await assert.rejects(
+    () =>
+      fetchHighScores(
+        async () => highScoreResponse(400, { message: 'bad type' }),
+        '/v1/high-scores?type=human',
+        'human',
+      ),
+    /status 400/,
+  )
+})
+
+test('a malformed body fails the read', async () => {
+  await assert.rejects(
+    () =>
+      fetchHighScores(
+        async () => highScoreResponse(200, { type: 'human', scores: 'none' }),
+        '/v1/high-scores?type=human',
+        'human',
+      ),
+    /no scores array/,
+  )
+})
+
+/** One game as the import body builder reads it. */
+function importGame(pieceIds = [0, 0, 1]) {
+  return {
+    id: 'game-1',
+    name: '',
+    board: { width: 12, height: 22, cells: [] },
+    availablePieceIds: [0, 1],
+    pieceIds,
+  }
+}
+
+function playerReducer() {
+  return createGameReducer(createDeps([0]))
+}
+
+test('the player log follows the played moves', () => {
+  const deps = createDeps([3])
+  const reducer = createGameReducer(deps)
+  let state = createInitialState(deps, 'playing')
+
+  state = reducer(state, { type: 'move', direction: 'left' })
+  state = reducer(state, { type: 'rotate' })
+  state = reducer(state, { type: 'drop' })
+
+  assert.equal(state.playerLog.pieces.length, 1)
+  assert.equal(state.playerLog.pieces[0].pieceId, 3)
+  assert.equal(state.playerLog.pieces[0].actions, 'LAH')
+  assert.equal(state.playerLog.openingLevel, DEFAULT_SETTINGS.startingLevel)
+})
+
+test('a gravity step is recorded as a tick', () => {
+  const reducer = playerReducer()
+  let state = createInitialState(createDeps([0]), 'playing')
+
+  state = reducer(state, { type: 'tick' })
+
+  assert.equal(state.playerLog.pieces[0].actions, 'T')
+})
+
+test('a blocked move adds no entry', () => {
+  const reducer = playerReducer()
+  let state = createInitialState(createDeps([0]), 'playing')
+  for (let step = 0; step < 12; step += 1) {
+    state = reducer(state, { type: 'move', direction: 'left' })
+  }
+  const blocked = reducer(state, { type: 'move', direction: 'left' })
+
+  assert.equal(blocked.playerLog.pieces[0].actions, state.playerLog.pieces[0].actions)
+})
+
+test('a restart clears the player log', () => {
+  const reducer = playerReducer()
+  let state = createInitialState(createDeps([0]), 'playing')
+  state = reducer(state, { type: 'drop' })
+  assert.equal(state.playerLog.pieces.length, 1)
+
+  const restarted = reducer(state, { type: 'restart' })
+
+  assert.equal(restarted.playerLog.pieces.length, 0)
+})
+
+test('the demo records nothing in the player log', () => {
+  const reducer = playerReducer()
+  let state = createInitialState(createDeps([0]), 'demo')
+
+  state = reducer(state, { type: 'tick' })
+  state = reducer(state, { type: 'drop' })
+  state = reducer(state, { type: 'demoTick', boardId: MAIN_BOARD_ID })
+
+  assert.equal(state.playerLog.pieces.length, 0)
+})
+
+test('the import body carries the log and the piece ids', () => {
+  const body = buildSessionImportBody(
+    importGame([0, 1, 0]),
+    { openingLevel: 3, pieces: [{ pieceId: 1, actions: 'LCT' }] },
+    'Player01',
+  )
+
+  assert.deepEqual(body, {
+    name: 'Player01',
+    openingLevel: 3,
+    pieceIds: [0, 1, 0],
+    pieces: ['LCT'],
+  })
+})
+
+test('the import endpoint follows the configured origin', () => {
+  assert.equal(
+    sessionImportEndpoint('http://127.0.0.1:3100'),
+    'http://127.0.0.1:3100/v1/session-imports',
+  )
+  assert.equal(sessionImportEndpoint(''), '/v1/session-imports')
+})
+
+test('one import sends the body and reads its answer', async () => {
+  const body = buildSessionImportBody(
+    importGame(),
+    { openingLevel: 1, pieces: [{ pieceId: 0, actions: 'H' }] },
+    'Player01',
+  )
+  const calls = []
+  const answer = await importSession(
+    async (endpoint, init) => {
+      calls.push({ endpoint, init })
+      return {
+        status: 201,
+        json: async () => ({
+          sessionId: 'session-1',
+          score: 60,
+          clearedLines: 0,
+          blocks: 1,
+        }),
+      }
+    },
+    '/v1/session-imports',
+    body,
+  )
+
+  assert.equal(answer.score, 60)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].init.method, 'POST')
+  assert.equal(calls[0].init.keepalive, true)
+  assert.deepEqual(JSON.parse(calls[0].init.body), body)
+})
+
+test('a failed import rejects', async () => {
+  await assert.rejects(
+    () =>
+      importSession(
+        async () => ({ status: 500, json: async () => ({ message: 'no' }) }),
+        '/v1/session-imports',
+        { name: 'Player01', openingLevel: 1, pieceIds: [0, 1], pieces: ['H'] },
+      ),
+    /status 500/,
+  )
+})
+
+test('a long answer keeps every row', () => {
+  const entries = Array.from({ length: 12 }, (_, index) =>
+    highScoreWireEntry({ sessionId: `session-${index}`, score: 1200 - index }),
+  )
+
+  const rows = decodeHighScoreList({ type: 'human', scores: entries }, 'human')
+
+  assert.equal(rows.length, 12)
+  assert.equal(rows[0].sessionId, 'session-0')
+  assert.equal(rows[11].sessionId, 'session-11')
 })
 
 

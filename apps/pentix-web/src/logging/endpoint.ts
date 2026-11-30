@@ -1,3 +1,5 @@
+import { configuredServerOrigin } from '../api/endpoint.ts'
+
 /** The client log endpoint path. */
 export const CLIENT_LOG_PATH = '/v1/client-logs'
 
@@ -13,12 +15,8 @@ export function clientLogEndpoint(origin: string): string {
 
 /**
  * Reads `VITE_PENTIX_SERVER_ORIGIN`. An absent or empty value means the page
- * origin. The name is read at call time, so a test can run without Vite.
+ * origin. The high-score read and the log batch share that one rule.
  */
 export function configuredClientLogOrigin(): string {
-  const env = import.meta.env as unknown as
-    | { readonly VITE_PENTIX_SERVER_ORIGIN?: string }
-    | undefined
-
-  return env?.VITE_PENTIX_SERVER_ORIGIN?.trim() ?? ''
+  return configuredServerOrigin()
 }

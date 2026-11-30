@@ -108,18 +108,24 @@ export const BoardSnapshotSchema = z
 
 export const UserTypeSchema = z.enum(['human', 'ai']).openapi('UserType')
 
-const HIGH_SCORE_TYPE_MESSAGE = 'High score type must be one of: ai, human.'
+const HIGH_SCORE_TYPE_MESSAGE = 'High score type must be one of: ai, both, human.'
+
+/** The requested table set of one high-score list read. */
+export const HighScoreListTypeSchema = z
+  .enum(['ai', 'both', 'human'])
+  .openapi('HighScoreListType')
 
 export const HighScoreQuerySchema = z
   .object({
     type: z
-      .enum(['ai', 'human'], { error: HIGH_SCORE_TYPE_MESSAGE })
+      .enum(['ai', 'both', 'human'], { error: HIGH_SCORE_TYPE_MESSAGE })
       .openapi({
         param: {
           name: 'type',
           in: 'query',
           required: true,
-          description: 'The user type of the requested high-score table.',
+          description:
+            'The user type of the requested high-score table, or both.',
         },
       }),
   })
@@ -147,20 +153,80 @@ const UtcDateSchema = z
   .openapi({ example: '2026-11-29T10:00:00.000Z' })
   .describe('A UTC date string in the form YYYY-MM-DDTHH:mm:ss.sssZ.')
 
-/** One compact high-score entry: four positions, in a fixed order. */
+/** One compact high-score entry: five positions, in a fixed order. */
 export const HighScoreEntrySchema = z
-  .tuple([UuidV7Schema, z.string().min(1), z.number().int().nonnegative(), TimestampSchema])
+  .tuple([
+    UuidV7Schema,
+    z.string().min(1),
+    z.number().int().nonnegative(),
+    TimestampSchema,
+    UserTypeSchema,
+  ])
   .openapi('HighScoreEntry')
   .describe(
-    'Four positions: session id, name, score, and achievement date.',
+    'Five positions: session id, name, score, achievement date, and user type.',
   )
 
 export const HighScoreListSchema = z
   .object({
-    type: UserTypeSchema,
+    type: HighScoreListTypeSchema,
     scores: z.array(HighScoreEntrySchema).readonly(),
   })
   .openapi('HighScoreList')
+
+/** The recorded action codes of one played piece, without a soft-drop code. */
+const IMPORTED_SESSION_ACTION_PATTERN = /^[TLRCAH]+$/u
+
+/** The most pieces one import may carry, so one id covers the next piece. */
+const MAX_IMPORTED_PIECE_COUNT = 399
+
+/** One finished browser session as the import accepts it. */
+export const SessionImportRequestSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, 'Name must hold 1 to 40 characters.')
+      .max(40, 'Name must hold 1 to 40 characters.')
+      .openapi({ example: 'Player01' }),
+    openingLevel: z
+      .number()
+      .int()
+      .min(1, 'Opening level must be an integer from 1 to 10.')
+      .max(10, 'Opening level must be an integer from 1 to 10.')
+      .openapi({ example: 1 }),
+    pieceIds: z
+      .array(z.number().int().min(0).max(PIECE_CATALOG.length - 1))
+      .min(2, 'pieceIds must hold one id more than the number of pieces.')
+      .max(MAX_IMPORTED_PIECE_COUNT + 1)
+      .openapi({ example: [0, 3, 5] }),
+    pieces: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(200)
+          .regex(
+            IMPORTED_SESSION_ACTION_PATTERN,
+            'Piece actions must use T, L, R, C, A, or H.',
+          ),
+      )
+      .min(1)
+      .max(MAX_IMPORTED_PIECE_COUNT)
+      .openapi({ example: ['LCH', 'RT'] }),
+  })
+  .strict()
+  .openapi('SessionImportRequest')
+
+/** The stored values of one imported session. */
+export const SessionImportSchema = z
+  .object({
+    sessionId: UuidV7Schema,
+    score: z.number().int().nonnegative(),
+    clearedLines: z.number().int().nonnegative(),
+    blocks: z.number().int().nonnegative(),
+  })
+  .openapi('SessionImport')
 
 const BEST_SESSION_COUNT_MESSAGE = `High score session count must be an integer from 1 to ${MAX_BEST_SESSION_COUNT}.`
 

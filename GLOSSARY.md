@@ -37,7 +37,10 @@ Avoid: best score, leaderboard row.
 **High-score detail** (`HighScoreDetail`) — One high-score row with its session `statistics`, its `gameId`, and the score statistics of the best finished sessions of that game. `GET /v1/high-scores/{sessionId}` returns it. Each best-session entry carries `sessionId`, `userId`, `name`, `type`, `score`, `clearedLines`, `blocks`, and `achievedAt`, and it carries no action strings. The list orders by score descending, then `achievedAt`, then the session id. Read the `Game replay` term for the stored game and the actions.
 Avoid: score card, score page, row expansion.
 
-**Compact high-score row** — One entry of the `GET /v1/high-scores` list. It is one array of four positions. Position `0` is the session id as a UUIDv7 string. Position `1` is the name, and position `2` is the score. Position `3` is the achievement date as base64 of its `6`-byte big-endian Unix millisecond count. `encodeTimestamp` and `decodeTimestamp` in `packages/pentix-core/src/compact-values.ts` convert the date. The entry carries no property name.
+**Compact high-score row** — One entry of the `GET /v1/high-scores` list. It is one array of five positions. Position `0` is the session id as a UUIDv7 string. Position `1` is the name, and position `2` is the score. Position `3` is the achievement date as base64 of its `6`-byte big-endian Unix millisecond count. Position `4` is the user type, `human` or `ai`. `encodeTimestamp` and `decodeTimestamp` in `packages/pentix-core/src/compact-values.ts` convert the date. The entry carries no property name.
+
+**High-score panel** (`RightPanel`) — The right column of the game screen. A two-button toggle offers `Demo boards` or `High scores`, and exactly one panel shows at a time. The hidden panel stays mounted, so the rail keeps auto-playing. The table lists the first `10` rows of one `GET /v1/high-scores` read, and its `AI` checkbox selects `type=human` or `type=both`.
+Avoid: score board, leaderboard panel, tab bar.
 Avoid: score tuple, short row.
 
 **Game replay** (`GameReplay`) — One stored game with the best finished sessions of that game and their per-piece action strings. `GET /v1/games/{gameId}/replays` returns it. `game.board` is one row-major `0`/`1` line, `game.pieceIds` is base64 with one byte per id, and entry `j` of `bestSessions[i].actions` applies to `game.pieceIds[j]`. The list orders by score descending, then `achievedAt`, then the session id, and `bestSessionCount` caps it.
@@ -133,8 +136,11 @@ Avoid: move symbol, opcode.
 **Piece action log** (`PieceActionLog`) — One played piece with its numeric catalog ID and its action string, for example `"RCTT"`.
 Avoid: piece record, move list.
 
-**Session action log** (`SessionActionLog`) — The ordered per-piece action log of one session. It is the durable representation of the session. A demo log also carries its opening `level` and its `seedColumn`, so replay reproduces the seeded mino and the starting level. A human log carries neither field.
+**Session action log** (`SessionActionLog`) — The ordered per-piece action log of one session. It is the durable representation of the session. A demo log also carries its opening `level` and its `seedColumn`, so replay reproduces the seeded mino and the starting level. A live human log carries neither field, and an imported human log carries `level` so its replay scores at the level the local game opened on.
 Avoid: history, recording, transcript.
+
+**Session import** (`POST /v1/session-imports`) — One finished browser game sent to the server as a name, an opening level, the game piece ids, and one action string per played piece. The server replays the log, stores the game and the session, and submits the human high-score row. The body carries no board and no score.
+Avoid: session upload, game upload, sync.
 
 **Replay** (`replayPentixGameSession`) — The reconstruction of a session by folding the recorded actions through the deterministic engine.
 Avoid: playback, re-run.

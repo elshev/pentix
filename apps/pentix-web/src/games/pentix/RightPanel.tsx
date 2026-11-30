@@ -1,0 +1,85 @@
+/** The right panel: the demo-board rail or the high-score table, one at a time. */
+import type { Dispatch } from 'react'
+
+import type { DemoBoardState, GameAction } from '../../engine/gameReducer.ts'
+import { DemoBoard } from './DemoBoard.tsx'
+import { HighScoreTable } from './HighScoreTable.tsx'
+import type { HighScoreRead } from './useHighScores.ts'
+
+/** The two panels that the right column offers. */
+export type RightPanelId = 'demo-boards' | 'high-scores'
+
+interface RightPanelProps {
+  readonly panel: RightPanelId
+  readonly onSelectPanel: (panel: RightPanelId) => void
+  readonly demoBoards: readonly DemoBoardState[]
+  readonly dispatch: Dispatch<GameAction>
+  /** True while the main board runs the attract demo, so a double-click swaps. */
+  readonly canSwap: boolean
+  readonly scores: HighScoreRead
+  readonly showAiScores: boolean
+  readonly onShowAiScoresChange: (next: boolean) => void
+}
+
+/**
+ * The right column of the game screen. Both bodies stay mounted, so the rail
+ * keeps auto-playing behind the table and returns with the sessions it had.
+ * Only the selected body carries no `hidden` attribute.
+ */
+export function RightPanel({
+  panel,
+  onSelectPanel,
+  demoBoards,
+  dispatch,
+  canSwap,
+  scores,
+  showAiScores,
+  onShowAiScoresChange,
+}: RightPanelProps) {
+  return (
+    <aside className="right-panel">
+      <div className="right-panel__toggle" role="group" aria-label="Right panel">
+        <button
+          type="button"
+          className="right-panel__button"
+          aria-pressed={panel === 'demo-boards'}
+          onClick={() => onSelectPanel('demo-boards')}
+        >
+          Demo boards
+        </button>
+        <button
+          type="button"
+          className="right-panel__button"
+          aria-pressed={panel === 'high-scores'}
+          onClick={() => onSelectPanel('high-scores')}
+        >
+          High scores
+        </button>
+      </div>
+      <section
+        className="demo-rail"
+        aria-label="Demo boards"
+        hidden={panel !== 'demo-boards'}
+      >
+        <div className="demo-rail__grid">
+          {demoBoards.map((board) => (
+            <DemoBoard
+              key={board.id}
+              board={board}
+              dispatch={dispatch}
+              canSwap={canSwap}
+            />
+          ))}
+        </div>
+      </section>
+      <div className="right-panel__scores" hidden={panel !== 'high-scores'}>
+        <HighScoreTable
+          state={scores.state}
+          rows={scores.rows}
+          showAiScores={showAiScores}
+          onShowAiScoresChange={onShowAiScoresChange}
+        />
+      </div>
+    </aside>
+  )
+}

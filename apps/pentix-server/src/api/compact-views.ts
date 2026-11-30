@@ -12,6 +12,7 @@ import {
   millisFromUtcDate,
   type PentixGame,
   type PentixGameSession,
+  type UserType,
 } from '../../../../packages/pentix-core/dist/index.js'
 import type { HighScoreView } from '../high-scores.js'
 import type {
@@ -19,10 +20,10 @@ import type {
   CompactPentixGameSession,
 } from './schemas.js'
 
-/** One compact high-score entry: session id, name, score, achievement date. */
-export type CompactHighScoreEntry = [string, string, number, string]
+/** One compact high-score entry: session id, name, score, date, and type. */
+export type CompactHighScoreEntry = [string, string, number, string, UserType]
 
-/** Returns one list entry as its four positions, in a fixed order. */
+/** Returns one list entry as its five positions, in a fixed order. */
 export function toCompactHighScore(view: HighScoreView): CompactHighScoreEntry {
   const milliseconds = millisFromUtcDate(view.achievedAt)
   if (milliseconds === undefined) {
@@ -31,7 +32,13 @@ export function toCompactHighScore(view: HighScoreView): CompactHighScoreEntry {
     )
   }
 
-  return [view.sessionId, view.name, view.score, encodeTimestamp(milliseconds)]
+  return [
+    view.sessionId,
+    view.name,
+    view.score,
+    encodeTimestamp(milliseconds),
+    view.type,
+  ]
 }
 
 /** Returns the compact body of one game. */

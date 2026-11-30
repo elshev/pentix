@@ -65,6 +65,9 @@ Allowed status values:
 | 2026-11-30 | [add-structured-logging](../../openspec/changes/archive/2026-11-30-add-structured-logging/design.md) | One `ILogger` in `pentix-core`, a Pino adapter with stamped files, size rotation and count retention, request and lifecycle records, a `POST /v1/client-logs` batch sink, and an optional `logDirectory` | Accepted |
 | 2026-11-30 | [extend-client-logging](../../openspec/changes/archive/2026-11-30-extend-client-logging/design.md) | `loglevel` as the browser level filter. The server echoes one page correlation id from `X-Correlation-ID` on every response. `correlationId` on every server record, an `onRecord` sink for `Sentry`, and a pure game and demo record table | Accepted |
 | 2026-11-30 | [add-client-sentry](../../openspec/changes/archive/2026-11-30-add-client-sentry/design.md) | `@micro-sentry/browser` behind one `ClientErrorReporter` contract. Page tags, log records as breadcrumbs, an empty DSN as the off switch, and one `onDeliveryFailure` sink on the browser logger | Accepted |
+| 2026-11-30 | [add-high-score-panel](../../openspec/changes/archive/2026-11-30-add-high-score-panel/design.md) | Right-panel toggle with the demo rail or the high-score table, `type=both` list read with a per-entry type, day-only date column, measured list height, and a read after each import | Accepted |
+| 2026-11-30 | [import-finished-session](../../openspec/changes/archive/2026-11-30-import-finished-session/design.md) | One replay-verified import at `game-over`, reducer-owned player log, imported human logs carry `level`, and the import fills the human table | Accepted |
+
 
 
 ## Standing decisions

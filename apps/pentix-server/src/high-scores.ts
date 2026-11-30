@@ -42,12 +42,14 @@ export interface HighScoreView {
   readonly name: string
   readonly score: number
   readonly achievedAt: string
-}
-
-/** One row with the user type, as the detail endpoint returns it. */
-export interface HighScoreDetailRow extends HighScoreView {
   readonly type: UserType
 }
+
+/** The table set of one list read: one user type or both. */
+export type HighScoreListType = UserType | 'both'
+
+/** One row with the user type, as the detail endpoint returns it. */
+export type HighScoreDetailRow = HighScoreView
 
 /** The operation that a completion path needs from the high-score service. */
 export interface HighScoreRecorder {
@@ -119,6 +121,7 @@ function toView(entry: HighScoreEntry): HighScoreView {
     name: entry.name,
     score: entry.score,
     achievedAt: entry.achievedAt,
+    type: entry.type,
   })
 }
 
@@ -195,9 +198,21 @@ export class HighScoreService implements HighScoreRecorder {
     )
   }
 
-  /** Returns one table, in its stored order. */
-  list(type: UserType): readonly HighScoreView[] {
-    return Object.freeze(this.tables[type].map(toView))
+  /**
+   * Returns the requested tables in one stored order. A `both` read orders the
+   * union of the two tables with the one rank rule, so one list holds every row.
+   */
+  list(type: HighScoreListType): readonly HighScoreView[] {
+    if (type !== 'both') {
+      return Object.freeze(this.tables[type].map(toView))
+    }
+
+    return Object.freeze(
+      orderHighScoreEntries(
+        [...this.tables.ai, ...this.tables.human],
+        HIGH_SCORE_TABLE_SIZE * HIGH_SCORE_TYPES.length,
+      ).map(toView),
+    )
   }
 
   /** Returns one row with its user type, or `undefined` when no row matches. */

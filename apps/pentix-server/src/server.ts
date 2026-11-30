@@ -29,6 +29,7 @@ import { ClientLogService } from './client-logs.js'
 import { DemoRunService } from './demo-runs.js'
 import { HighScoreService } from './high-scores.js'
 import { HttpError, HttpStatus } from './http.js'
+import { importFinishedSession } from './session-imports.js'
 import { createInMemoryStorage } from './storage/memory.js'
 import type { PentixStorage } from './storage/repositories.js'
 
@@ -275,6 +276,32 @@ export class PentixGameLifecycle {
     for (const existingUser of this.users.values()) {
       if (existingUser.name.toLowerCase() === normalizedName.toLowerCase()) {
         throw new HttpError(HttpStatus.conflict409, `User with name "${normalizedName}" already exists.`)
+      }
+    }
+
+    const user = createUser({
+      id: this.createId(),
+      name: normalizedName,
+      type: 'human',
+    })
+    await this.storage.users.create(user)
+    this.users.set(user.id, user)
+    this.logger.info('User created', { userId: user.id })
+    return user
+  }
+
+  /**
+   * Returns the human user of one name, or creates it. An import repeats the
+   * player's name, so the name is the identity that keeps one user.
+   */
+  async findOrCreateHumanUser(name: string): Promise<User> {
+    const normalizedName = name.trim()
+    for (const user of this.users.values()) {
+      if (
+        user.type === 'human' &&
+        user.name.toLowerCase() === normalizedName.toLowerCase()
+      ) {
+        return user
       }
     }
 
@@ -568,6 +595,16 @@ export async function createPentixServer(
     demoRuns,
     highScores,
     new ClientLogService(clientLogger),
+    (request) =>
+      importFinishedSession(
+        {
+          storage,
+          highScores,
+          lifecycle,
+          createId: context.createId ?? uuidv7,
+        },
+        request,
+      ),
     logger,
   )
 

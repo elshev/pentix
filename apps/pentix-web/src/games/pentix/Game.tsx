@@ -1,6 +1,6 @@
 /** Pentix game screen wiring the board, HUD, controls, settings, and game loop. */
 import { utcMillisNow } from '#pentix/core'
-import { useMemo, useReducer, useRef, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
 import {
   createGameReducer,
@@ -12,15 +12,17 @@ import {
 import { clientLogger } from '../../logging/clientLogger.ts'
 import { BoardView } from './BoardView.tsx'
 import { Controls } from './Controls.tsx'
-import { DemoBoard } from './DemoBoard.tsx'
 import { Hud } from './Hud.tsx'
+import { RightPanel, type RightPanelId } from './RightPanel.tsx'
 import { Settings } from './Settings.tsx'
 import { useDemoController } from './useDemoController.ts'
 import { useDemoRestart } from './useDemoRestart.ts'
 import { useGameEventLog } from './useGameEventLog.ts'
 import { useGameLoop } from './useGameLoop.ts'
 import { useGameOverCooldown } from './useGameOverCooldown.ts'
+import { useHighScores } from './useHighScores.ts'
 import { useKeyboardControls } from './useKeyboardControls.ts'
+import { useSessionImport } from './useSessionImport.ts'
 
 interface OverlayProps {
   readonly title: string
@@ -75,6 +77,59 @@ export function Game() {
   const [statsOpen, setStatsOpen] = useState(false)
   const resumeOnClose = useRef(false)
 
+  // The high-score list is bounded by the board column height, so only the list
+  // scrolls. The measured value lands on `--board-height` for the CSS rule.
+  const layoutRef = useRef<HTMLDivElement>(null)
+  const columnRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const layout = layoutRef.current
+    const column = columnRef.current
+    if (layout === null || column === null) {
+      return undefined
+    }
+
+    const observer = new ResizeObserver(() => {
+      layout.style.setProperty(
+        '--board-height',
+        `${column.getBoundingClientRect().height}px`,
+      )
+    })
+    observer.observe(column)
+
+    return () => {
+      observer.disconnect()
+      layout.style.removeProperty('--board-height')
+    }
+  }, [])
+
+  // The right column shows one panel at a time. The rail keeps its timers behind
+  // the table, and the high-score read runs only while the table is selected.
+  const [rightPanel, setRightPanel] = useState<RightPanelId>('demo-boards')
+  const [showAiScores, setShowAiScores] = useState(false)
+  const scores = useHighScores()
+
+  function selectPanel(next: RightPanelId) {
+    if (next === rightPanel) {
+      return
+    }
+    setRightPanel(next)
+    clientLogger.debug('Right panel changed', { panel: next })
+    if (next === 'high-scores') {
+      scores.read(showAiScores)
+    }
+  }
+
+  function changeShowAiScores(next: boolean) {
+    if (next === showAiScores) {
+      return
+    }
+    setShowAiScores(next)
+    clientLogger.debug('AI scores shown', { ai: next })
+    if (rightPanel === 'high-scores') {
+      scores.read(next)
+    }
+  }
+
   function toggleStats() {
     if (statsOpen) {
       setStatsOpen(false)
@@ -105,6 +160,13 @@ export function Game() {
     dispatch,
   )
   useKeyboardControls(phase, dispatch)
+  // A finished game sends its import, and a visible table reads again once the
+  // row is stored, so the new score appears without a page reload.
+  useSessionImport(state, () => {
+    if (rightPanel === 'high-scores') {
+      scores.read(showAiScores)
+    }
+  })
   useGameOverCooldown(phase === 'game-over' && !gameOverReady, dispatch)
   // The attract cycle restarts only once every board has ended, so a finished
   // main demo waits for the rail instead of starting a new demo beside it.
@@ -121,8 +183,8 @@ export function Game() {
 
   return (
     <section className="game">
-      <div className="game__layout">
-        <div className="game__column">
+      <div className="game__layout" ref={layoutRef}>
+        <div className="game__column" ref={columnRef}>
           <Hud
             name={name}
             statistics={session.statistics}
@@ -186,19 +248,18 @@ export function Game() {
             {label}
           </p>
         </div>
-        {/* The rail reserves four slots per row for the planned twelve boards. */}
-        <aside className="demo-rail" aria-label="Demo boards">
-          <div className="demo-rail__grid">
-            {demoBoards.map((board) => (
-              <DemoBoard
-                key={board.id}
-                board={board}
-                dispatch={dispatch}
-                canSwap={canSwapBoards}
-              />
-            ))}
-          </div>
-        </aside>
+        {/* The right column offers the demo-board rail or the high-score table.
+            Both bodies stay mounted, so the rail keeps playing while hidden. */}
+        <RightPanel
+          panel={rightPanel}
+          onSelectPanel={selectPanel}
+          demoBoards={demoBoards}
+          dispatch={dispatch}
+          canSwap={canSwapBoards}
+          scores={scores}
+          showAiScores={showAiScores}
+          onShowAiScoresChange={changeShowAiScores}
+        />
       </div>
     </section>
   )

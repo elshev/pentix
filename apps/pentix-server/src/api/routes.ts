@@ -9,6 +9,10 @@ import { DEFAULT_DEMO_RUN_GAME_COUNT, type DemoRunService } from '../demo-runs.j
 import { buildGameReplay } from '../game-replays.js'
 import { buildHighScoreDetail } from '../high-score-details.js'
 import type { HighScoreService } from '../high-scores.js'
+import type {
+  SessionImportRequest,
+  SessionImportResult,
+} from '../session-imports.js'
 import type { PentixGameLifecycle } from '../server.js'
 import { writeJson } from './responses.js'
 import {
@@ -36,12 +40,19 @@ import {
   PentixGameSchema,
   PentixGameSessionSchema,
   RotateRequestSchema,
+  SessionImportRequestSchema,
+  SessionImportSchema,
   StartDemoRunRequestSchema,
   UserListSchema,
   UserSchema,
   idParams,
 } from './schemas.js'
 import { versionedPath } from './version.js'
+
+/** One finished-session import, as the route calls it. */
+export type SessionImporter = (
+  request: SessionImportRequest,
+) => Promise<SessionImportResult>
 
 const createGameRoute = createRoute({
   method: 'post',
@@ -371,11 +382,12 @@ const listHighScoresRoute = createRoute({
   method: 'get',
   path: versionedPath('/high-scores'),
   tags: ['High scores'],
-  summary: 'List the best finished sessions for one user type',
+  summary: 'List the best finished sessions for one user type or for both',
   request: { query: HighScoreQuerySchema },
   responses: {
     200: {
-      description: 'The high-score table for the requested user type.',
+      description:
+        'The high-score table of the requested user type, or both tables in one order.',
       content: { 'application/json': { schema: HighScoreListSchema } },
     },
     400: {
@@ -406,6 +418,32 @@ const getHighScoreDetailRoute = createRoute({
     },
     404: {
       description: 'The row or its stored session log was not found.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+  },
+})
+
+const importFinishedSessionRoute = createRoute({
+  method: 'post',
+  path: versionedPath('/session-imports'),
+  tags: ['Sessions'],
+  summary: 'Store one finished browser session and its score',
+  request: {
+    body: {
+      content: { 'application/json': { schema: SessionImportRequestSchema } },
+    },
+  },
+  responses: {
+    201: {
+      description: 'The stored session and its derived values.',
+      content: { 'application/json': { schema: SessionImportSchema } },
+    },
+    400: {
+      description: 'The body or its piece ids are outside a rule.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    409: {
+      description: 'The replay does not end the session.',
       content: { 'application/json': { schema: ErrorResponseSchema } },
     },
   },
@@ -455,6 +493,7 @@ export const PENTIX_ROUTE_CONFIGS = [
   getDemoRunRoute,
   listHighScoresRoute,
   getHighScoreDetailRoute,
+  importFinishedSessionRoute,
   submitClientLogsRoute,
 ] as const
 
@@ -488,6 +527,7 @@ export function buildPentixRoutes(
   demoRuns: DemoRunService,
   highScores: HighScoreService,
   clientLogs: ClientLogService,
+  sessionImports: SessionImporter,
 ) {
   const createGame: RouteHandler<typeof createGameRoute> = async (c) => {
     const body = c.req.valid('json')
@@ -658,6 +698,12 @@ export function buildPentixRoutes(
     })
   }
 
+  const importFinishedSession: RouteHandler<
+    typeof importFinishedSessionRoute
+  > = async (c) => {
+    return writeJson(c, HttpStatus.created201, await sessionImports(c.req.valid('json')))
+  }
+
   return [
     { route: createGameRoute, handler: createGame },
     { route: getGameReplayRoute, handler: getGameReplay },
@@ -674,6 +720,7 @@ export function buildPentixRoutes(
     { route: getDemoRunRoute, handler: getDemoRun },
     { route: listHighScoresRoute, handler: listHighScores },
     { route: getHighScoreDetailRoute, handler: getHighScoreDetail },
+    { route: importFinishedSessionRoute, handler: importFinishedSession },
     { route: submitClientLogsRoute, handler: submitClientLogs },
   ] as const
 }
