@@ -35,6 +35,11 @@ import {
   clientLogEndpoint,
   configuredClientLogOrigin,
 } from '../apps/pentix-web/src/logging/endpoint.ts'
+import {
+  configuredSentryDsn,
+  configuredSentryEnvironment,
+  createMicroSentryReporter,
+} from '../apps/pentix-web/src/logging/sentry.ts'
 
 function createDeps(pieceIds = [0]) {
   let idCounter = 0
@@ -2397,6 +2402,339 @@ test('an active demo board writes nothing while it plays', () => {
   const second = demoBoardState('active', { ...statistics, score: 20 })
 
   assert.equal(describeDemoBoardEvent(first, second), undefined)
+})
+
+// --- Client error reporter ------------------------------------------------
+
+/** A Sentry client that keeps every call. */
+function stubSentryClient() {
+  const tags = []
+  const extras = []
+  const messages = []
+  const errors = []
+  const breadcrumbs = []
+
+  return {
+    tags,
+    extras,
+    messages,
+    errors,
+    breadcrumbs,
+    setTags(value) {
+      tags.push(value)
+      return this
+    },
+    setTag(key, value) {
+      tags.push({ [key]: value })
+      return this
+    },
+    setExtras(value) {
+      extras.push(value)
+      return this
+    },
+    captureMessage(message, level) {
+      messages.push({ message, level })
+    },
+    report(error) {
+      errors.push(error)
+    },
+    addBreadcrumb(breadcrumb) {
+      breadcrumbs.push(breadcrumb)
+    },
+  }
+}
+
+/** Reporter options that never reach the network. */
+function sentryReporterOptions(overrides = {}) {
+  return {
+    dsn: 'https://key@example.com/42',
+    environment: '',
+    correlationId: 'run-42',
+    pageUrl: 'http://localhost:5173/',
+    ...overrides,
+  }
+}
+
+test('a configured DSN builds one enabled reporter', () => {
+  const client = stubSentryClient()
+  const reporter = createMicroSentryReporter(sentryReporterOptions({ client }))
+
+  assert.equal(reporter.enabled, true)
+
+  reporter.reportError(new Error('boom'))
+
+  assert.equal(client.errors.length, 1)
+})
+
+test('an empty DSN disables the reporter', () => {
+  const reporter = createMicroSentryReporter(sentryReporterOptions({ dsn: '' }))
+
+  assert.equal(reporter.enabled, false)
+  assert.doesNotThrow(() => {
+    reporter.reportError(new Error('boom'))
+    reporter.reportMessage('line', 'info')
+    reporter.addBreadcrumb({
+      time: FIXED_CLIENT_LOG_TIME,
+      level: 'info',
+      message: 'line',
+    })
+    reporter.setPhase('playing')
+  })
+})
+
+test('a client failure reaches no caller', () => {
+  const throwClient = () => {
+    throw new Error('client failure')
+  }
+  const reporter = createMicroSentryReporter(
+    sentryReporterOptions({
+      client: {
+        setTags: throwClient,
+        setTag: throwClient,
+        setExtras: throwClient,
+        captureMessage: throwClient,
+        report: throwClient,
+        addBreadcrumb: throwClient,
+      },
+    }),
+  )
+
+  assert.doesNotThrow(() => {
+    reporter.reportError(new Error('boom'))
+    reporter.reportMessage('line', 'warn')
+    reporter.addBreadcrumb({
+      time: FIXED_CLIENT_LOG_TIME,
+      level: 'error',
+      message: 'line',
+    })
+    reporter.setPhase('playing')
+  })
+})
+
+test('an error event carries the page tags and the report context', () => {
+  const client = stubSentryClient()
+  const reporter = createMicroSentryReporter(sentryReporterOptions({ client }))
+
+  reporter.reportError(new Error('boom'), { score: 120 })
+
+  assert.deepEqual(client.tags[0], {
+    correlationId: 'run-42',
+    app: 'pentix-web',
+    url: 'http://localhost:5173/',
+  })
+  assert.deepEqual(client.extras[0], { score: 120 })
+  assert.equal(client.errors.length, 1)
+})
+
+test('the phase tag follows the last phase', () => {
+  const client = stubSentryClient()
+  const reporter = createMicroSentryReporter(sentryReporterOptions({ client }))
+
+  reporter.setPhase('playing')
+  reporter.reportError(new Error('boom'))
+
+  assert.deepEqual(client.tags[1], { phase: 'playing' })
+})
+
+test('a warn message uses the warning severity', () => {
+  const client = stubSentryClient()
+  const reporter = createMicroSentryReporter(sentryReporterOptions({ client }))
+
+  reporter.reportMessage('Delivery failed', 'warn')
+
+  assert.deepEqual(client.messages[0], {
+    message: 'Delivery failed',
+    level: 'warning',
+  })
+})
+
+test('a string reason becomes an error with that text', () => {
+  const client = stubSentryClient()
+  const reporter = createMicroSentryReporter(sentryReporterOptions({ client }))
+
+  reporter.reportError('boom')
+
+  assert.ok(client.errors[0] instanceof Error)
+  assert.equal(client.errors[0].message, 'boom')
+})
+
+test('an error-like object keeps its name, message, and stack', () => {
+  const client = stubSentryClient()
+  const reporter = createMicroSentryReporter(sentryReporterOptions({ client }))
+
+  reporter.reportError({
+    name: 'DemoError',
+    message: 'plan failed',
+    stack: 'at plan',
+  })
+
+  assert.ok(client.errors[0] instanceof Error)
+  assert.equal(client.errors[0].name, 'DemoError')
+  assert.equal(client.errors[0].message, 'plan failed')
+  assert.equal(client.errors[0].stack, 'at plan')
+})
+
+test('an info record becomes one breadcrumb', () => {
+  const client = stubSentryClient()
+  const reporter = createMicroSentryReporter(sentryReporterOptions({ client }))
+
+  reporter.addBreadcrumb({
+    time: FIXED_CLIENT_LOG_TIME,
+    level: 'info',
+    message: 'Game started',
+    context: { level: 9 },
+  })
+
+  assert.equal(client.breadcrumbs.length, 1)
+  assert.deepEqual(client.breadcrumbs[0], {
+    category: 'log',
+    message: 'Game started',
+    level: 'info',
+    data: { level: 9, time: FIXED_CLIENT_LOG_TIME },
+  })
+})
+
+test('an error record carries the error severity', () => {
+  const client = stubSentryClient()
+  const reporter = createMicroSentryReporter(sentryReporterOptions({ client }))
+
+  reporter.addBreadcrumb({
+    time: FIXED_CLIENT_LOG_TIME,
+    level: 'error',
+    message: 'Game failed',
+    error: { name: 'Error', message: 'boom' },
+  })
+
+  assert.equal(client.breadcrumbs[0].level, 'error')
+})
+
+test('a breadcrumb keeps the batch unchanged', async () => {
+  const client = stubSentryClient()
+  const reporter = createMicroSentryReporter(sentryReporterOptions({ client }))
+  const requests = []
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: stubConsole(),
+      batchSize: 2,
+      onRecord: (record) => reporter.addBreadcrumb(record),
+      send: async (request) => {
+        requests.push(request)
+        return true
+      },
+    }),
+  )
+
+  logger.info('first')
+  logger.info('second')
+  await logger.flush()
+
+  assert.equal(client.breadcrumbs.length, 2)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].records.length, 2)
+})
+
+test('the sentry build values default to empty strings', () => {
+  assert.equal(configuredSentryDsn(), '')
+  assert.equal(configuredSentryEnvironment(), '')
+
+  const reporter = createMicroSentryReporter({
+    dsn: configuredSentryDsn(),
+    environment: configuredSentryEnvironment(),
+    correlationId: 'run-42',
+  })
+
+  assert.equal(reporter.enabled, false)
+})
+
+// --- Client log delivery sink --------------------------------------------
+
+test('the first failed flush calls the delivery sink once', async () => {
+  const reasons = []
+  const target = stubConsole()
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: target,
+      send: async () => false,
+      onDeliveryFailure: (reason) => reasons.push(reason),
+    }),
+  )
+
+  logger.info('first')
+  await logger.flush()
+
+  assert.deepEqual(reasons, [false])
+  assert.equal(target.lines.filter((line) => line[0] === 'warn').length, 1)
+})
+
+test('a second failed flush calls no delivery sink', async () => {
+  const reasons = []
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: stubConsole(),
+      send: async () => false,
+      onDeliveryFailure: (reason) => reasons.push(reason),
+    }),
+  )
+
+  logger.info('first')
+  await logger.flush()
+  logger.info('second')
+  await logger.flush()
+
+  assert.deepEqual(reasons, [false])
+})
+
+test('a successful flush calls no delivery sink', async () => {
+  const reasons = []
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: stubConsole(),
+      onDeliveryFailure: (reason) => reasons.push(reason),
+    }),
+  )
+
+  logger.info('first')
+  await logger.flush()
+
+  assert.equal(reasons.length, 0)
+})
+
+test('a thrown send reaches the delivery sink', async () => {
+  const failure = new Error('offline')
+  const reasons = []
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: stubConsole(),
+      send: async () => {
+        throw failure
+      },
+      onDeliveryFailure: (reason) => reasons.push(reason),
+    }),
+  )
+
+  logger.info('first')
+  await logger.flush()
+
+  assert.deepEqual(reasons, [failure])
+})
+
+test('a throwing delivery sink keeps the page running', async () => {
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: stubConsole(),
+      send: async () => {
+        throw new Error('offline')
+      },
+      onDeliveryFailure: () => {
+        throw new Error('sink failure')
+      },
+    }),
+  )
+
+  logger.info('first')
+  await logger.flush()
+
+  assert.equal(logger.pendingRecords.length, 0)
 })
 
 

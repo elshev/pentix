@@ -85,6 +85,12 @@ export interface BrowserLoggerOptions {
    * breadcrumb. A throw from the sink reaches no caller.
    */
   readonly onRecord?: (record: LogRecord) => void
+  /**
+   * A sink that receives the first delivery failure of this logger. The reason
+   * is `false` for a rejected batch, and the caught value for a thrown send. A
+   * throw from the sink reaches no caller.
+   */
+  readonly onDeliveryFailure?: (reason: unknown) => void
   /** Timer used for the interval flush. */
   readonly schedule?: (
     run: () => void,
@@ -222,6 +228,7 @@ export function createBrowserLogger(
   const clock = options.clock ?? utcInstantNow
   const correlationId = options.correlationId ?? createCorrelationId()
   const onRecord = options.onRecord
+  const onDeliveryFailure = options.onDeliveryFailure
   const send = options.send ?? fetchSend
   const schedule =
     options.schedule ??
@@ -257,13 +264,23 @@ export function createBrowserLogger(
     }, flushIntervalMs)
   }
 
-  function warnDelivery(): void {
+  function warnDelivery(reason: unknown): void {
     if (deliveryWarned) {
       return
     }
 
     deliveryWarned = true
     consoleTarget.warn('Pentix client log delivery failed; the batch was dropped.')
+
+    if (onDeliveryFailure === undefined) {
+      return
+    }
+
+    try {
+      onDeliveryFailure(reason)
+    } catch {
+      // A sink cannot break a log call.
+    }
   }
 
   async function flushOnce(): Promise<void> {
@@ -275,10 +292,10 @@ export function createBrowserLogger(
 
     try {
       if (!(await send({ endpoint, records: batch, correlationId }))) {
-        warnDelivery()
+        warnDelivery(false)
       }
-    } catch {
-      warnDelivery()
+    } catch (error) {
+      warnDelivery(error)
     }
   }
 

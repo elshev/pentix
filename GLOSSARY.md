@@ -253,6 +253,15 @@ Avoid: log upload, log payload, log request.
 **Log file rotation** (`createRotatingFileSink`) — The rule that opens the next stamped file at `maxFileBytes` and deletes the oldest names beyond `maxFileCount`. The defaults are `10485760` bytes and `14` files, and the rule never touches the other file kind.
 Avoid: log rolling, log recycling, log cleanup.
 
+**Error reporter** (`ClientErrorReporter`) — The one reporter of the browser page. `reportError` sends one event, `reportMessage` sends one message, `addBreadcrumb` adds one breadcrumb, and `setPhase` sets the `phase` tag. `createMicroSentryReporter` in `apps/pentix-web/src/logging/sentry.ts` builds it, and an empty `VITE_PENTIX_SENTRY_DSN` value disables every call.
+Avoid: Sentry client, error handler, crash reporter.
+
+**Sentry event** — One failure that the page sends to the Sentry project. It carries the exception, the page tags, the report context in `extra`, and the breadcrumbs. `reportFailure` writes one event beside one log record.
+Avoid: crash report, incident, error ticket.
+
+**Breadcrumb** — One log record as the Sentry client receives it: the message, the mapped severity, the category `log`, and `data` with the record context and `time`. The client keeps the newest `100` values.
+Avoid: trail, hint, crumb.
+
 ## Time
 
 **UTC date string** (`UTC_DATE_PATTERN`) — The only date form that a stored row or an API body carries. It holds `24` characters in the form `YYYY-MM-DDTHH:mm:ss.sssZ`, for example `2026-11-29T10:00:00.000Z`. `utcDateFromMillis` and `utcDateFromInstant` write it, and `millisFromUtcDate` reads it. Every conversion passes the `utc` zone to `luxon` inside `packages/pentix-core/src/datetime.ts`. A native local-clock member is an ESLint error outside that module.
