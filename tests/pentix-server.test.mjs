@@ -21,6 +21,7 @@ import {
   HighScoreSessionSummarySchema,
   PentixGameSchema,
   PentixGameSessionSchema,
+  SessionImportSchema,
   UserListSchema,
   UserSchema,
 } from '../apps/pentix-server/dist/api/schemas.js'
@@ -2392,7 +2393,7 @@ test('GET /openapi.json serves the documented API', async () => {
     assert.deepEqual(apiDocument.servers, [
       { url: handle.url, description: 'This server' },
     ])
-    assert.equal(Object.keys(apiDocument.paths).length, 15)
+    assert.equal(Object.keys(apiDocument.paths).length, 16)
 
     for (const path of Object.keys(apiDocument.paths)) {
       assert.ok(
@@ -2463,13 +2464,13 @@ test('the document matches the registered routes', async () => {
     assert.ok(entrySchema.properties.scores)
     const scoreEntry = apiDocument.components.schemas.HighScoreEntry
     assert.equal(scoreEntry.type, 'array')
-    assert.equal(scoreEntry.minItems, 4)
-    assert.equal(scoreEntry.maxItems, 4)
+    assert.equal(scoreEntry.minItems, 5)
+    assert.equal(scoreEntry.maxItems, 5)
     assert.equal(scoreEntry.properties, undefined)
-    assert.equal(scoreEntry.items.anyOf.length, 4)
+    assert.equal(scoreEntry.items.anyOf.length, 5)
     assert.match(
       scoreEntry.description,
-      /session id, name, score, and achievement date/,
+      /session id, name, score, achievement date, and user type/,
     )
     for (const schemaName of [
       'HighScoreDetail',
@@ -2585,7 +2586,7 @@ test('every route config has exactly one handler', () => {
 
 test('every route key carries the /v1 prefix', () => {
   const keys = listPentixRouteKeys()
-  assert.equal(keys.length, 16)
+  assert.equal(keys.length, 17)
 
   for (const key of keys) {
     const path = key.split(' ')[1]
@@ -2627,7 +2628,11 @@ test('the document derives its constraints from the route schemas', async () => 
       apiPath('/high-scores')
     ].get.parameters.find((parameter) => parameter.name === 'type')
     assert.equal(highScoreTypeParameter.in, 'query')
-    assert.deepEqual(highScoreTypeParameter.schema.enum, ['ai', 'human'])
+    assert.deepEqual(highScoreTypeParameter.schema.enum, [
+      'ai',
+      'both',
+      'human',
+    ])
 
     const highScoreResponse = resolveSchema(
       apiDocument,
@@ -2635,6 +2640,57 @@ test('the document derives its constraints from the route schemas', async () => 
         .content['application/json'].schema,
     )
     assert.deepEqual(highScoreResponse.required.sort(), ['scores', 'type'])
+
+    const scoresSchema = highScoreResponse.properties.scores
+    const entrySchema = Array.isArray(scoresSchema.items)
+      ? scoresSchema
+      : resolveSchema(apiDocument, scoresSchema.items)
+    const entryPositions = entrySchema.items.anyOf
+    assert.equal(entryPositions.length, 5)
+    assert.deepEqual(
+      resolveSchema(apiDocument, entryPositions[4]).enum,
+      ['human', 'ai'],
+    )
+  } finally {
+    await handle.close()
+  }
+})
+
+test('the document documents the session import operation', async () => {
+  const handle = await startTestServer()
+
+  try {
+    const apiDocument = await fetchApiDocument(handle.url)
+    const operation = apiDocument.paths[apiPath('/session-imports')].post
+
+    assert.deepEqual(operation.tags, ['Sessions'])
+    assert.equal(typeof operation.summary, 'string')
+
+    const requestSchema = resolveSchema(
+      apiDocument,
+      operation.requestBody.content['application/json'].schema,
+    )
+    assert.deepEqual(requestSchema.required.sort(), [
+      'name',
+      'openingLevel',
+      'pieceIds',
+      'pieces',
+    ])
+
+    for (const status of ['201', '400', '409']) {
+      assert.ok(operation.responses[status])
+    }
+
+    const responseSchema = resolveSchema(
+      apiDocument,
+      operation.responses['201'].content['application/json'].schema,
+    )
+    assert.deepEqual(responseSchema.required.sort(), [
+      'blocks',
+      'clearedLines',
+      'score',
+      'sessionId',
+    ])
   } finally {
     await handle.close()
   }
@@ -3286,11 +3342,13 @@ test('a compact entry carries the millisecond count of its date', () => {
     name: 'Ada',
     score: 1200,
     achievedAt: FIXED_HIGH_SCORE_DATE,
+    type: 'human',
   }
   const entry = toCompactHighScore(view)
 
-  assert.equal(entry.length, 4)
+  assert.equal(entry.length, 5)
   assert.equal(decodeTimestamp(entry[3]), Date.parse(FIXED_HIGH_SCORE_DATE))
+  assert.equal(entry[4], 'human')
   assert.throws(
     () => toCompactHighScore({ ...view, achievedAt: '2026-11-28T10:15:00' }),
     /outside the UTC date form/,
@@ -3499,6 +3557,7 @@ test('the high-score service loads once and answers reads from memory', async ()
         name: 'Ada',
         score: 900,
         achievedAt: FIXED_HIGH_SCORE_DATE,
+        type: 'human',
       },
     ])
 
@@ -3521,6 +3580,7 @@ test('the high-score service loads once and answers reads from memory', async ()
       name: 'Grace',
       score: 1000,
       achievedAt: FIXED_HIGH_SCORE_DATE,
+      type: 'human',
     })
     assert.deepEqual(service.find(submittedSessionId), {
       sessionId: submittedSessionId,
@@ -3716,6 +3776,7 @@ test('a finished human session enters the human high-score table', async () => {
         'Ada',
         finished.statistics.score,
         encodeTimestamp(Date.parse(clock.toISOString())),
+        'human',
       ],
     ])
 
@@ -3802,11 +3863,11 @@ test('GET /v1/high-scores rejects a missing or bad type filter', async () => {
         /application\/json/,
       )
       assert.deepEqual(await response.json(), {
-        message: 'High score type must be one of: ai, human.',
+        message: 'High score type must be one of: ai, both, human.',
       })
     }
 
-    for (const type of ['ai', 'human']) {
+    for (const type of ['ai', 'both', 'human']) {
       const response = await fetch(
         apiUrl(handle.url, `/high-scores?type=${type}`),
       )
@@ -3815,6 +3876,360 @@ test('GET /v1/high-scores rejects a missing or bad type filter', async () => {
     }
   } finally {
     await handle.close()
+  }
+})
+
+test('a both read ranks the two tables in one list', async () => {
+  const storage = createInMemoryStorage()
+  const rows = [
+    highScoreEntry({
+      sessionId: '018f0000-0000-7000-8000-0000000000c1',
+      name: 'Ada',
+      score: 1200,
+      achievedAt: '2026-11-28T10:00:00.000Z',
+    }),
+    highScoreEntry({
+      sessionId: '018f0000-0000-7000-8000-0000000000c2',
+      name: 'Grace',
+      score: 800,
+      achievedAt: '2026-11-28T10:05:00.000Z',
+    }),
+    highScoreEntry({
+      sessionId: '018f0000-0000-7000-8000-0000000000c3',
+      name: 'Delphi 5',
+      type: 'ai',
+      score: 1100,
+      achievedAt: '2026-11-28T10:02:00.000Z',
+    }),
+  ]
+  for (const row of rows) {
+    await storage.highScores.submit(row, HIGH_SCORE_TABLE_SIZE)
+  }
+
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, selectPieceId: () => 0 },
+  })
+
+  try {
+    const { status, body } = await getJson(
+      handle.url,
+      apiPath('/high-scores?type=both'),
+    )
+    assert.equal(status, 200)
+    assert.equal(body.type, 'both')
+
+    const parsed = HighScoreListSchema.parse(body)
+    assert.deepEqual(
+      parsed.scores.map((entry) => entry[2]),
+      [1200, 1100, 800],
+    )
+    assert.deepEqual(
+      parsed.scores.map((entry) => entry[4]),
+      ['human', 'ai', 'human'],
+    )
+
+    const humanOnly = HighScoreListSchema.parse(
+      (await getJson(handle.url, apiPath('/high-scores?type=human'))).body,
+    )
+    assert.deepEqual(
+      humanOnly.scores.map((entry) => entry[1]),
+      ['Ada', 'Grace'],
+    )
+  } finally {
+    await handle.close()
+    storage.close()
+  }
+})
+
+test('a both read orders a tie by date and then session id', async () => {
+  const storage = createInMemoryStorage()
+  const rows = [
+    highScoreEntry({
+      sessionId: '018f0000-0000-7000-8000-0000000000d3',
+      name: 'Ada',
+      score: 900,
+      achievedAt: '2026-11-28T10:00:00.000Z',
+    }),
+    highScoreEntry({
+      sessionId: '018f0000-0000-7000-8000-0000000000d1',
+      name: 'Delphi 5',
+      type: 'ai',
+      score: 900,
+      achievedAt: '2026-11-28T09:00:00.000Z',
+    }),
+    highScoreEntry({
+      sessionId: '018f0000-0000-7000-8000-0000000000d2',
+      name: 'Random',
+      type: 'ai',
+      score: 900,
+      achievedAt: '2026-11-28T10:00:00.000Z',
+    }),
+  ]
+  for (const row of rows) {
+    await storage.highScores.submit(row, HIGH_SCORE_TABLE_SIZE)
+  }
+
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, selectPieceId: () => 0 },
+  })
+
+  try {
+    const parsed = HighScoreListSchema.parse(
+      (await getJson(handle.url, apiPath('/high-scores?type=both'))).body,
+    )
+    assert.deepEqual(
+      parsed.scores.map((entry) => entry[0]),
+      [
+        '018f0000-0000-7000-8000-0000000000d1',
+        '018f0000-0000-7000-8000-0000000000d2',
+        '018f0000-0000-7000-8000-0000000000d3',
+      ],
+    )
+  } finally {
+    await handle.close()
+    storage.close()
+  }
+})
+
+test('an imported finished session enters the human table', async () => {
+  const storage = createInMemoryStorage()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, selectPieceId: () => 0 },
+  })
+
+  try {
+    const user = await createTestUser(handle, 'Ada')
+    const finished = await playHumanSessionToGameOver(handle, user.id)
+    const storedLog = (await storage.sessions.load()).sessions.find(
+      (entry) => entry.sessionId === finished.id,
+    )
+    const storedGame = (await storage.games.load()).games.find(
+      (entry) => entry.id === storedLog.gameId,
+    )
+    const body = {
+      name: 'Imported Ada',
+      openingLevel: 1,
+      pieceIds: [...storedGame.pieceIds],
+      pieces: storedLog.pieces.map((piece) => piece.actions),
+    }
+
+    const response = await post(handle.url, apiPath('/session-imports'), body)
+    assert.equal(response.status, 201)
+    const imported = SessionImportSchema.parse(await response.json())
+    assertUuidV7(imported.sessionId)
+    assert.equal(imported.score, finished.statistics.score)
+    assert.equal(imported.clearedLines, finished.statistics.clearedLines)
+    assert.equal(imported.blocks, finished.statistics.blocks)
+
+    const table = HighScoreListSchema.parse(
+      (await getJson(handle.url, apiPath('/high-scores?type=human'))).body,
+    )
+    const row = table.scores.find((entry) => entry[0] === imported.sessionId)
+    assert.ok(row)
+    assert.equal(row[1], 'Imported Ada')
+    assert.equal(row[2], imported.score)
+    assert.equal(row[4], 'human')
+
+    const both = HighScoreListSchema.parse(
+      (await getJson(handle.url, apiPath('/high-scores?type=both'))).body,
+    )
+    assert.ok(both.scores.some((entry) => entry[0] === imported.sessionId))
+  } finally {
+    await handle.close()
+    storage.close()
+  }
+})
+
+test('a repeated import stores a second session', async () => {
+  const storage = createInMemoryStorage()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, selectPieceId: () => 0 },
+  })
+
+  try {
+    const user = await createTestUser(handle, 'Ada')
+    const finished = await playHumanSessionToGameOver(handle, user.id)
+    const storedLog = (await storage.sessions.load()).sessions.find(
+      (entry) => entry.sessionId === finished.id,
+    )
+    const storedGame = (await storage.games.load()).games.find(
+      (entry) => entry.id === storedLog.gameId,
+    )
+    const body = {
+      name: 'Repeat Ada',
+      openingLevel: 1,
+      pieceIds: [...storedGame.pieceIds],
+      pieces: storedLog.pieces.map((piece) => piece.actions),
+    }
+
+    const first = SessionImportSchema.parse(
+      await (await post(handle.url, apiPath('/session-imports'), body)).json(),
+    )
+    const second = SessionImportSchema.parse(
+      await (await post(handle.url, apiPath('/session-imports'), body)).json(),
+    )
+
+    assert.notEqual(first.sessionId, second.sessionId)
+    const sessionIds = (await storage.sessions.load()).sessions.map(
+      (entry) => entry.sessionId,
+    )
+    assert.ok(sessionIds.includes(first.sessionId))
+    assert.ok(sessionIds.includes(second.sessionId))
+  } finally {
+    await handle.close()
+    storage.close()
+  }
+})
+
+test('an import refuses a bad body', async () => {
+  const storage = createInMemoryStorage()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, selectPieceId: () => 0 },
+  })
+
+  try {
+    const user = await createTestUser(handle, 'Ada')
+    const finished = await playHumanSessionToGameOver(handle, user.id)
+    const storedLog = (await storage.sessions.load()).sessions.find(
+      (entry) => entry.sessionId === finished.id,
+    )
+    const storedGame = (await storage.games.load()).games.find(
+      (entry) => entry.id === storedLog.gameId,
+    )
+    const body = {
+      name: 'Bad Body',
+      openingLevel: 1,
+      pieceIds: [...storedGame.pieceIds],
+      pieces: storedLog.pieces.map((piece) => piece.actions),
+    }
+
+    const badAction = await post(handle.url, apiPath('/session-imports'), {
+      ...body,
+      pieces: ['LTX'],
+    })
+    assert.equal(badAction.status, 400)
+    assert.match((await badAction.json()).message, /Piece actions/)
+
+    const extraKey = await post(handle.url, apiPath('/session-imports'), {
+      ...body,
+      score: 999,
+    })
+    assert.equal(extraKey.status, 400)
+
+    const badLevel = await post(handle.url, apiPath('/session-imports'), {
+      ...body,
+      openingLevel: 11,
+    })
+    assert.equal(badLevel.status, 400)
+
+    const shortIds = await post(handle.url, apiPath('/session-imports'), {
+      ...body,
+      pieceIds: body.pieceIds.slice(0, body.pieces.length),
+    })
+    assert.equal(shortIds.status, 400)
+    assert.match((await shortIds.json()).message, /one id more/)
+  } finally {
+    await handle.close()
+    storage.close()
+  }
+})
+
+test('an import refuses a session that is still active', async () => {
+  const storage = createInMemoryStorage()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, selectPieceId: () => 0 },
+  })
+
+  try {
+    const user = await createTestUser(handle, 'Bob')
+    const session = await (
+      await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
+    ).json()
+    await post(handle.url, apiPath(`/game-sessions/${session.id}/drop`))
+    const game = (await storage.games.load()).games.find(
+      (entry) => entry.id === session.gameId,
+    )
+
+    const response = await post(handle.url, apiPath('/session-imports'), {
+      name: 'Bob',
+      openingLevel: 1,
+      pieceIds: [...game.pieceIds],
+      pieces: ['H'],
+    })
+
+    assert.equal(response.status, 409)
+    assert.deepEqual(await response.json(), {
+      message: 'Imported session did not reach game over.',
+    })
+    const sessionIds = (await storage.sessions.load()).sessions.map(
+      (entry) => entry.sessionId,
+    )
+    assert.equal(sessionIds.length, 1)
+  } finally {
+    await handle.close()
+    storage.close()
+  }
+})
+
+test('a failed import write answers 500 and stores no row', async () => {
+  const base = createInMemoryStorage()
+  let rejectWrites = false
+  const storage = {
+    ...base,
+    sessions: {
+      ...base.sessions,
+      async create(log) {
+        if (rejectWrites) {
+          throw new Error('session write failed')
+        }
+        return base.sessions.create(log)
+      },
+    },
+  }
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, selectPieceId: () => 0 },
+  })
+
+  try {
+    const user = await createTestUser(handle, 'Ada')
+    const finished = await playHumanSessionToGameOver(handle, user.id)
+    const storedLog = (await base.sessions.load()).sessions.find(
+      (entry) => entry.sessionId === finished.id,
+    )
+    const storedGame = (await base.games.load()).games.find(
+      (entry) => entry.id === storedLog.gameId,
+    )
+
+    rejectWrites = true
+    const response = await post(handle.url, apiPath('/session-imports'), {
+      name: 'Write Fail',
+      openingLevel: 1,
+      pieceIds: [...storedGame.pieceIds],
+      pieces: storedLog.pieces.map((piece) => piece.actions),
+    })
+    assert.equal(response.status, 500)
+
+    const table = HighScoreListSchema.parse(
+      (await getJson(handle.url, apiPath('/high-scores?type=human'))).body,
+    )
+    assert.ok(table.scores.every((entry) => entry[1] !== 'Write Fail'))
+  } finally {
+    await handle.close()
+    base.close()
   }
 })
 
@@ -4111,10 +4526,11 @@ test('the AI high-score table lists finished demo sessions', async () => {
     assert.equal(parsed.type, 'ai')
     assert.equal(parsed.scores.length, 2)
     for (const entry of parsed.scores) {
-      assert.equal(entry.length, 4)
+      assert.equal(entry.length, 5)
       assertUuidV7(entry[0])
       assert.equal(typeof entry[2], 'number')
       assert.equal(decodeTimestamp(entry[3]), Date.parse(clock.toISOString()))
+      assert.equal(entry[4], 'ai')
     }
     assert.deepEqual(
       parsed.scores.map((entry) => entry[1]).sort(),
@@ -4126,50 +4542,56 @@ test('the AI high-score table lists finished demo sessions', async () => {
 })
 
 
-test('the high-score list schema accepts four positions only', () => {
-  const legacyEntry = {
+test('the high-score list schema accepts five positions only', () => {
+  const entry = {
     sessionId: uuidv7(),
     name: 'Ada',
     score: 10,
     achievedAt: FIXED_HIGH_SCORE_DATE,
   }
+  const positions = [
+    entry.sessionId,
+    entry.name,
+    entry.score,
+    encodeTimestamp(Date.parse(entry.achievedAt)),
+    'human',
+  ]
 
   assert.equal(
     HighScoreListSchema.safeParse({
       type: 'human',
-      scores: [legacyEntry],
+      scores: [positions.slice(0, 4)],
     }).success,
     false,
   )
   assert.equal(
-    HighScoreListSchema.safeParse({
-      type: 'human',
-      scores: [
-        [
-          legacyEntry.sessionId,
-          legacyEntry.name,
-          legacyEntry.score,
-          encodeTimestamp(Date.parse(legacyEntry.achievedAt)),
-        ],
-      ],
-    }).success,
+    HighScoreListSchema.safeParse({ type: 'human', scores: [positions] }).success,
     true,
   )
   assert.equal(
     HighScoreListSchema.safeParse({
       type: 'human',
-      scores: [[legacyEntry.sessionId, legacyEntry.name, -1, 'x']],
+      scores: [[entry.sessionId, entry.name, 10, positions[3], 'bot']],
     }).success,
     false,
   )
+  assert.equal(
+    HighScoreListSchema.safeParse({ type: 'bot', scores: [] }).success,
+    false,
+  )
+  assert.equal(
+    HighScoreListSchema.safeParse({ type: 'both', scores: [] }).success,
+    true,
+  )
 })
 
-test('a compact high-score entry saves 56 characters of a row', () => {
+test('a compact high-score entry saves 48 characters of a row', () => {
   const row = {
     sessionId: '018f0f3a-4a3f-7000-8000-000000000000',
     name: 'Ada',
     score: 1200,
     achievedAt: '2026-11-29T10:00:00.000Z',
+    type: 'human',
   }
   const legacy = JSON.stringify({
     sessionId: row.sessionId,
@@ -4182,10 +4604,11 @@ test('a compact high-score entry saves 56 characters of a row', () => {
     row.name,
     row.score,
     encodeTimestamp(Date.parse(row.achievedAt)),
+    row.type,
   ])
 
   assert.equal(legacy.length, 118)
-  assert.equal(compact.length, 62)
+  assert.equal(compact.length, 70)
 })
 
 test('GET /v1/high-scores/{sessionId} expands a row into its statistics', async () => {
@@ -4212,7 +4635,8 @@ test('GET /v1/high-scores/{sessionId} expands a row into its statistics', async 
     )
     const list = await getJson(handle.url, apiPath('/high-scores?type=ai'))
     assert.equal(list.status, 200)
-    assert.equal(list.body.scores[0].length, 4)
+    assert.equal(list.body.scores[0].length, 5)
+    assert.equal(list.body.scores[0][4], 'ai')
     const row = list.body.scores.find(
       (entry) => sessionGame.get(entry[0]) === firstGameId,
     )
@@ -4848,6 +5272,7 @@ test('a server start backfills an empty table from stored sessions', async () =>
       'Ada',
       played.session.statistics.score,
       encodeTimestamp(Date.parse(achievedAtFromSessionId(played.session.id))),
+      'human',
     ])
   } finally {
     await handle.close()

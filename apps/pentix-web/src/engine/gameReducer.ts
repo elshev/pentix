@@ -1,5 +1,6 @@
 /** Game state reducer — phase, settings, the main session, and the demo boards. */
 import {
+  appendPieceCode,
   createPentixGame,
   createPentixGameSession,
   demoEngineRegistry,
@@ -12,8 +13,10 @@ import {
   type MoveDirection,
   type PentixGame,
   type PentixGameSession,
+  type PieceActionLog,
   type PieceIdSelector,
   type RotateDirection,
+  type SessionAction,
 } from '#pentix/core'
 
 export type GamePhase = 'demo' | 'demo-over' | 'playing' | 'paused' | 'game-over'
@@ -103,6 +106,17 @@ export interface GameState {
   readonly session: PentixGameSession
   /** The parallel demo boards shown beside the main board. */
   readonly demoBoards: readonly DemoBoardState[]
+  /** The action log of the current player session, empty outside one. */
+  readonly playerLog: PlayerActionLog
+}
+
+/**
+ * The player's recorded play of one session: its opening level and one action
+ * string per played piece. A finished game sends it to the server once.
+ */
+export interface PlayerActionLog {
+  readonly openingLevel: number
+  readonly pieces: readonly PieceActionLog[]
 }
 
 export type GameAction =
@@ -316,6 +330,31 @@ function isGameOverCoolingDown(state: GameState): boolean {
   return state.phase === 'game-over' && !state.gameOverReady
 }
 
+/** An empty player log for a session that opens at `openingLevel`. */
+function emptyPlayerLog(openingLevel: number): PlayerActionLog {
+  return Object.freeze({ openingLevel, pieces: Object.freeze([]) })
+}
+
+/**
+ * Records one accepted player operation. A demo phase records nothing, and an
+ * operation the engine blocked leaves the log alone.
+ */
+function recordPlayerAction(
+  state: GameState,
+  before: PentixGameSession,
+  after: PentixGameSession,
+  code: SessionAction,
+): PlayerActionLog {
+  if (state.phase !== 'playing' || after === before) {
+    return state.playerLog
+  }
+
+  return Object.freeze({
+    openingLevel: state.playerLog.openingLevel,
+    pieces: appendPieceCode(state.playerLog.pieces, before, code),
+  })
+}
+
 /**
  * Starts a new session on the main board and a fresh session on every demo
  * board, all from one new game: the whole board set starts in parallel. The main
@@ -342,6 +381,12 @@ function startSession(
     mainEngineId,
     session,
     demoBoards,
+    // A player session opens a new log. A demo keeps the last one, because it
+    // records nothing and the finished game already sent its import.
+    playerLog:
+      phase === 'playing'
+        ? emptyPlayerLog(session.statistics.level)
+        : state.playerLog,
   }
 }
 
@@ -532,6 +577,7 @@ export function createInitialState(
     mainEngineId,
     session,
     demoBoards,
+    playerLog: emptyPlayerLog(session.statistics.level),
   }
 }
 
@@ -684,7 +730,19 @@ export function createGameReducer(deps: GameDependencies) {
           return state
         }
         const session = gameSessionEngine.move(state.session, action.direction)
-        return { ...state, session }
+        if (session === state.session) {
+          return state
+        }
+        return {
+          ...state,
+          session,
+          playerLog: recordPlayerAction(
+            state,
+            state.session,
+            session,
+            action.direction === 'left' ? 'L' : 'R',
+          ),
+        }
       }
 
       case 'rotate': {
@@ -695,7 +753,19 @@ export function createGameReducer(deps: GameDependencies) {
           state.session,
           state.settings.rotateDirection,
         )
-        return { ...state, session }
+        if (session === state.session) {
+          return state
+        }
+        return {
+          ...state,
+          session,
+          playerLog: recordPlayerAction(
+            state,
+            state.session,
+            session,
+            state.settings.rotateDirection === 'clockwise' ? 'C' : 'A',
+          ),
+        }
       }
 
       case 'toggleRotateDirection':
@@ -748,10 +818,15 @@ export function createGameReducer(deps: GameDependencies) {
         if (!isActivePhase(state.phase)) {
           return state
         }
-        return applyAdvance(
-          state,
-          gameSessionEngine.tick(state.session, state.game, deps.selectPieceId),
+        const result = gameSessionEngine.tick(
+          state.session,
+          state.game,
+          deps.selectPieceId,
         )
+        return {
+          ...applyAdvance(state, result),
+          playerLog: recordPlayerAction(state, state.session, result.session, 'T'),
+        }
       }
 
       case 'drop': {
@@ -763,9 +838,9 @@ export function createGameReducer(deps: GameDependencies) {
           state.game,
           deps.selectPieceId,
         )
-        const advanced = applyAdvance(state, result)
         return {
-          ...advanced,
+          ...applyAdvance(state, result),
+          playerLog: recordPlayerAction(state, state.session, result.session, 'H'),
           // Restart the gravity clock so the dropped piece gets a full tick
           // before it locks, giving the player time to adjust it.
           gravityEpoch: state.gravityEpoch + 1,

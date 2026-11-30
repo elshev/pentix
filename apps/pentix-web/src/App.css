@@ -21,6 +21,11 @@
     12 * var(--demo-cell-size) + 11 * var(--demo-gap) + 2 * var(--demo-board-pad) +
       2 * var(--demo-card-pad) + 4px
   );
+  /* The right column keeps one width for both panels, so a selection moves no
+     other part of the screen. Four slots plus three horizontal gaps. */
+  --rail-width: calc(
+    4 * var(--demo-slot-width) + 3 * var(--demo-rail-gap)
+  );
 }
 
 .shell {
@@ -132,6 +137,40 @@
   padding: var(--demo-board-pad);
   border-radius: 10px;
   box-shadow: none;
+}
+
+/* The right column holds the toggle and one panel body. Its width is fixed for
+   both selections, so the main board keeps its place on a switch. */
+.right-panel {
+  display: grid;
+  gap: 0.6rem;
+  align-content: start;
+  width: var(--rail-width);
+  min-width: 0;
+}
+
+.right-panel__toggle {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.right-panel__button {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.2rem 0.35rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(9, 15, 28, 0.72);
+  color: inherit;
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.right-panel__button[aria-pressed='true'] {
+  border-color: rgba(247, 199, 95, 0.7);
+  background: rgba(247, 199, 95, 0.16);
+  color: #f7c75f;
 }
 
 /* The rail fills from its top-left corner and reserves four slots per row, so
@@ -554,6 +593,79 @@
 /* Four demo boards share a rail row, so the largest mino that still fits steps
    down with the shell; each breakpoint is the widest viewport where the next
    size would overflow the rail. */
+/* The high-score table: one narrow table under the panel toggle. The font of
+   every part is 1.5 times its former size, and the two fixed columns grew with
+   it so the rank `1000` and a five-digit score still fit. */
+.scores {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.scores__filter {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 1.125rem;
+}
+
+.scores__state {
+  margin: 0;
+  font-size: 1.08rem;
+  opacity: 0.8;
+}
+
+.scores__table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 1.05rem;
+}
+
+/* The table shows every row of the answer inside one scroll region. The server
+   bounds the rows at `1000` per table. The region takes the measured height of
+   the main board column minus the panel chrome above the list, so the panel ends
+   a little above the board bottom and only the list scrolls. A layout without a
+   measurement keeps a `40rem` bound. */
+.scores__scroll {
+  max-height: max(10rem, calc(var(--board-height, 45.5rem) - 5.5rem));
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.scores__table th,
+.scores__table td {
+  padding: 0.16rem 0.2rem;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scores__table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  font-weight: 600;
+  opacity: 0.75;
+  background: #0b1220;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.scores__table tbody tr:nth-child(odd) {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.scores__rank {
+  width: 3.2rem;
+  text-align: right;
+}
+
+.scores__score {
+  width: 4rem;
+  text-align: right;
+}
+
 @media (max-width: 1089px) {
   :root {
     --demo-cell-size: 10px;
@@ -621,6 +733,10 @@
 }
 
 @media (max-width: 480px) {
+  :root {
+    --rail-width: calc(2 * var(--demo-slot-width) + var(--demo-rail-gap));
+  }
+
   .demo-rail__grid {
     grid-template-columns: repeat(2, var(--demo-slot-width));
   }

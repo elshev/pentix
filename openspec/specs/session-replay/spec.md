@@ -16,7 +16,7 @@ The system SHALL define a session action alphabet. `T` stands for a gravity tick
 
 ### Requirement: A session is recorded as piece ID plus ordered actions
 
-A session's recorded representation SHALL consist of the active piece's numeric ID and the ordered sequence of actions applied to it. The system SHALL NOT require storing the full board state after every action. The record SHALL carry an optional `level`, which is the session's opening level, and an optional `seedColumn`, which is the column of a demo seed mino. A human session log SHALL omit both fields. A demo session log SHALL carry both fields.
+A session's recorded representation SHALL consist of the active piece's numeric ID and the ordered sequence of actions applied to it. The system SHALL NOT require storing the full board state after every action. The record SHALL carry an optional `level`, which is the session's opening level, and an optional `seedColumn`, which is the column of a demo seed mino. A live human session log SHALL omit both fields. An imported human session log SHALL carry `level` and SHALL omit `seedColumn`, because its replay needs the level of the local game. A demo session log SHALL carry both fields.
 
 #### Scenario: The log is minimal
 
@@ -30,11 +30,18 @@ A session's recorded representation SHALL consist of the active piece's numeric 
 - **WHEN** its log is inspected
 - **THEN** the log reports `level` `9` and `seedColumn` `7`
 
-#### Scenario: A human log carries no demo fields
+#### Scenario: A live human log carries no demo fields
 
-- **GIVEN** a human session that a player played
+- **GIVEN** a human session that a player played through the session endpoints
 - **WHEN** its log is inspected
 - **THEN** the log reports neither `level` nor `seedColumn`
+
+#### Scenario: An imported human log carries its level
+
+- **GIVEN** an imported session that opened at level `6`
+- **WHEN** its log is inspected
+- **THEN** the log reports `level` `6`
+- **AND** it reports no `seedColumn`
 
 ### Requirement: Replay reconstructs the session state
 

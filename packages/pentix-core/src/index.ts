@@ -57,6 +57,7 @@ export type {
   PentixGameSession,
 } from './session.js'
 export {
+  appendPieceCode,
   expandCompactDemoSessionLog,
   replayPentixGameSession,
   SESSION_ACTION_CODES,

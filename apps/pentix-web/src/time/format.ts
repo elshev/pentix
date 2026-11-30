@@ -10,6 +10,9 @@ import { formatUtcDateInZone } from '#pentix/core'
 /** The display format that a caller gets when it names none. */
 export const DEFAULT_LOCAL_DATE_FORMAT = 'yyyy-LL-dd HH:mm'
 
+/** The day-only display format of a table cell. */
+export const LOCAL_DATE_FORMAT = 'yyyy-LL-dd'
+
 /** Returns the browser zone that decides every displayed wall clock. */
 export function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone

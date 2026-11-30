@@ -21,6 +21,7 @@ import { HttpError, HttpStatus } from './http.js'
 import type { ClientLogService } from './client-logs.js'
 import type { DemoRunService } from './demo-runs.js'
 import type { HighScoreService } from './high-scores.js'
+import type { SessionImporter } from './api/routes.js'
 import type { PentixGameLifecycle } from './server.js'
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024
@@ -133,6 +134,7 @@ export function createPentixApp(
   demoRuns: DemoRunService,
   highScores: HighScoreService,
   clientLogs: ClientLogService,
+  sessionImports: SessionImporter,
   logger: ILogger,
 ): OpenAPIHono<PentixAppEnv> {
   const app = new OpenAPIHono<PentixAppEnv>({ defaultHook })
@@ -140,7 +142,15 @@ export function createPentixApp(
   app.use('*', correlateRequests())
   app.use('*', logRequests(logger))
   app.use('*', capJsonBody)
-  app.openapiRoutes(buildPentixRoutes(lifecycle, demoRuns, highScores, clientLogs))
+  app.openapiRoutes(
+    buildPentixRoutes(
+      lifecycle,
+      demoRuns,
+      highScores,
+      clientLogs,
+      sessionImports,
+    ),
+  )
   registerApiReference(app)
 
   app.notFound((c) => {
