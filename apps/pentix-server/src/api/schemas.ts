@@ -2,6 +2,8 @@
 import { z } from '@hono/zod-openapi'
 
 import {
+  CORRELATION_ID_HEADER,
+  CORRELATION_ID_MAX_LENGTH,
   LOG_LEVELS,
   PIECE_CATALOG,
   UTC_DATE_PATTERN,
@@ -617,3 +619,14 @@ export const ClientLogBatchSchema = z
 export const ClientLogReceiptSchema = z
   .object({ acceptedRecordCount: z.number().int() })
   .openapi('ClientLogReceipt')
+
+/**
+ * The documented client log headers. The correlation id stays optional and
+ * unconstrained, because the middleware replaces a malformed value and never
+ * fails a request on it.
+ */
+export const ClientLogHeadersSchema = z.object({
+  [CORRELATION_ID_HEADER]: z.string().optional().openapi({
+    description: `The page correlation id. The server accepts 1 to ${CORRELATION_ID_MAX_LENGTH} characters of A-Z, a-z, 0-9, dot, underscore, and hyphen.`,
+  }),
+})

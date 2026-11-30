@@ -28,6 +28,7 @@
     "@hono/swagger-ui": "^0.6.2",
     "@hono/zod-openapi": "^1.6.3",
     "hono": "^4.13.16",
+    "loglevel": "^1.9.2",
     "luxon": "^3.7.2",
     "pino": "^10.4.0",
     "react": "^19.2.4",

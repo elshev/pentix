@@ -4,6 +4,7 @@ import { createRoute, type RouteHandler } from '@hono/zod-openapi'
 import { HttpError, HttpStatus } from '../http.js'
 import { checkUuid } from '../request.js'
 import type { ClientLogService } from '../client-logs.js'
+import type { PentixAppEnv } from '../app-env.js'
 import { DEFAULT_DEMO_RUN_GAME_COUNT, type DemoRunService } from '../demo-runs.js'
 import { buildGameReplay } from '../game-replays.js'
 import { buildHighScoreDetail } from '../high-score-details.js'
@@ -18,6 +19,7 @@ import {
 import {
   BestSessionCountQuerySchema,
   ClientLogBatchSchema,
+  ClientLogHeadersSchema,
   ClientLogReceiptSchema,
   CreateGameRequestSchema,
   CreateGameSessionRequestSchema,
@@ -415,6 +417,7 @@ const submitClientLogsRoute = createRoute({
   tags: ['Logs'],
   summary: 'Write one batch of browser log records',
   request: {
+    headers: ClientLogHeadersSchema,
     body: {
       content: { 'application/json': { schema: ClientLogBatchSchema } },
     },
@@ -645,10 +648,13 @@ export function buildPentixRoutes(
     return writeJson(c, HttpStatus.ok200, detail)
   }
 
-  const submitClientLogs: RouteHandler<typeof submitClientLogsRoute> = (c) => {
+  const submitClientLogs: RouteHandler<
+    typeof submitClientLogsRoute,
+    PentixAppEnv
+  > = (c) => {
     const { records } = c.req.valid('json')
     return writeJson(c, HttpStatus.accepted202, {
-      acceptedRecordCount: clientLogs.write(records),
+      acceptedRecordCount: clientLogs.write(records, c.get('correlationId')),
     })
   }
 

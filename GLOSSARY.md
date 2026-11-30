@@ -232,6 +232,15 @@ Avoid: metadata, extras, fields bag.
 **Log record** (`LogRecord`) — One message with its `time`, `level`, `message`, and the optional `context` and `error`. A browser batch carries this form, and the server writes one file line per record.
 Avoid: log entry, log event, log item.
 
+**Correlation id** (`correlationId`) — The one opaque value that joins a browser record, its client log batch, and the request records of the server. The browser keeps one value for the page life. The server writes the value into every record of the request and into every client sink line.
+Avoid: trace id, request id, session id.
+
+**Correlation header** (`X-Correlation-ID`) — The request header that carries one correlation id, and the response header that echoes the effective value. The name and the accept rule live in `packages/pentix-core/src/correlation.ts`, and the server replaces an absent or malformed value with its own `v7()` value.
+Avoid: trace header, request header id.
+
+**Browser logger level filter** (`loglevel`) — The `1.9.2` package that holds the browser level filter and the console dispatch. One named instance serves each `BrowserLogger`, a custom `methodFactory` adds the buffered record, and `setLevel(level, false)` keeps the level out of browser storage.
+Avoid: log bundle, console wrapper, log plugin.
+
 **Server log file** — One file of the server records, named `<yyyyMMdd-HHmmss>-server.log` after the UTC start instant. Each start opens a new file, and a taken name gains a counter.
 Avoid: main log, app log, server output.
 

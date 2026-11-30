@@ -5319,6 +5319,192 @@ test('a server without a client sink stays silent', async () => {
     assert.equal(response.status, 202)
   } finally {
     await handle.close()
+
+test('the server echoes a valid correlation id', async () => {
+  const handle = await startTestServer()
+
+  try {
+    const response = await fetch(`${handle.url}${apiPath('/users')}`, {
+      headers: { 'x-correlation-id': 'run-42' },
+    })
+
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('x-correlation-id'), 'run-42')
+  } finally {
+    await handle.close()
+  }
+})
+
+test('a request without the header receives one correlation id', async () => {
+  const handle = await startTestServer()
+
+  try {
+    const response = await fetch(`${handle.url}${apiPath('/users')}`)
+    const correlationId = response.headers.get('x-correlation-id')
+
+    assert.equal(response.status, 200)
+    assert.match(correlationId ?? '', /^[A-Za-z0-9._-]{1,64}$/u)
+  } finally {
+    await handle.close()
+  }
+})
+
+test('a malformed correlation id is replaced and fails no request', async () => {
+  const handle = await startTestServer()
+
+  try {
+    const response = await fetch(`${handle.url}${apiPath('/users')}`, {
+      headers: { 'x-correlation-id': 'bad value!' },
+    })
+
+    assert.equal(response.status, 200)
+    assert.notEqual(response.headers.get('x-correlation-id'), 'bad value!')
+    assert.match(
+      response.headers.get('x-correlation-id') ?? '',
+      /^[A-Za-z0-9._-]{1,64}$/u,
+    )
+  } finally {
+    await handle.close()
+  }
+})
+
+test('a request record carries the echoed correlation id', async () => {
+  const logger = createMemoryLogger()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { logger },
+  })
+
+  try {
+    await fetch(`${handle.url}${apiPath('/users')}`, {
+      headers: { 'x-correlation-id': 'run-42' },
+    })
+
+    const record = loggedRecords(logger, 'HTTP request').at(-1)
+    assert.equal(record.context.correlationId, 'run-42')
+  } finally {
+    await handle.close()
+  }
+})
+
+test('a not-found answer carries the request correlation id', async () => {
+  const logger = createMemoryLogger()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { logger },
+  })
+
+  try {
+    const response = await fetch(`${handle.url}${apiPath('/missing')}`, {
+      headers: { 'x-correlation-id': 'run-42' },
+    })
+
+    assert.equal(response.status, 404)
+    assert.equal(response.headers.get('x-correlation-id'), 'run-42')
+
+    const record = loggedRecords(logger, 'HTTP request').at(-1)
+    assert.equal(record.level, 'warn')
+    assert.equal(record.context.correlationId, 'run-42')
+  } finally {
+    await handle.close()
+  }
+})
+
+test('an unhandled error keeps the header and the record id', async () => {
+  const logger = createMemoryLogger()
+  const storage = createInMemoryStorage()
+  const failingStorage = {
+    ...storage,
+    users: {
+      ...storage.users,
+      async create() {
+        throw new Error('write failed')
+      },
+    },
+  }
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage: failingStorage, logger, demoEngines: [] },
+  })
+
+  try {
+    const response = await fetch(`${handle.url}${apiPath('/users')}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-correlation-id': 'run-42',
+      },
+      body: JSON.stringify({ name: 'Ada' }),
+    })
+
+    assert.equal(response.status, 500)
+    assert.equal(response.headers.get('x-correlation-id'), 'run-42')
+
+    const [record] = loggedRecords(logger, 'Unhandled request error')
+    assert.equal(record.context.correlationId, 'run-42')
+  } finally {
+    await handle.close()
+  }
+})
+
+test('a client batch writes the request correlation id into the sink', async () => {
+  const clientLogger = createMemoryLogger()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { clientLogger },
+  })
+
+  try {
+    const response = await fetch(`${handle.url}${apiPath('/client-logs')}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-correlation-id': 'run-42',
+      },
+      body: JSON.stringify({
+        records: [
+          {
+            time: '2026-11-30T10:00:00.000Z',
+            level: 'info',
+            message: 'line',
+            context: { correlationId: 'client-value' },
+          },
+        ],
+      }),
+    })
+
+    assert.equal(response.status, 202)
+
+    const [record] = clientLogger.records
+    assert.equal(record.context.correlationId, 'run-42')
+  } finally {
+    await handle.close()
+  }
+})
+
+test('the document documents the client correlation header', async () => {
+  const handle = await startTestServer()
+
+  try {
+    const apiDocument = await fetchApiDocument(handle.url)
+    const operation = apiDocument.paths[`${API_BASE_PATH}/client-logs`].post
+    const header = operation.parameters.find(
+      (parameter) => parameter.name === 'x-correlation-id',
+    )
+
+    assert.ok(header, 'the client log operation documents x-correlation-id')
+    assert.equal(header.in, 'header')
+    assert.notEqual(header.required, true)
+    assert.match(apiDocument.info.description, /X-Correlation-ID/u)
+  } finally {
+    await handle.close()
+  }
+})
+
   }
 })
 

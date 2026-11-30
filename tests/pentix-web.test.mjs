@@ -20,6 +20,10 @@ import {
   resolveDemoPlan,
 } from '../apps/pentix-web/src/engine/demo.ts'
 import { getTickInterval } from '../apps/pentix-web/src/engine/gameLoop.ts'
+import {
+  describeDemoBoardEvent,
+  describeGameEvent,
+} from '../apps/pentix-web/src/engine/logEvents.ts'
 import { mapKeyToAction } from '../apps/pentix-web/src/engine/keyMap.ts'
 import {
   DEFAULT_LOCAL_DATE_FORMAT,
@@ -2092,6 +2096,307 @@ test('a rejected batch is dropped after one warning', async () => {
 
   assert.equal(logger.pendingRecords.length, 0)
   assert.equal(target.lines.filter((line) => line[0] === 'warn').length, 2)
+})
+
+
+test('a browser error line carries the error beside the message and context', () => {
+  const target = stubConsole()
+  const logger = createBrowserLogger(browserLoggerOptions({ console: target }))
+
+  logger.error('Request failed', new Error('boom'), { userId: 'u-1' })
+
+  assert.equal(target.lines.length, 1)
+  assert.equal(target.lines[0][0], 'error')
+  assert.equal(target.lines[0][1], 'Request failed')
+  assert.equal(target.lines[0][2].message, 'boom')
+  assert.deepEqual(target.lines[0][3], { userId: 'u-1' })
+
+  const [record] = logger.pendingRecords
+  assert.equal(record.level, 'error')
+  assert.equal(record.error.name, 'Error')
+  assert.equal(record.error.message, 'boom')
+  assert.deepEqual(record.context, { userId: 'u-1' })
+})
+
+test('two browser loggers keep different correlation ids', () => {
+  const first = createBrowserLogger(
+    browserLoggerOptions({ console: stubConsole() }),
+  )
+  const second = createBrowserLogger(
+    browserLoggerOptions({ console: stubConsole() }),
+  )
+
+  assert.equal(typeof first.correlationId, 'string')
+  assert.ok(first.correlationId.length > 0)
+  assert.notEqual(first.correlationId, second.correlationId)
+})
+
+test('a browser logger keeps the correlation id of its options', async () => {
+  const requests = []
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: stubConsole(),
+      correlationId: 'run-42',
+      send: async (request) => {
+        requests.push(request)
+        return true
+      },
+    }),
+  )
+
+  logger.info('line')
+  await logger.flush()
+
+  assert.equal(logger.correlationId, 'run-42')
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].correlationId, 'run-42')
+})
+
+test('the default browser send puts the correlation id in the header', async () => {
+  const requests = []
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url, init })
+    return { status: 202 }
+  }
+
+  try {
+    const logger = createBrowserLogger(
+      browserLoggerOptions({
+        console: stubConsole(),
+        correlationId: 'run-42',
+        send: undefined,
+      }),
+    )
+    logger.info('line')
+    await logger.flush()
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].url, '/v1/client-logs')
+  assert.equal(requests[0].init.headers['x-correlation-id'], 'run-42')
+})
+
+test('a sink receives each kept record in call order', () => {
+  const seen = []
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: stubConsole(),
+      onRecord: (record) => seen.push(record.message),
+    }),
+  )
+
+  logger.info('first')
+  logger.warn('second')
+
+  assert.deepEqual(seen, ['first', 'second'])
+})
+
+test('a sink below the level receives nothing', () => {
+  const seen = []
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: stubConsole(),
+      level: 'warn',
+      onRecord: (record) => seen.push(record.message),
+    }),
+  )
+
+  logger.debug('dropped')
+
+  assert.deepEqual(seen, [])
+})
+
+test('a throwing sink cannot break a log call', () => {
+  const target = stubConsole()
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: target,
+      onRecord: () => {
+        throw new Error('sink failed')
+      },
+    }),
+  )
+
+  logger.info('line')
+
+  assert.equal(target.lines.length, 1)
+  assert.equal(logger.pendingRecords.length, 1)
+})
+
+
+/** One demo board state with only the fields the event table reads. */
+function demoBoardState(status, statistics) {
+  return {
+    id: 'demo-1',
+    engineId: 'delphi5',
+    session: { status, statistics },
+  }
+}
+
+function stateWithStatistics(state, statistics) {
+  return {
+    ...state,
+    session: { ...state.session, statistics: { ...state.session.statistics, ...statistics } },
+  }
+}
+
+test('a game start writes one record with the session level', () => {
+  const previous = createInitialState(createDeps(), 'demo')
+  const next = createInitialState(createDeps(), 'playing')
+
+  const event = describeGameEvent(previous, next)
+
+  assert.equal(event.level, 'info')
+  assert.equal(event.message, 'Game started')
+  assert.equal(event.context.level, next.session.statistics.level)
+})
+
+test('a restart from game over writes Game restarted', () => {
+  const previous = createInitialState(createDeps(), 'game-over')
+  const next = createInitialState(createDeps(), 'playing')
+
+  const event = describeGameEvent(previous, next)
+
+  assert.equal(event.message, 'Game restarted')
+  assert.equal(event.level, 'info')
+})
+
+test('a pause and a resume write their records', () => {
+  const playing = createInitialState(createDeps(), 'playing')
+  const paused = createInitialState(createDeps(), 'paused')
+
+  assert.equal(describeGameEvent(playing, paused).message, 'Game paused')
+  assert.equal(describeGameEvent(paused, playing).message, 'Game resumed')
+})
+
+test('a game over carries the result counts', () => {
+  const previous = stateWithStatistics(
+    createInitialState(createDeps(), 'playing'),
+    { score: 120, level: 5, clearedLines: 3, blocks: 20 },
+  )
+  const next = { ...previous, phase: 'game-over' }
+
+  const event = describeGameEvent(previous, next)
+
+  assert.equal(event.message, 'Game over')
+  assert.deepEqual(event.context, {
+    score: 120,
+    level: 5,
+    clearedLineCount: 3,
+    blockCount: 20,
+  })
+})
+
+test('the demo phases write their records', () => {
+  const demo = createInitialState(createDeps(), 'demo')
+  const demoOver = createInitialState(createDeps(), 'demo-over')
+
+  const started = describeGameEvent(
+    createInitialState(createDeps(), 'playing'),
+    demo,
+  )
+  assert.equal(started.message, 'Demo started')
+  assert.equal(started.context.engineId, demo.mainEngineId)
+
+  const finished = describeGameEvent(demo, demoOver)
+  assert.equal(finished.message, 'Demo finished')
+  assert.equal(finished.context.demoBoardCount, demoOver.demoBoards.length)
+
+  assert.equal(describeGameEvent(demoOver, demo).message, 'Demo restarted')
+})
+
+test('a settings change writes one record', () => {
+  const previous = createInitialState(createDeps(), 'demo')
+
+  const rotation = describeGameEvent(previous, {
+    ...previous,
+    settings: { ...previous.settings, rotateDirection: 'clockwise' },
+  })
+  assert.equal(rotation.message, 'Rotation direction changed')
+  assert.equal(rotation.context.rotateDirection, 'clockwise')
+
+  const nextPiece = describeGameEvent(previous, {
+    ...previous,
+    settings: { ...previous.settings, showNextPiece: true },
+  })
+  assert.equal(nextPiece.message, 'Next piece display changed')
+  assert.equal(nextPiece.context.showNextPiece, true)
+
+  const startingLevel = describeGameEvent(previous, {
+    ...previous,
+    settings: { ...previous.settings, startingLevel: 3 },
+  })
+  assert.equal(startingLevel.message, 'Starting level changed')
+  assert.equal(startingLevel.context.level, 3)
+})
+
+test('a session level change writes one debug record', () => {
+  const previous = createInitialState(createDeps(), 'playing')
+  const next = stateWithStatistics(previous, { level: 4 })
+
+  const event = describeGameEvent(previous, next)
+
+  assert.equal(event.level, 'debug')
+  assert.equal(event.message, 'Level changed')
+  assert.equal(event.context.level, 4)
+})
+
+test('a phase change wins over a settings change', () => {
+  const previous = createInitialState(createDeps(), 'demo')
+  const next = {
+    ...createInitialState(createDeps(), 'playing'),
+    settings: { ...previous.settings, rotateDirection: 'clockwise' },
+  }
+
+  const event = describeGameEvent(previous, next)
+
+  assert.equal(event.message, 'Game started')
+})
+
+test('a quiet tick writes nothing', () => {
+  const previous = createInitialState(createDeps(), 'playing')
+  const next = {
+    ...previous,
+    session: {
+      ...previous.session,
+      nextPieceIndex: previous.session.nextPieceIndex + 1,
+    },
+  }
+
+  assert.equal(describeGameEvent(previous, next), undefined)
+})
+
+test('a finished demo board writes one record', () => {
+  const statistics = { score: 10, level: 3, clearedLines: 2, blocks: 9 }
+  const active = demoBoardState('active', statistics)
+  const over = demoBoardState('game-over', {
+    ...statistics,
+    score: 42,
+    clearedLines: 5,
+  })
+
+  const event = describeDemoBoardEvent(active, over)
+
+  assert.equal(event.level, 'info')
+  assert.equal(event.message, 'Demo board finished')
+  assert.deepEqual(event.context, {
+    boardId: 'demo-1',
+    engineId: 'delphi5',
+    score: 42,
+    level: 3,
+    clearedLineCount: 5,
+  })
+})
+
+test('an active demo board writes nothing while it plays', () => {
+  const statistics = { score: 10, level: 3, clearedLines: 2, blocks: 9 }
+  const first = demoBoardState('active', statistics)
+  const second = demoBoardState('active', { ...statistics, score: 20 })
+
+  assert.equal(describeDemoBoardEvent(first, second), undefined)
 })
 
 

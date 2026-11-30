@@ -9,6 +9,7 @@ import {
   mainBoardName,
   type GameDependencies,
 } from '../../engine/gameReducer.ts'
+import { clientLogger } from '../../logging/clientLogger.ts'
 import { BoardView } from './BoardView.tsx'
 import { Controls } from './Controls.tsx'
 import { DemoBoard } from './DemoBoard.tsx'
@@ -16,6 +17,7 @@ import { Hud } from './Hud.tsx'
 import { Settings } from './Settings.tsx'
 import { useDemoController } from './useDemoController.ts'
 import { useDemoRestart } from './useDemoRestart.ts'
+import { useGameEventLog } from './useGameEventLog.ts'
 import { useGameLoop } from './useGameLoop.ts'
 import { useGameOverCooldown } from './useGameOverCooldown.ts'
 import { useKeyboardControls } from './useKeyboardControls.ts'
@@ -76,6 +78,7 @@ export function Game() {
   function toggleStats() {
     if (statsOpen) {
       setStatsOpen(false)
+      clientLogger.debug('Statistics closed', { phase })
       if (resumeOnClose.current) {
         resumeOnClose.current = false
         dispatch({ type: 'resume' })
@@ -83,12 +86,14 @@ export function Game() {
       return
     }
     setStatsOpen(true)
+    clientLogger.debug('Statistics opened', { phase })
     if (phase === 'playing') {
       resumeOnClose.current = true
       dispatch({ type: 'pause' })
     }
   }
 
+  useGameEventLog(state)
   useGameLoop(phase === 'playing', level, gravityEpoch, () =>
     dispatch({ type: 'tick' }),
   )

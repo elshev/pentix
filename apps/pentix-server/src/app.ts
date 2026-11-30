@@ -1,9 +1,15 @@
-import type { Context, Env, MiddlewareHandler } from 'hono'
+import type { Context, MiddlewareHandler } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { OpenAPIHono, type OpenAPIHonoOptions } from '@hono/zod-openapi'
 import type { ZodError } from 'zod'
+import { v7 as uuidv7 } from 'uuid'
 
-import type { ILogger } from '../../../packages/pentix-core/dist/index.js'
+import {
+  CORRELATION_ID_HEADER,
+  normalizeCorrelationId,
+  type ILogger,
+} from '../../../packages/pentix-core/dist/index.js'
+import type { PentixAppEnv } from './app-env.js'
 import { buildPentixRoutes, listPentixRouteKeys } from './api/routes.js'
 import {
   API_DOCUMENT_PATH,
@@ -21,10 +27,29 @@ const MAX_JSON_BODY_BYTES = 1024 * 1024
 
 const NOT_FOUND_MESSAGE = `PentixServer is running. Supported endpoints are ${listPentixRouteKeys().join(', ')}. The API reference is at GET ${API_REFERENCE_PATH} and its OpenAPI document at GET ${API_DOCUMENT_PATH}.`
 
-type ValidationHook = NonNullable<OpenAPIHonoOptions<Env>['defaultHook']>
+type ValidationHook = NonNullable<
+  OpenAPIHonoOptions<PentixAppEnv>['defaultHook']
+>
+
+/**
+ * Reads the request correlation id or makes one, echoes it on the response, and
+ * stores it on the context. The header write happens before the handlers run,
+ * so every answer, including a `404` and a `500`, carries the value.
+ */
+function correlateRequests(): MiddlewareHandler<PentixAppEnv> {
+  return async (c, next) => {
+    const correlationId =
+      normalizeCorrelationId(c.req.header(CORRELATION_ID_HEADER)) ?? uuidv7()
+
+    c.set('correlationId', correlationId)
+    c.header('X-Correlation-ID', correlationId)
+
+    await next()
+  }
+}
 
 /** Writes one record per request, at the level of the response status. */
-function logRequests(logger: ILogger): MiddlewareHandler {
+function logRequests(logger: ILogger): MiddlewareHandler<PentixAppEnv> {
   return async (c, next) => {
     const method = c.req.method
     const path = c.req.path
@@ -33,7 +58,13 @@ function logRequests(logger: ILogger): MiddlewareHandler {
     await next()
 
     const durationMs = Math.round((performance.now() - startedAt) * 1000) / 1000
-    const context = { method, path, statusCode: c.res.status, durationMs }
+    const context = {
+      method,
+      path,
+      statusCode: c.res.status,
+      durationMs,
+      correlationId: c.get('correlationId'),
+    }
 
     if (c.res.status >= 500) {
       logger.error('HTTP request', undefined, context)
@@ -103,9 +134,10 @@ export function createPentixApp(
   highScores: HighScoreService,
   clientLogs: ClientLogService,
   logger: ILogger,
-): OpenAPIHono {
-  const app = new OpenAPIHono({ defaultHook })
+): OpenAPIHono<PentixAppEnv> {
+  const app = new OpenAPIHono<PentixAppEnv>({ defaultHook })
 
+  app.use('*', correlateRequests())
   app.use('*', logRequests(logger))
   app.use('*', capJsonBody)
   app.openapiRoutes(buildPentixRoutes(lifecycle, demoRuns, highScores, clientLogs))
@@ -132,11 +164,12 @@ export function createPentixApp(
     logger.error('Unhandled request error', error, {
       method: c.req.method,
       path: c.req.path,
+      correlationId: c.get('correlationId'),
     })
     return writeJson(c, HttpStatus.internalServerError500, {
       message: 'Internal server error.',
     })
   })
 
-  return app as OpenAPIHono
+  return app
 }
