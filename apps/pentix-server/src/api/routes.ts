@@ -3,6 +3,7 @@ import { createRoute, type RouteHandler } from '@hono/zod-openapi'
 
 import { HttpError, HttpStatus } from '../http.js'
 import { checkUuid } from '../request.js'
+import type { ClientLogService } from '../client-logs.js'
 import { DEFAULT_DEMO_RUN_GAME_COUNT, type DemoRunService } from '../demo-runs.js'
 import { buildGameReplay } from '../game-replays.js'
 import { buildHighScoreDetail } from '../high-score-details.js'
@@ -16,6 +17,8 @@ import {
 } from './compact-views.js'
 import {
   BestSessionCountQuerySchema,
+  ClientLogBatchSchema,
+  ClientLogReceiptSchema,
   CreateGameRequestSchema,
   CreateGameSessionRequestSchema,
   CreateUserRequestSchema,
@@ -406,6 +409,32 @@ const getHighScoreDetailRoute = createRoute({
   },
 })
 
+const submitClientLogsRoute = createRoute({
+  method: 'post',
+  path: versionedPath('/client-logs'),
+  tags: ['Logs'],
+  summary: 'Write one batch of browser log records',
+  request: {
+    body: {
+      content: { 'application/json': { schema: ClientLogBatchSchema } },
+    },
+  },
+  responses: {
+    202: {
+      description: 'The accepted batch.',
+      content: { 'application/json': { schema: ClientLogReceiptSchema } },
+    },
+    400: {
+      description: 'The batch is malformed or outside a limit.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    415: {
+      description: 'A body was sent without a JSON content type.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+  },
+})
+
 /** Every API route, in registration order. The table below pairs them with handlers. */
 export const PENTIX_ROUTE_CONFIGS = [
   createGameRoute,
@@ -423,6 +452,7 @@ export const PENTIX_ROUTE_CONFIGS = [
   getDemoRunRoute,
   listHighScoresRoute,
   getHighScoreDetailRoute,
+  submitClientLogsRoute,
 ] as const
 
 /** The documented `METHOD /path` keys, derived from the same configs the app registers. */
@@ -454,6 +484,7 @@ export function buildPentixRoutes(
   lifecycle: PentixGameLifecycle,
   demoRuns: DemoRunService,
   highScores: HighScoreService,
+  clientLogs: ClientLogService,
 ) {
   const createGame: RouteHandler<typeof createGameRoute> = async (c) => {
     const body = c.req.valid('json')
@@ -614,6 +645,13 @@ export function buildPentixRoutes(
     return writeJson(c, HttpStatus.ok200, detail)
   }
 
+  const submitClientLogs: RouteHandler<typeof submitClientLogsRoute> = (c) => {
+    const { records } = c.req.valid('json')
+    return writeJson(c, HttpStatus.accepted202, {
+      acceptedRecordCount: clientLogs.write(records),
+    })
+  }
+
   return [
     { route: createGameRoute, handler: createGame },
     { route: getGameReplayRoute, handler: getGameReplay },
@@ -630,5 +668,6 @@ export function buildPentixRoutes(
     { route: getDemoRunRoute, handler: getDemoRun },
     { route: listHighScoresRoute, handler: listHighScores },
     { route: getHighScoreDetailRoute, handler: getHighScoreDetail },
+    { route: submitClientLogsRoute, handler: submitClientLogs },
   ] as const
 }

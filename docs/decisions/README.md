@@ -62,6 +62,7 @@ Allowed status values:
 | 2026-11-29 | [adopt-compact-wire-forms](../../openspec/changes/archive/2026-11-29-adopt-compact-wire-forms/design.md) | Compact game and session bodies with a `cells` value, codecs in `pentix-core`, one `/v1` body per operation | Accepted |
 | 2026-11-29 | [split-high-score-reads](../../openspec/changes/archive/2026-11-29-split-high-score-reads/design.md) | Four-position high-score list entry with a compact timestamp, statistics-only detail, and `GET /v1/games/{gameId}/replays` under the `Games` tag | Accepted |
 | 2026-11-29 | [adopt-utc-datetimes](../../openspec/changes/archive/2026-11-29-adopt-utc-datetimes/design.md) | One UTC date form through `luxon` in `pentix-core`, strict stored-date read, instant ordering, UTC backup stamp, and a local display formatter | Accepted |
+| 2026-11-30 | [add-structured-logging](../../openspec/changes/archive/2026-11-30-add-structured-logging/design.md) | One `ILogger` in `pentix-core`, a Pino adapter with stamped files, size rotation and count retention, request and lifecycle records, a `POST /v1/client-logs` batch sink, and an optional `logDirectory` | Accepted |
 
 
 ## Standing decisions

@@ -5,12 +5,14 @@ import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import {
   SESSION_ACTIONS,
   SESSION_ACTION_CODES,
+  createNoopLogger,
   decodeBoardLine,
   decodePieceIds,
   encodeBoardLine,
   encodePieceIds,
   expandCompactDemoSessionLog,
   isUtcDate,
+  type ILogger,
   type PentixGame,
   type SessionActionLog,
   type User,
@@ -35,6 +37,8 @@ import type {
 export interface SqliteStorageOptions {
   /** Path of the SQLite file. The store creates the file and its parent directory when they are missing. */
   readonly dataFile: string
+  /** The server logger. Defaults to a logger that writes nothing. */
+  readonly logger?: ILogger
 }
 
 /** The live settings of the store connection. */
@@ -557,10 +561,16 @@ export function createSqliteStorage(
   options: SqliteStorageOptions,
 ): SqliteStorage {
   const dataFile = path.resolve(options.dataFile)
+  const logger = options.logger ?? createNoopLogger()
   const database = openDatabase(dataFile)
 
   try {
-    return createRepositories(database)
+    const storage = createRepositories(database)
+    logger.info('SQLite storage opened', {
+      dataFile,
+      schemaVersion: STORAGE_SCHEMA_VERSION,
+    })
+    return storage
   } catch (error) {
     database.close()
     if (error instanceof StorageError) {

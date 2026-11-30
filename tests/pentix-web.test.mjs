@@ -26,6 +26,11 @@ import {
   browserTimeZone,
   formatLocalDateTime,
 } from '../apps/pentix-web/src/time/format.ts'
+import { createBrowserLogger } from '../apps/pentix-web/src/logging/logger.ts'
+import {
+  clientLogEndpoint,
+  configuredClientLogOrigin,
+} from '../apps/pentix-web/src/logging/endpoint.ts'
 
 function createDeps(pieceIds = [0]) {
   let idCounter = 0
@@ -1931,6 +1936,162 @@ test('a value outside the UTC date form reaches the view unchanged', () => {
     formatLocalDateTime('2026-11-29T14:00:00.000+04:00'),
     '2026-11-29T14:00:00.000+04:00',
   )
+})
+
+// --- Browser logger --------------------------------------------------------
+
+const FIXED_CLIENT_LOG_TIME = '2026-11-30T10:00:00.000Z'
+
+/** A console that keeps every line it receives. */
+function stubConsole() {
+  const lines = []
+
+  return {
+    lines,
+    debug: (...args) => lines.push(['debug', ...args]),
+    info: (...args) => lines.push(['info', ...args]),
+    warn: (...args) => lines.push(['warn', ...args]),
+    error: (...args) => lines.push(['error', ...args]),
+  }
+}
+
+/** Options that never touch a real timer or the network. */
+function browserLoggerOptions(overrides = {}) {
+  return {
+    level: 'debug',
+    batchSize: 10,
+    flushIntervalMs: 1000,
+    clock: () => new Date(FIXED_CLIENT_LOG_TIME),
+    schedule: () => 0,
+    cancelSchedule: () => {},
+    send: async () => true,
+    ...overrides,
+  }
+}
+
+test('a browser log call writes the console line and the record', () => {
+  const target = stubConsole()
+  const logger = createBrowserLogger(
+    browserLoggerOptions({ console: target }),
+  )
+
+  logger.info('Game started', { level: 9 })
+
+  assert.equal(target.lines.length, 1)
+  assert.equal(target.lines[0][0], 'info')
+  assert.equal(target.lines[0][1], 'Game started')
+
+  const records = logger.pendingRecords
+  assert.equal(records.length, 1)
+  assert.equal(records[0].level, 'info')
+  assert.deepEqual(records[0].context, { level: 9 })
+  assert.equal(records[0].time, FIXED_CLIENT_LOG_TIME)
+})
+
+test('a browser record below the level writes nothing', () => {
+  const target = stubConsole()
+  const logger = createBrowserLogger(
+    browserLoggerOptions({ console: target, level: 'warn' }),
+  )
+
+  logger.debug('debug line')
+  logger.warn('warn line')
+
+  assert.equal(target.lines.length, 1)
+  assert.equal(target.lines[0][0], 'warn')
+  assert.equal(logger.pendingRecords.length, 1)
+})
+
+test('the browser buffer drops the oldest record', () => {
+  const logger = createBrowserLogger(
+    browserLoggerOptions({ console: stubConsole(), maxRecordCount: 2 }),
+  )
+
+  logger.info('first')
+  logger.info('second')
+  logger.info('third')
+
+  const messages = logger.pendingRecords.map((record) => record.message)
+  assert.deepEqual(messages, ['second', 'third'])
+})
+
+test('the batch size triggers one request', async () => {
+  const requests = []
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: stubConsole(),
+      batchSize: 2,
+      send: async (request) => {
+        requests.push(request)
+        return true
+      },
+    }),
+  )
+
+  logger.info('first')
+  logger.info('second')
+  await logger.flush()
+
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].records.length, 2)
+  assert.equal(requests[0].endpoint, '/v1/client-logs')
+  assert.equal(logger.pendingRecords.length, 0)
+})
+
+test('the client log endpoint follows the configured origin', () => {
+  assert.equal(
+    clientLogEndpoint('http://127.0.0.1:3100'),
+    'http://127.0.0.1:3100/v1/client-logs',
+  )
+  assert.equal(
+    clientLogEndpoint('http://127.0.0.1:3100/'),
+    'http://127.0.0.1:3100/v1/client-logs',
+  )
+  assert.equal(clientLogEndpoint(''), '/v1/client-logs')
+  assert.equal(configuredClientLogOrigin(), '')
+})
+
+test('a failed browser flush keeps the page running and warns once', async () => {
+  const target = stubConsole()
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: target,
+      send: async () => {
+        throw new Error('offline')
+      },
+    }),
+  )
+
+  logger.info('first')
+  await logger.flush()
+
+  assert.equal(logger.pendingRecords.length, 0)
+  assert.equal(target.lines.length, 2)
+  assert.equal(target.lines[1][0], 'warn')
+
+  logger.info('second')
+  await logger.flush()
+
+  assert.equal(
+    target.lines.filter((line) => line[0] === 'warn').length,
+    1,
+  )
+})
+
+test('a rejected batch is dropped after one warning', async () => {
+  const target = stubConsole()
+  const logger = createBrowserLogger(
+    browserLoggerOptions({
+      console: target,
+      send: async () => false,
+    }),
+  )
+
+  logger.warn('line')
+  await logger.flush()
+
+  assert.equal(logger.pendingRecords.length, 0)
+  assert.equal(target.lines.filter((line) => line[0] === 'warn').length, 2)
 })
 
 

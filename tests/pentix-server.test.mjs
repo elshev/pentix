@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -52,12 +52,19 @@ import {
 } from '../apps/pentix-server/dist/storage/backup.js'
 import { StorageError } from '../apps/pentix-server/dist/storage/errors.js'
 import {
+  createPinoLogger,
+  logFileStamp,
+  readLogLevel,
+} from '../apps/pentix-server/dist/logging.js'
+import {
   DEFAULT_SETTINGS_FILE,
+  DEFAULT_LOG_DIRECTORY,
   loadPentixServerSettings,
   SettingsError,
 } from '../apps/pentix-server/dist/settings.js'
 import {
   createDemoSession,
+  createMemoryLogger,
   createPentixGame,
   createPentixGameSession,
   createUser,
@@ -2385,7 +2392,7 @@ test('GET /openapi.json serves the documented API', async () => {
     assert.deepEqual(apiDocument.servers, [
       { url: handle.url, description: 'This server' },
     ])
-    assert.equal(Object.keys(apiDocument.paths).length, 14)
+    assert.equal(Object.keys(apiDocument.paths).length, 15)
 
     for (const path of Object.keys(apiDocument.paths)) {
       assert.ok(
@@ -2578,7 +2585,7 @@ test('every route config has exactly one handler', () => {
 
 test('every route key carries the /v1 prefix', () => {
   const keys = listPentixRouteKeys()
-  assert.equal(keys.length, 15)
+  assert.equal(keys.length, 16)
 
   for (const key of keys) {
     const path = key.split(' ')[1]
@@ -2783,9 +2790,14 @@ test('the shipped app settings name the data file and the backup directory', asy
   const raw = JSON.parse(await readFile(DEFAULT_SETTINGS_FILE, 'utf8'))
   const settings = loadPentixServerSettings({ env: {} })
 
-  assert.deepEqual(Object.keys(raw).sort(), ['backupDirectory', 'dataFile'])
+  assert.deepEqual(Object.keys(raw).sort(), [
+    'backupDirectory',
+    'dataFile',
+    'logDirectory',
+  ])
   assert.equal(raw.dataFile, 'C:\\db\\pentix\\pentix.db')
   assert.equal(raw.backupDirectory, 'C:\\db\\Backups\\pentix')
+  assert.equal(raw.logDirectory, '../../logs')
   assert.equal(settings.settingsFile, path.resolve(DEFAULT_SETTINGS_FILE))
   assert.ok(path.isAbsolute(settings.dataFile))
   assert.ok(path.isAbsolute(settings.backupDirectory))
@@ -4874,6 +4886,613 @@ test('SQLite high-score storage rejects a row with a bad type', async () => {
     )
   } finally {
     reopened.close()
+    await temp.cleanup()
+  }
+})
+
+// --- Logging ---------------------------------------------------------------
+
+const FIXED_LOG_CLOCK = () => new Date('2026-11-30T10:00:00.000Z')
+
+/** Every file name of one kind, in name order. `suffix` is `-server.log`. */
+async function logFileNames(directory, suffix) {
+  const kind = suffix.replace(/^-/u, '').replace(/\.log$/u, '')
+  const pattern = new RegExp(`-${kind}(-\\d+)?\\.log$`)
+  const names = await readdir(directory)
+
+  return names.filter((name) => pattern.test(name)).sort()
+}
+
+/** Reads one JSON-lines file. */
+async function readLogLines(filePath) {
+  const text = await readFile(filePath, 'utf8')
+
+  return text
+    .split('\n')
+    .filter((line) => line.length > 0)
+    .map((line) => JSON.parse(line))
+}
+
+/** Records that one memory logger wrote. */
+function loggedRecords(logger, message) {
+  return logger.records.filter((record) => record.message === message)
+}
+
+test('the shipped settings name the repository logs folder', () => {
+  const settings = loadPentixServerSettings({
+    settingsFile: DEFAULT_SETTINGS_FILE,
+    env: {},
+  })
+
+  assert.equal(
+    settings.logDirectory,
+    path.resolve(path.dirname(DEFAULT_SETTINGS_FILE), DEFAULT_LOG_DIRECTORY),
+  )
+  assert.equal(path.basename(settings.logDirectory), 'logs')
+})
+
+test('a settings file without a log directory uses the default', async () => {
+  const temp = await createTempDataFile()
+  const settingsFile = path.join(temp.directory, 'settings.json')
+  await writeFile(
+    settingsFile,
+    JSON.stringify({ dataFile: 'pentix.db', backupDirectory: 'backups' }),
+  )
+
+  try {
+    const settings = loadPentixServerSettings({ settingsFile, env: {} })
+    assert.equal(
+      settings.logDirectory,
+      path.resolve(temp.directory, DEFAULT_LOG_DIRECTORY),
+    )
+  } finally {
+    await temp.cleanup()
+  }
+})
+
+test('the environment moves the log directory', async () => {
+  const temp = await createTempDataFile()
+  const settingsFile = path.join(temp.directory, 'settings.json')
+  const logDirectory = path.join(temp.directory, 'logs')
+  await writeFile(
+    settingsFile,
+    JSON.stringify({
+      dataFile: 'pentix.db',
+      backupDirectory: 'backups',
+      logDirectory: 'logs',
+    }),
+  )
+
+  try {
+    const settings = loadPentixServerSettings({
+      settingsFile,
+      env: { PENTIX_LOG_DIRECTORY: logDirectory },
+    })
+    assert.equal(settings.logDirectory, logDirectory)
+    assert.equal(
+      settings.dataFile,
+      path.resolve(temp.directory, 'pentix.db'),
+    )
+  } finally {
+    await temp.cleanup()
+  }
+})
+
+test('an empty log directory fails the settings load', async () => {
+  const temp = await createTempDataFile()
+  const settingsFile = path.join(temp.directory, 'settings.json')
+  await writeFile(
+    settingsFile,
+    JSON.stringify({
+      dataFile: 'pentix.db',
+      backupDirectory: 'backups',
+      logDirectory: '',
+    }),
+  )
+
+  try {
+    assert.throws(
+      () => loadPentixServerSettings({ settingsFile, env: {} }),
+      (error) =>
+        error instanceof SettingsError && /logDirectory/.test(error.message),
+    )
+  } finally {
+    await temp.cleanup()
+  }
+})
+
+test('the log file stamp is the UTC start instant', () => {
+  assert.equal(logFileStamp(FIXED_LOG_CLOCK), '20261130-100000')
+})
+
+test('the level reader accepts a known value and defaults to info', () => {
+  assert.equal(readLogLevel({ PENTIX_LOG_LEVEL: 'DEBUG' }), 'debug')
+  assert.equal(readLogLevel({ PENTIX_LOG_LEVEL: 'warn' }), 'warn')
+  assert.equal(readLogLevel({ PENTIX_LOG_LEVEL: 'trace' }), 'info')
+  assert.equal(readLogLevel({}), 'info')
+})
+
+test('one record writes one JSON line to a stamped file', async () => {
+  const temp = await createTempDataFile()
+  const logger = createPinoLogger({
+    service: 'pentix-server',
+    logDirectory: temp.directory,
+    fileName: 'server.log',
+    clock: FIXED_LOG_CLOCK,
+    level: 'debug',
+  })
+
+  try {
+    logger.info('HTTP request', { statusCode: 200 })
+
+    const names = await logFileNames(temp.directory, '-server.log')
+    assert.deepEqual(names, ['20261130-100000-server.log'])
+
+    const lines = await readLogLines(path.join(temp.directory, names[0]))
+    assert.equal(lines.length, 1)
+    assert.equal(lines[0].level, 'info')
+    assert.equal(lines[0].service, 'pentix-server')
+    assert.equal(lines[0].message, 'HTTP request')
+    assert.deepEqual(lines[0].context, { statusCode: 200 })
+    assert.match(
+      lines[0].time,
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+    )
+  } finally {
+    logger.close()
+    await temp.cleanup()
+  }
+})
+
+test('an error keeps its type, message, and stack', async () => {
+  const temp = await createTempDataFile()
+  const logger = createPinoLogger({
+    service: 'pentix-server',
+    logDirectory: temp.directory,
+    fileName: 'server.log',
+    clock: FIXED_LOG_CLOCK,
+  })
+
+  try {
+    logger.error('Request failed', new Error('boom'))
+
+    const names = await logFileNames(temp.directory, '-server.log')
+    const [line] = await readLogLines(path.join(temp.directory, names[0]))
+    assert.equal(line.err.type, 'Error')
+    assert.equal(line.err.message, 'boom')
+    assert.equal(typeof line.err.stack, 'string')
+    assert.ok(line.err.stack.length > 0)
+  } finally {
+    logger.close()
+    await temp.cleanup()
+  }
+})
+
+test('the level filters a record below it', async () => {
+  const temp = await createTempDataFile()
+  const logger = createPinoLogger({
+    service: 'pentix-server',
+    logDirectory: temp.directory,
+    fileName: 'server.log',
+    clock: FIXED_LOG_CLOCK,
+    level: 'info',
+  })
+
+  try {
+    logger.debug('debug line')
+    logger.info('info line')
+
+    const names = await logFileNames(temp.directory, '-server.log')
+    const lines = await readLogLines(path.join(temp.directory, names[0]))
+    assert.equal(lines.length, 1)
+    assert.equal(lines[0].message, 'info line')
+  } finally {
+    logger.close()
+    await temp.cleanup()
+  }
+})
+
+test('a second logger in the same second opens a second file', async () => {
+  const temp = await createTempDataFile()
+  const options = {
+    service: 'pentix-server',
+    logDirectory: temp.directory,
+    fileName: 'server.log',
+    clock: FIXED_LOG_CLOCK,
+  }
+  const first = createPinoLogger(options)
+  const second = createPinoLogger(options)
+
+  try {
+    first.info('first line')
+    second.info('second line')
+
+    const names = await logFileNames(temp.directory, '-server.log')
+    assert.deepEqual(names, [
+      '20261130-100000-server-2.log',
+      '20261130-100000-server.log',
+    ])
+    for (const name of names) {
+      const lines = await readLogLines(path.join(temp.directory, name))
+      assert.equal(lines.length, 1)
+    }
+  } finally {
+    first.close()
+    second.close()
+    await temp.cleanup()
+  }
+})
+
+test('a full file starts a new stamped file', async () => {
+  const temp = await createTempDataFile()
+  const logger = createPinoLogger({
+    service: 'pentix-server',
+    logDirectory: temp.directory,
+    fileName: 'server.log',
+    clock: FIXED_LOG_CLOCK,
+    maxFileBytes: 200,
+  })
+
+  try {
+    for (let index = 0; index < 5; index += 1) {
+      logger.info('HTTP request', { index, detail: 'x'.repeat(60) })
+    }
+
+    const names = await logFileNames(temp.directory, '-server.log')
+    assert.ok(names.length > 1)
+    for (const name of names) {
+      assert.match(name, /^\d{8}-\d{6}-server(-\d+)?\.log$/)
+      const lines = await readLogLines(path.join(temp.directory, name))
+      assert.ok(lines.length > 0)
+    }
+
+    const lineCount = (
+      await Promise.all(
+        names.map((name) => readLogLines(path.join(temp.directory, name))),
+      )
+    ).reduce((total, lines) => total + lines.length, 0)
+    assert.equal(lineCount, 5)
+  } finally {
+    logger.close()
+    await temp.cleanup()
+  }
+})
+
+test('the count cap deletes the oldest server file', async () => {
+  const temp = await createTempDataFile()
+  await writeFile(path.join(temp.directory, '20260101-000000-server.log'), '')
+  await writeFile(path.join(temp.directory, '20260102-000000-server.log'), '')
+  await writeFile(path.join(temp.directory, '20260103-000000-server.log'), '')
+  await writeFile(path.join(temp.directory, '20260101-000000-client.log'), '')
+
+  const logger = createPinoLogger({
+    service: 'pentix-server',
+    logDirectory: temp.directory,
+    fileName: 'server.log',
+    clock: FIXED_LOG_CLOCK,
+    maxFileCount: 2,
+  })
+
+  try {
+    logger.info('one line')
+
+    const names = await logFileNames(temp.directory, '-server.log')
+    assert.equal(names.length, 2)
+    assert.ok(!names.includes('20260101-000000-server.log'))
+    assert.equal(
+      (await logFileNames(temp.directory, '-client.log')).length,
+      1,
+    )
+  } finally {
+    logger.close()
+    await temp.cleanup()
+  }
+})
+
+test('the logger creates a missing log folder', async () => {
+  const temp = await createTempDataFile()
+  const logDirectory = path.join(temp.directory, 'nested', 'logs')
+  const logger = createPinoLogger({
+    service: 'pentix-server',
+    logDirectory,
+    fileName: 'server.log',
+    clock: FIXED_LOG_CLOCK,
+  })
+
+  try {
+    logger.info('one line')
+
+    const names = await logFileNames(logDirectory, '-server.log')
+    assert.deepEqual(names, ['20261130-100000-server.log'])
+  } finally {
+    logger.close()
+    await temp.cleanup()
+  }
+})
+
+test('a valid client log batch answers 202 and reaches the sink', async () => {
+  const clientLogger = createMemoryLogger()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { clientLogger },
+  })
+
+  try {
+    const response = await post(handle.url, apiPath('/client-logs'), {
+      records: [
+        {
+          time: '2026-11-30T10:00:00.000Z',
+          level: 'info',
+          message: 'Game started',
+          context: { level: 9 },
+        },
+      ],
+    })
+    const body = await response.json()
+
+    assert.equal(response.status, 202)
+    assert.deepEqual(body, { acceptedRecordCount: 1 })
+
+    const [record] = clientLogger.records
+    assert.equal(record.level, 'info')
+    assert.equal(record.message, 'Game started')
+    assert.equal(record.context.source, 'client')
+    assert.equal(record.context.clientTime, '2026-11-30T10:00:00.000Z')
+    assert.equal(record.context.level, 9)
+  } finally {
+    await handle.close()
+  }
+})
+
+test('a batch over the record cap answers 400 and writes nothing', async () => {
+  const clientLogger = createMemoryLogger()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { clientLogger },
+  })
+
+  const records = Array.from({ length: 101 }, (_, index) => ({
+    time: '2026-11-30T10:00:00.000Z',
+    level: 'info',
+    message: `line ${index}`,
+  }))
+
+  try {
+    const response = await post(handle.url, apiPath('/client-logs'), { records })
+    const body = await response.json()
+
+    assert.equal(response.status, 400)
+    assert.equal(typeof body.message, 'string')
+    assert.equal(clientLogger.records.length, 0)
+  } finally {
+    await handle.close()
+  }
+})
+
+test('an unknown client log level answers 400', async () => {
+  const clientLogger = createMemoryLogger()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { clientLogger },
+  })
+
+  try {
+    const response = await post(handle.url, apiPath('/client-logs'), {
+      records: [
+        {
+          time: '2026-11-30T10:00:00.000Z',
+          level: 'trace',
+          message: 'line',
+        },
+      ],
+    })
+    const body = await response.json()
+
+    assert.equal(response.status, 400)
+    assert.match(body.message, /Log level/)
+    assert.equal(clientLogger.records.length, 0)
+  } finally {
+    await handle.close()
+  }
+})
+
+test('a server without a client sink stays silent', async () => {
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+  })
+
+  try {
+    const response = await post(handle.url, apiPath('/client-logs'), {
+      records: [
+        {
+          time: '2026-11-30T10:00:00.000Z',
+          level: 'info',
+          message: 'line',
+        },
+      ],
+    })
+
+    assert.equal(response.status, 202)
+  } finally {
+    await handle.close()
+  }
+})
+
+test('a successful request writes one info request record', async () => {
+  const logger = createMemoryLogger()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { logger },
+  })
+
+  try {
+    await createTestUser(handle)
+
+    const requests = loggedRecords(logger, 'HTTP request')
+    const record = requests.at(-1)
+    assert.equal(record.level, 'info')
+    assert.equal(record.context.method, 'POST')
+    assert.equal(record.context.path, '/v1/users')
+    assert.equal(record.context.statusCode, 201)
+    assert.ok(record.context.durationMs >= 0)
+  } finally {
+    await handle.close()
+  }
+})
+
+test('a rejected request writes one warn request record', async () => {
+  const logger = createMemoryLogger()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { logger },
+  })
+
+  try {
+    const response = await fetch(
+      `${handle.url}${apiPath('/users/not-a-uuid-v7-value')}`,
+    )
+    assert.equal(response.status, 400)
+
+    const requests = loggedRecords(logger, 'HTTP request')
+    const record = requests.at(-1)
+    assert.equal(record.level, 'warn')
+    assert.equal(record.context.statusCode, 400)
+  } finally {
+    await handle.close()
+  }
+})
+
+test('an unhandled error writes one error record and keeps the 500 answer', async () => {
+  const logger = createMemoryLogger()
+  const storage = createInMemoryStorage()
+  const failingStorage = {
+    ...storage,
+    users: {
+      ...storage.users,
+      async create() {
+        throw new Error('write failed')
+      },
+    },
+  }
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage: failingStorage, logger, demoEngines: [] },
+  })
+
+  try {
+    const response = await post(handle.url, apiPath('/users'), { name: 'Ada' })
+    const body = await response.json()
+
+    assert.equal(response.status, 500)
+    assert.equal(typeof body.message, 'string')
+
+    const [record] = loggedRecords(logger, 'Unhandled request error')
+    assert.equal(record.level, 'error')
+    assert.equal(record.error.message, 'write failed')
+    assert.equal(record.context.method, 'POST')
+    assert.equal(record.context.path, '/v1/users')
+  } finally {
+    await handle.close()
+  }
+})
+
+test('the lifecycle load writes the working set counts', async () => {
+  const storage = createInMemoryStorage()
+  const first = new PentixGameLifecycle(() => uuidv7(), undefined, storage, [])
+  await first.load()
+  const user = await first.createUser('Ada')
+  const game = await first.createGame('Game')
+  await first.createSession(user.id, game.id)
+
+  const logger = createMemoryLogger()
+  const reloaded = new PentixGameLifecycle(
+    () => uuidv7(),
+    undefined,
+    storage,
+    [],
+    undefined,
+    logger,
+  )
+  await reloaded.load()
+
+  const [record] = loggedRecords(logger, 'PentixServer working set loaded')
+  assert.equal(record.context.userCount, 1)
+  assert.equal(record.context.gameCount, 1)
+  assert.equal(record.context.sessionCount, 1)
+})
+
+test('a finished session writes one record with its score', async () => {
+  const logger = createMemoryLogger()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage: createInMemoryStorage(), selectPieceId: () => 0, logger },
+  })
+
+  try {
+    const user = await createTestUser(handle, 'Ada')
+    const session = await playHumanSessionToGameOver(handle, user.id)
+
+    const [record] = loggedRecords(logger, 'Session finished')
+    assert.ok(record, 'a finished session record')
+    assert.equal(record.context.sessionId, session.id)
+    assert.equal(record.context.userId, user.id)
+    assert.equal(record.context.score, session.statistics.score)
+  } finally {
+    await handle.close()
+  }
+})
+
+test('a failed demo run writes one error record', async () => {
+  const logger = createMemoryLogger()
+  const storage = createInMemoryStorage()
+  const failingStorage = {
+    ...storage,
+    sessions: {
+      ...storage.sessions,
+      async create() {
+        throw new Error('session write failed')
+      },
+    },
+  }
+  let ids = 0
+  const service = new DemoRunService(
+    () => `demo-${ids++}`,
+    demoRunOptions({
+      storage: failingStorage,
+      logger,
+      engines: [stubDemoEngine('alpha', () => 'H')],
+    }),
+  )
+
+  const run = service.startRun(1)
+  await service.whenIdle()
+
+  assert.equal(service.getRun(run.id).status, 'failed')
+  assert.equal(loggedRecords(logger, 'Demo run started').length, 1)
+  const [record] = loggedRecords(logger, 'Demo run failed')
+  assert.equal(record.level, 'error')
+  assert.equal(record.context.runId, run.id)
+})
+
+test('the SQLite store writes its open record', async () => {
+  const temp = await createTempDataFile()
+  const logger = createMemoryLogger()
+  const storage = createSqliteStorage({ dataFile: temp.dataFile, logger })
+
+  try {
+    const [record] = loggedRecords(logger, 'SQLite storage opened')
+    assert.equal(record.context.dataFile, path.resolve(temp.dataFile))
+    assert.equal(record.context.schemaVersion, STORAGE_SCHEMA_VERSION)
+  } finally {
+    storage.close()
     await temp.cleanup()
   }
 })

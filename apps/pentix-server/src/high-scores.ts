@@ -4,9 +4,11 @@
  * never replays or selects a stored session.
  */
 import {
+  createNoopLogger,
   utcDateFromInstant,
   utcDateFromMillis,
   utcInstantNow,
+  type ILogger,
   type PentixGameSession,
   type User,
   type UserType,
@@ -123,6 +125,7 @@ function toView(entry: HighScoreEntry): HighScoreView {
 export class HighScoreService implements HighScoreRecorder {
   private readonly repository: HighScoreRepository
   private readonly clock: () => Date
+  private readonly logger: ILogger
   private tables: Readonly<Record<UserType, readonly HighScoreEntry[]>> =
     Object.freeze({ ai: Object.freeze([]), human: Object.freeze([]) })
   private entriesById = new Map<string, HighScoreEntry>()
@@ -131,9 +134,11 @@ export class HighScoreService implements HighScoreRecorder {
   constructor(
     repository: HighScoreRepository,
     clock: () => Date = utcInstantNow,
+    logger: ILogger = createNoopLogger(),
   ) {
     this.repository = repository
     this.clock = clock
+    this.logger = logger
   }
 
   /** Keeps the ordered tables and the row lookup in step. */
@@ -174,7 +179,14 @@ export class HighScoreService implements HighScoreRecorder {
       ...submission,
       achievedAt: utcDateFromInstant(this.clock()),
     })
-    await this.repository.submit(entry, HIGH_SCORE_TABLE_SIZE)
+    try {
+      await this.repository.submit(entry, HIGH_SCORE_TABLE_SIZE)
+    } catch (error) {
+      this.logger.error('High score write failed', error, {
+        sessionId: submission.sessionId,
+      })
+      throw error
+    }
     this.setTables(
       orderTables(
         [...this.tables.ai, ...this.tables.human, entry],

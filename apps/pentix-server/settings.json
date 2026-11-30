@@ -1,4 +1,5 @@
 {
   "dataFile": "C:\\db\\pentix\\pentix.db",
-  "backupDirectory": "C:\\db\\Backups\\pentix"
+  "backupDirectory": "C:\\db\\Backups\\pentix",
+  "logDirectory": "../../logs"
 }

@@ -129,6 +129,20 @@ Both completion paths submit a score. `PentixGameLifecycle.persistAction` and `a
 
 An empty table is rebuilt at startup from stored finished sessions. The backfill uses the UUIDv7 timestamp inside each session id as its achievement date. That date is the session start, so it is an approximation. A session whose id is not a UUIDv7 value is skipped. A table that holds at least one row is not rewritten. The store creates the `high_scores` table when it opens the file. A version `1` file loses its high-score rows in the compact reset, so the backfill finds no finished session and the table stays empty.
 
+## Logging
+
+`packages/pentix-core/src/logging.ts` defines one `ILogger` contract, `LOG_LEVELS`, `LogContext`, `LogRecord`, `createNoopLogger`, and `createMemoryLogger`. `debug`, `info`, and `warn` take a message and an optional `context`. `error` takes a message, the caught value as `unknown`, and an optional `context`. A logger never throws, so a sink failure cannot change a request result or a page event.
+
+`apps/pentix-server/src/logging.ts` implements the contract on Pino. `createPinoLogger` builds one JSON line per call, sends it to a rotating file and, when `writeToStdout` is `true`, to standard output. `messageKey` makes the line carry `message`, the level formatter makes it carry the level name, and the whole context sits under one `context` key. An `Error` becomes `err` with `type`, `message`, and `stack`, and any other value becomes `err` with `type` and the text form. `readLogLevel` reads `PENTIX_LOG_LEVEL` and defaults to `info`.
+
+`createRotatingFileSink` names every file `<stamp>-<fileName>`, where the stamp is the UTC start instant as `yyyyMMdd-HHmmss`. Each factory call opens a new file, and a taken name gains a counter such as `-2`. A line that would push a file past `maxFileBytes` opens the next stamped file. The default is `10485760` bytes. On open and after a rotation the sink lists the folder, keeps its own kind, and deletes the oldest names beyond `maxFileCount`, which defaults to `14`. A name starts with its UTC stamp, so a name sort follows the creation order.
+
+`apps/pentix-server/src/main.ts` builds the server logger over `server.log` and the client sink over `client.log`, both under the resolved `logDirectory`, and passes them through `PentixServerContext.logger` and `PentixServerContext.clientLogger`. A caller without a logger receives `createNoopLogger()`. `createPentixApp` writes one `HTTP request` record per request with `method`, `path`, `statusCode`, and `durationMs`. The level is `error` from `500` up, `warn` from `400` to `499`, and `info` otherwise. Its error handler writes one record with the error value, the method, and the path. `PentixGameLifecycle` records its load counts, each created user, game, and session, and each finished session with its score. `DemoRunService` records a run start, a run end, and a run failure. `HighScoreService` records a failed score write before it rethrows, and `createSqliteStorage` records the open with `dataFile` and `schemaVersion`.
+
+`POST /v1/client-logs` accepts one batch of `LogRecord` values. `api/schemas.ts` bounds the batch to `100` records, a message to `2000` characters, a context to `20` keys of at most `1000` characters, and a stack to `8000` characters. `apps/pentix-server/src/client-logs.ts` maps each record onto the client sink at its own level, adds `source` `client` and the browser `time` as `clientTime`, and answers `acceptedRecordCount`.
+
+`apps/pentix-web/src/logging/logger.ts` implements the contract on the console plus a buffer. A call writes the console line and appends its record, and the buffer keeps `100` records. A flush at `20` records or after `5000` milliseconds posts one batch with `keepalive`. A `202` clears the batch, and any other outcome drops it and writes one warning. `endpoint.ts` builds the endpoint from `VITE_PENTIX_SERVER_ORIGIN`, and an empty value keeps the page origin. `main.tsx` logs the start, the uncaught `error` events, the `unhandledrejection` events, and one flush on `pagehide`.
+
 ## Next Likely Steps
 
 - add PentixGame history models and durable history endpoints

@@ -118,7 +118,11 @@ A request whose body is present but whose `Content-Type` is not `application/jso
 
 ### Requirement: Startup reads its storage settings and reports the resolved paths
 
-`apps/pentix-server/src/main.ts` SHALL load its storage settings through `loadPentixServerSettings()` before it builds any store. It SHALL build the SQLite store from the resolved `dataFile`, and it SHALL NOT build a store from a built-in path. After the server listens, it SHALL print the settings file, the data file, and the backup directory to standard output. A settings failure SHALL print the error message and SHALL exit with code `1`.
+`apps/pentix-server/src/main.ts` SHALL load its storage settings through `loadPentixServerSettings()` before it builds any store. It SHALL build the SQLite store from the resolved `dataFile`, and it SHALL NOT build a store from a built-in path. It SHALL build the server logger and the client sink from the resolved `logDirectory`.
+
+After the server listens, it SHALL write one `info` record with the listening URL, the API reference path, and the OpenAPI document path. It SHALL write one `info` record with the settings file, the data file, the backup directory, and the log directory. The server logger SHALL write those records to standard output and to `server.log`.
+
+A settings failure SHALL print the error message to standard error and SHALL exit with code `1`. The process does not know the log directory before it reads the settings.
 
 `PENTIX_SERVER_HOST` and `PENTIX_SERVER_PORT` SHALL keep their current meaning. The app settings file SHALL NOT hold a host, a port, or any other server setting.
 
@@ -129,7 +133,15 @@ A request whose body is present but whose `Content-Type` is not `application/jso
 - **THEN** the output names `apps/pentix-server/settings.json`
 - **AND** it names `C:\db\pentix\pentix.db` as the data file
 - **AND** it names `C:\db\Backups\pentix` as the backup directory
+- **AND** it names the repository `logs` folder as the log directory
 - **AND** the server answers on its usual host and port
+
+#### Scenario: The startup report also reaches the server log file
+
+- **GIVEN** a server started with a temporary log directory
+- **WHEN** the server listens
+- **THEN** a stamped `-server.log` file in that directory holds one `info` record per startup fact
+- **AND** each record carries the field of its fact
 
 #### Scenario: A broken settings file stops the start
 
@@ -138,11 +150,12 @@ A request whose body is present but whose `Content-Type` is not `application/jso
 - **THEN** the output names the missing key and the settings file
 - **AND** the process exits with code `1`
 - **AND** the server opens no store
+- **AND** the process opens no log file
 
 #### Scenario: Host and port stay outside the settings file
 
 - **GIVEN** a process that sets `PENTIX_SERVER_PORT` to `3999`
 - **WHEN** the server starts from the shipped settings file
 - **THEN** the server listens on port `3999`
-- **AND** the settings file still holds only `dataFile` and `backupDirectory`
+- **AND** the settings file still holds only `dataFile`, `backupDirectory`, and `logDirectory`
 
