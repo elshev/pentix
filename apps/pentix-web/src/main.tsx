@@ -3,16 +3,16 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
-import { clientLogger } from './logging/clientLogger.ts'
+import { clientLogger, reportFailure } from './logging/clientLogger.ts'
 
 clientLogger.info('Pentix web client started')
 
 window.addEventListener('error', (event) => {
-  clientLogger.error('Uncaught browser error', event.error ?? event.message)
+  reportFailure('Uncaught browser error', event.error ?? event.message)
 })
 
 window.addEventListener('unhandledrejection', (event) => {
-  clientLogger.error('Unhandled promise rejection', event.reason)
+  reportFailure('Unhandled promise rejection', event.reason)
 })
 
 window.addEventListener('pagehide', () => {

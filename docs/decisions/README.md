@@ -64,6 +64,7 @@ Allowed status values:
 | 2026-11-29 | [adopt-utc-datetimes](../../openspec/changes/archive/2026-11-29-adopt-utc-datetimes/design.md) | One UTC date form through `luxon` in `pentix-core`, strict stored-date read, instant ordering, UTC backup stamp, and a local display formatter | Accepted |
 | 2026-11-30 | [add-structured-logging](../../openspec/changes/archive/2026-11-30-add-structured-logging/design.md) | One `ILogger` in `pentix-core`, a Pino adapter with stamped files, size rotation and count retention, request and lifecycle records, a `POST /v1/client-logs` batch sink, and an optional `logDirectory` | Accepted |
 | 2026-11-30 | [extend-client-logging](../../openspec/changes/archive/2026-11-30-extend-client-logging/design.md) | `loglevel` as the browser level filter. The server echoes one page correlation id from `X-Correlation-ID` on every response. `correlationId` on every server record, an `onRecord` sink for `Sentry`, and a pure game and demo record table | Accepted |
+| 2026-11-30 | [add-client-sentry](../../openspec/changes/archive/2026-11-30-add-client-sentry/design.md) | `@micro-sentry/browser` behind one `ClientErrorReporter` contract. Page tags, log records as breadcrumbs, an empty DSN as the off switch, and one `onDeliveryFailure` sink on the browser logger | Accepted |
 
 
 ## Standing decisions

@@ -7,7 +7,7 @@ import {
   describeGameEvent,
   type GameLogEvent,
 } from '../../engine/logEvents.ts'
-import { clientLogger } from '../../logging/clientLogger.ts'
+import { clientErrorReporter, clientLogger } from '../../logging/clientLogger.ts'
 
 /** Writes one described event to the page logger. */
 function writeEvent(event: GameLogEvent): void {
@@ -30,15 +30,20 @@ function writeEvent(event: GameLogEvent): void {
 /**
  * Writes the record of each game state change. The hook keeps the previous
  * state in a ref, so the reducer stays pure and a StrictMode double render
- * writes no second record.
+ * writes no second record. A phase change also sets the phase tag of the page
+ * error reporter, so a later event names the last known phase.
  */
 export function useGameEventLog(state: GameState): void {
   const previousRef = useRef(state)
 
   useEffect(() => {
-    const event = describeGameEvent(previousRef.current, state)
+    const previous = previousRef.current
+    const event = describeGameEvent(previous, state)
     if (event !== undefined) {
       writeEvent(event)
+    }
+    if (previous.phase !== state.phase) {
+      clientErrorReporter.setPhase(state.phase)
     }
     previousRef.current = state
   }, [state])
