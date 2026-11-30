@@ -7,6 +7,9 @@ import {
   createBoardSnapshot,
   createMemoryLogger,
   createNoopLogger,
+  normalizeCorrelationId,
+  CORRELATION_ID_HEADER,
+  CORRELATION_ID_MAX_LENGTH,
   createPentixGame,
   createTetrisGame,
   decodeBoardCells,
@@ -3069,6 +3072,33 @@ test('a caught unknown value passes to error without a cast', () => {
   assert.equal(logger.records[0].error.name, 'string')
   assert.equal(logger.records[0].error.message, 'plain failure')
   assert.equal(logger.records[0].context.userId, 'u-1')
+})
+
+
+test('a valid correlation id passes the accept rule', () => {
+  assert.equal(CORRELATION_ID_HEADER, 'x-correlation-id')
+  assert.equal(CORRELATION_ID_MAX_LENGTH, 64)
+  assert.equal(
+    normalizeCorrelationId('0192f4c1-8f3a-7c2b-9d10-5a6b7c8d9e0f'),
+    '0192f4c1-8f3a-7c2b-9d10-5a6b7c8d9e0f',
+  )
+})
+
+test('a padded correlation id returns the trimmed value', () => {
+  assert.equal(normalizeCorrelationId('  abc-123  '), 'abc-123')
+})
+
+test('a correlation id with a space or a newline fails the rule', () => {
+  assert.equal(normalizeCorrelationId('abc 123'), undefined)
+  assert.equal(normalizeCorrelationId('abc\n123'), undefined)
+  assert.equal(normalizeCorrelationId('abc:123'), undefined)
+})
+
+test('an empty, absent, or over-long correlation id fails the rule', () => {
+  assert.equal(normalizeCorrelationId(undefined), undefined)
+  assert.equal(normalizeCorrelationId('   '), undefined)
+  assert.equal(normalizeCorrelationId('a'.repeat(64)), 'a'.repeat(64))
+  assert.equal(normalizeCorrelationId('a'.repeat(65)), undefined)
 })
 
 

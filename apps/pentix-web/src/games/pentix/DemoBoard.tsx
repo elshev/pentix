@@ -4,8 +4,10 @@ import type { Dispatch } from 'react'
 import { getDemoEngine } from '#pentix/core'
 
 import type { DemoBoardState, GameAction } from '../../engine/gameReducer.ts'
+import { clientLogger } from '../../logging/clientLogger.ts'
 import { BoardView } from './BoardView.tsx'
 import { useDemoBoard } from './useDemoBoard.ts'
+import { useDemoBoardEventLog } from './useGameEventLog.ts'
 
 interface DemoBoardProps {
   readonly board: DemoBoardState
@@ -23,16 +25,25 @@ interface DemoBoardProps {
  */
 export function DemoBoard({ board, dispatch, canSwap }: DemoBoardProps) {
   useDemoBoard(board, dispatch)
+  useDemoBoardEventLog(board)
 
   const engine = getDemoEngine(board.engineId)
   const { statistics, status } = board.session
+
+  function swapBoard(): void {
+    clientLogger.info('Demo boards swapped', {
+      boardId: board.id,
+      engineId: board.engineId,
+    })
+    dispatch({ type: 'swapBoard', boardId: board.id })
+  }
 
   return (
     <article
       className={canSwap ? 'demo-board demo-board--swap' : 'demo-board'}
       aria-label={`${engine.name} demo board`}
       title={canSwap ? 'Double-click to move to the main board' : undefined}
-      onDoubleClick={() => dispatch({ type: 'swapBoard', boardId: board.id })}
+      onDoubleClick={canSwap ? swapBoard : undefined}
     >
       <header className="demo-board__head">
         <p className="demo-board__engine">{engine.name}</p>

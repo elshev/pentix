@@ -97,9 +97,11 @@ The server implements the contract on Pino. Each start opens one new file per re
 
 A file rotates at `10` MiB, and the folder keeps the newest `14` files of each kind. `PENTIX_LOG_LEVEL` sets the lowest level, and it accepts `debug`, `info`, `warn`, and `error`. The default is `info`. `PENTIX_LOG_DIRECTORY` moves the folder.
 
-The server writes one record per HTTP request, at the level of the response status. It also records its startup facts, a finished session, a demo run start and end, a failed demo run, and a failed high-score write.
+The server writes one record per HTTP request, at the level of the response status. It also records its startup facts, a finished session, a demo run start and end, a failed demo run, and a failed high-score write. Every response carries the request correlation id in `X-Correlation-ID`, and every record of that request carries the same value as `correlationId`.
 
-The browser logger writes to the console and buffers each record. A flush sends one batch to `POST /v1/client-logs`. The batch size is `20`, the interval is `5000` milliseconds, and the buffer keeps `100` records. `VITE_PENTIX_SERVER_ORIGIN` names the server origin, and an empty value means the page origin. A failed delivery drops the batch and warns once.
+The browser logger implements the contract on `loglevel` `1.9.2`. `loglevel` holds the level filter and calls the console, and one custom `methodFactory` writes each record into a bounded buffer. The buffer keeps `100` records. A flush at `20` records or after `5000` milliseconds posts one batch to `POST /v1/client-logs` with `keepalive`, and a `202` clears the batch. Any other outcome drops the batch and writes one warning. `VITE_PENTIX_SERVER_ORIGIN` names the server origin, and an empty value means the page origin.
+
+`apps/pentix-web/src/logging/clientLogger.ts` holds the one page logger. It takes one correlation id for the page life, and every batch carries that value in the `X-Correlation-ID` header. The server writes the same value into each client file line. The client records its start, the two global errors, and each game phase change. It also records the game-over result, each settings change, each level change, the statistics popup, each finished demo board, and each demo board swap.
 
 ## Commands
 

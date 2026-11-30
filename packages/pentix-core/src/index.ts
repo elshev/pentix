@@ -166,6 +166,12 @@ export {
 } from './session-engine.js'
 export type { MoveDirection, RotateDirection } from './session-engine.js'
 export {
+  CORRELATION_ID_HEADER,
+  CORRELATION_ID_MAX_LENGTH,
+  CORRELATION_ID_PATTERN,
+  normalizeCorrelationId,
+} from './correlation.js'
+export {
   LOG_LEVELS,
   createMemoryLogger,
   createNoopLogger,

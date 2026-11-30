@@ -37,14 +37,17 @@ export class ClientLogService {
 
   /**
    * Writes one sink record per input record and answers the written count. The
-   * sink cannot throw, so the route always answers `202`.
+   * sink cannot throw, so the route always answers `202`. The request
+   * correlation id wins over a context key of the same name, so one key has one
+   * source.
    */
-  write(records: readonly LogRecord[]): number {
+  write(records: readonly LogRecord[], correlationId?: string): number {
     for (const record of records) {
       const context = Object.freeze({
         ...record.context,
         source: 'client',
         clientTime: record.time,
+        ...(correlationId === undefined ? {} : { correlationId }),
       })
 
       switch (record.level) {
