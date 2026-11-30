@@ -165,5 +165,20 @@ export {
   gameSessionEngine,
 } from './session-engine.js'
 export type { MoveDirection, RotateDirection } from './session-engine.js'
+export {
+  LOG_LEVELS,
+  createMemoryLogger,
+  createNoopLogger,
+  toLogErrorRecord,
+} from './logging.js'
+export type {
+  ILogger,
+  LogContext,
+  LogErrorRecord,
+  LogLevel,
+  LogRecord,
+  MemoryLogger,
+  MemoryLoggerOptions,
+} from './logging.js'
 export { createUser } from './user.js'
 export type { CreateUserOptions, User, UserType } from './user.js'

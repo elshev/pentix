@@ -13,11 +13,24 @@ export class SettingsError extends Error {
   }
 }
 
-/** The keys the settings file holds. It carries no other key. */
-const SETTING_KEYS = ['dataFile', 'backupDirectory'] as const
+/** The keys a settings file must hold. It carries each one. */
+const REQUIRED_SETTING_KEYS = ['dataFile', 'backupDirectory'] as const
+
+/** The key a settings file may omit. The loader supplies its default. */
+const OPTIONAL_SETTING_KEYS = ['logDirectory'] as const
+
+/** Every key the settings file may hold. It carries no other key. */
+const SETTING_KEYS = [...REQUIRED_SETTING_KEYS, ...OPTIONAL_SETTING_KEYS] as const
 
 /** One key of the settings file. */
 export type PentixServerSettingKey = (typeof SETTING_KEYS)[number]
+
+/**
+ * The `logDirectory` value of a file without that key, relative to the folder
+ * that holds the settings file. `apps/pentix-server/settings.json` then names
+ * the repository `logs` folder.
+ */
+export const DEFAULT_LOG_DIRECTORY = '../../logs'
 
 /** The app settings of one `PentixServer` start. Every path is absolute. */
 export interface PentixServerSettings {
@@ -27,6 +40,8 @@ export interface PentixServerSettings {
   readonly dataFile: string
   /** The folder that receives the backup files. */
   readonly backupDirectory: string
+  /** The folder that receives the log files. */
+  readonly logDirectory: string
 }
 
 export interface LoadPentixServerSettingsOptions {
@@ -90,6 +105,22 @@ function readPathSetting(
 }
 
 /**
+ * Reads one optional key as a non-empty string. An absent key answers
+ * `undefined`, and a present value of another form fails the load.
+ */
+function readOptionalPathSetting(
+  settingsFile: string,
+  source: Record<string, unknown>,
+  key: PentixServerSettingKey,
+): string | undefined {
+  if (!Object.prototype.hasOwnProperty.call(source, key)) {
+    return undefined
+  }
+
+  return readPathSetting(settingsFile, source, key)
+}
+
+/**
  * Resolves one path. An environment value wins over the file value, and a
  * relative environment value resolves against the working directory. A
  * relative file value resolves against the folder that holds the settings file.
@@ -139,6 +170,11 @@ export function loadPentixServerSettings(
     source,
     'backupDirectory',
   )
+  const fileLogDirectory = readOptionalPathSetting(
+    settingsFile,
+    source,
+    'logDirectory',
+  )
 
   return {
     settingsFile,
@@ -151,6 +187,11 @@ export function loadPentixServerSettings(
       settingsFolder,
       fileBackupDirectory,
       env.PENTIX_BACKUP_DIRECTORY,
+    ),
+    logDirectory: resolvePathSetting(
+      settingsFolder,
+      fileLogDirectory ?? DEFAULT_LOG_DIRECTORY,
+      env.PENTIX_LOG_DIRECTORY,
     ),
   }
 }

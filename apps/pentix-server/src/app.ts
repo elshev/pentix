@@ -1,8 +1,9 @@
-import type { Context, Env } from 'hono'
+import type { Context, Env, MiddlewareHandler } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { OpenAPIHono, type OpenAPIHonoOptions } from '@hono/zod-openapi'
 import type { ZodError } from 'zod'
 
+import type { ILogger } from '../../../packages/pentix-core/dist/index.js'
 import { buildPentixRoutes, listPentixRouteKeys } from './api/routes.js'
 import {
   API_DOCUMENT_PATH,
@@ -11,6 +12,7 @@ import {
 } from './api/docs.js'
 import { writeJson } from './api/responses.js'
 import { HttpError, HttpStatus } from './http.js'
+import type { ClientLogService } from './client-logs.js'
 import type { DemoRunService } from './demo-runs.js'
 import type { HighScoreService } from './high-scores.js'
 import type { PentixGameLifecycle } from './server.js'
@@ -20,6 +22,28 @@ const MAX_JSON_BODY_BYTES = 1024 * 1024
 const NOT_FOUND_MESSAGE = `PentixServer is running. Supported endpoints are ${listPentixRouteKeys().join(', ')}. The API reference is at GET ${API_REFERENCE_PATH} and its OpenAPI document at GET ${API_DOCUMENT_PATH}.`
 
 type ValidationHook = NonNullable<OpenAPIHonoOptions<Env>['defaultHook']>
+
+/** Writes one record per request, at the level of the response status. */
+function logRequests(logger: ILogger): MiddlewareHandler {
+  return async (c, next) => {
+    const method = c.req.method
+    const path = c.req.path
+    const startedAt = performance.now()
+
+    await next()
+
+    const durationMs = Math.round((performance.now() - startedAt) * 1000) / 1000
+    const context = { method, path, statusCode: c.res.status, durationMs }
+
+    if (c.res.status >= 500) {
+      logger.error('HTTP request', undefined, context)
+    } else if (c.res.status >= 400) {
+      logger.warn('HTTP request', context)
+    } else {
+      logger.info('HTTP request', context)
+    }
+  }
+}
 
 /** Turns a failed route validation into the server's `{ message }` envelope. */
 const defaultHook: ValidationHook = (result, c) => {
@@ -77,11 +101,14 @@ export function createPentixApp(
   lifecycle: PentixGameLifecycle,
   demoRuns: DemoRunService,
   highScores: HighScoreService,
+  clientLogs: ClientLogService,
+  logger: ILogger,
 ): OpenAPIHono {
   const app = new OpenAPIHono({ defaultHook })
 
+  app.use('*', logRequests(logger))
   app.use('*', capJsonBody)
-  app.openapiRoutes(buildPentixRoutes(lifecycle, demoRuns, highScores))
+  app.openapiRoutes(buildPentixRoutes(lifecycle, demoRuns, highScores, clientLogs))
   registerApiReference(app)
 
   app.notFound((c) => {
@@ -102,7 +129,10 @@ export function createPentixApp(
       return writeJson(c, error.status, { message: error.message })
     }
 
-    console.error(error)
+    logger.error('Unhandled request error', error, {
+      method: c.req.method,
+      path: c.req.path,
+    })
     return writeJson(c, HttpStatus.internalServerError500, {
       message: 'Internal server error.',
     })

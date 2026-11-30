@@ -203,7 +203,7 @@ Avoid: storage layer, database.
 **Game lifecycle** (`PentixGameLifecycle`) — The lifecycle service that owns the request-time working set. It hydrates the maps at startup and saves each successful mutation.
 Avoid: manager, controller, service layer.
 
-**App settings** (`apps/pentix-server/settings.json`) — The file that holds the storage paths of `PentixServer`. It carries `dataFile` and `backupDirectory` and no other key. The module `apps/pentix-server/src/settings.ts` reads it through `loadPentixServerSettings()`, and `PENTIX_SERVER_SETTINGS_FILE` names another file.
+**App settings** (`apps/pentix-server/settings.json`) — The file that holds the paths of `PentixServer`. It carries `dataFile` and `backupDirectory` as required keys, and it may carry `logDirectory`. The module `apps/pentix-server/src/settings.ts` reads it through `loadPentixServerSettings()`, and `PENTIX_SERVER_SETTINGS_FILE` names another file.
 Avoid: config file, appsettings, environment file.
 
 **Data file** (`dataFile`) — The SQLite file that holds every retained user, game, session, and high score. The shipped app settings name `C:\db\pentix\pentix.db`, and `PENTIX_DATA_FILE` overrides that value.
@@ -212,8 +212,37 @@ Avoid: database path, storage file, db file.
 **Backup directory** (`backupDirectory`) — The folder that receives the backup files. The shipped app settings name `C:\db\Backups\pentix`, and `PENTIX_BACKUP_DIRECTORY` overrides that value.
 Avoid: dump folder, archive folder, export folder.
 
+**Log directory** (`logDirectory`) — The folder that holds the log files. The shipped app settings name `../../logs`, which resolves to the repository `logs` folder, and `PENTIX_LOG_DIRECTORY` overrides that value. A settings file without the key loads, and its value defaults to the same relative path.
+Avoid: log path, output folder, log target.
+
 **Storage backup** (`createStorageBackup`) — One consistent copy of the data file, written by `npm run backup:server` through the `node:sqlite` backup call. The command names the file `<yyyyMMddHHmm>-pentix.db` after the UTC minute of the run instant, and it never replaces an existing file. A name sort therefore orders the files by their creation instant.
 Avoid: dump, snapshot, export, database copy.
+
+## Logging
+
+**Logger** (`ILogger`) — The one record contract of the server and the browser client. `debug`, `info`, and `warn` take a message and an optional context, and `error` also takes the caught value as `unknown`. A logger never throws.
+Avoid: log service, log adapter, log sink object.
+
+**Log level** (`LogLevel`) — One of `debug`, `info`, `warn`, or `error`. `PENTIX_LOG_LEVEL` sets the lowest level of the server logger, and the default is `info`.
+Avoid: severity, verbosity, log type.
+
+**Log context** (`LogContext`) — The read-only record of `unknown` values that travels with one log record. The server line carries it under one `context` key.
+Avoid: metadata, extras, fields bag.
+
+**Log record** (`LogRecord`) — One message with its `time`, `level`, `message`, and the optional `context` and `error`. A browser batch carries this form, and the server writes one file line per record.
+Avoid: log entry, log event, log item.
+
+**Server log file** — One file of the server records, named `<yyyyMMdd-HHmmss>-server.log` after the UTC start instant. Each start opens a new file, and a taken name gains a counter.
+Avoid: main log, app log, server output.
+
+**Client log file** — One file of the browser records, named `<yyyyMMdd-HHmmss>-client.log` after the UTC start instant of the server that owns the sink. Each start opens a new file.
+Avoid: browser log, frontend log, web log.
+
+**Client log batch** (`POST /v1/client-logs`) — One request that carries `1` to `100` browser log records. A valid batch answers `202` with `acceptedRecordCount`, and a batch outside a limit answers `400`.
+Avoid: log upload, log payload, log request.
+
+**Log file rotation** (`createRotatingFileSink`) — The rule that opens the next stamped file at `maxFileBytes` and deletes the oldest names beyond `maxFileCount`. The defaults are `10485760` bytes and `14` files, and the rule never touches the other file kind.
+Avoid: log rolling, log recycling, log cleanup.
 
 ## Time
 

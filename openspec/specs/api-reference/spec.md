@@ -13,8 +13,9 @@ server exposes — `POST /v1/games`, `GET /v1/games/{gameId}/replays`,
 `POST /v1/game-sessions/{id}/move`, `POST /v1/game-sessions/{id}/rotate`,
 `POST /v1/game-sessions/{id}/tick`, `POST /v1/game-sessions/{id}/drop`,
 `POST /v1/users`, `GET /v1/users`, `GET /v1/users/{id}`,
-`POST /v1/demo-runs`, `GET /v1/demo-runs/{id}`, `GET /v1/high-scores`, and
-`GET /v1/high-scores/{sessionId}` — without restating their business rules. The
+`POST /v1/demo-runs`, `GET /v1/demo-runs/{id}`, `GET /v1/high-scores`,
+`GET /v1/high-scores/{sessionId}`, and `POST /v1/client-logs` — without
+restating their business rules. The
 two documentation endpoints SHALL be excluded from the document, so the console
 lists API operations only.
 
@@ -65,6 +66,17 @@ SHALL report `1.0.0`.
   `pieceIds` as a base64 string
 - **AND** each replay session schema documents an `actions` array of per-piece
   action strings
+
+#### Scenario: The document documents the client log operation
+
+- **GIVEN** a running `PentixServer`
+- **WHEN** a client reads the document
+- **THEN** it lists `POST /v1/client-logs`
+- **AND** that operation carries the `Logs` tag and a request body schema with
+  `records`
+- **AND** it documents the `202` and `400` response schemas
+- **AND** the record schema documents `time`, `level`, and `message` as required
+  fields
 
 #### Scenario: The document declares OpenAPI 3.1
 

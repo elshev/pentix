@@ -3,6 +3,7 @@ import type { Server } from 'node:http'
 
 import {
   advancePentixGameSession,
+  createNoopLogger,
   createPentixGame,
   createPentixGameSession,
   createUser,
@@ -10,6 +11,7 @@ import {
   gameSessionEngine,
   getPieceDefinition,
   replayPentixGameSession,
+  type ILogger,
   type MoveDirection,
   type DemoEngine,
   type PentixGame,
@@ -23,6 +25,7 @@ import {
 import { v7 as uuidv7 } from 'uuid'
 
 import { createPentixApp } from './app.js'
+import { ClientLogService } from './client-logs.js'
 import { DemoRunService } from './demo-runs.js'
 import { HighScoreService } from './high-scores.js'
 import { HttpError, HttpStatus } from './http.js'
@@ -45,6 +48,10 @@ export interface PentixServerContext {
   readonly demoPlanClock?: () => number
   /** Clock used to stamp a high-score achievement date. Defaults to the real clock. */
   readonly highScoreClock?: () => Date
+  /** The server logger. Defaults to a logger that writes nothing. */
+  readonly logger?: ILogger
+  /** The sink for browser log batches. Defaults to a logger that writes nothing. */
+  readonly clientLogger?: ILogger
 }
 
 export interface PentixServerStartOptions {
@@ -80,6 +87,7 @@ export class PentixGameLifecycle {
   private readonly storage: PentixStorage
   private readonly demoEngines: readonly DemoEngine[]
   private readonly highScores: HighScoreService
+  private readonly logger: ILogger
 
   constructor(
     createId: () => string,
@@ -87,12 +95,14 @@ export class PentixGameLifecycle {
     storage: PentixStorage = createInMemoryStorage(),
     demoEngines: readonly DemoEngine[] = demoEngineRegistry.list(),
     highScores: HighScoreService = new HighScoreService(storage.highScores),
+    logger: ILogger = createNoopLogger(),
   ) {
     this.createId = createId
     this.selectPieceId = selectPieceId
     this.storage = storage
     this.demoEngines = demoEngines
     this.highScores = highScores
+    this.logger = logger
   }
 
   /**
@@ -142,6 +152,12 @@ export class PentixGameLifecycle {
       this.sessions.values(),
       (userId) => this.users.get(userId),
     )
+
+    this.logger.info('PentixServer working set loaded', {
+      userCount: this.users.size,
+      gameCount: this.games.size,
+      sessionCount: this.sessions.size,
+    })
   }
 
   /**
@@ -181,6 +197,7 @@ export class PentixGameLifecycle {
     })
     await this.storage.games.create(game)
     this.games.set(game.id, game)
+    this.logger.info('Game created', { gameId: game.id })
     return game
   }
 
@@ -268,6 +285,7 @@ export class PentixGameLifecycle {
     })
     await this.storage.users.create(user)
     this.users.set(user.id, user)
+    this.logger.info('User created', { userId: user.id })
     return user
   }
 
@@ -311,6 +329,11 @@ export class PentixGameLifecycle {
     this.sessionLogs.set(session.id, log)
     this.sessions.set(session.id, session)
     this.indexSession(session)
+    this.logger.info('Session started', {
+      sessionId: session.id,
+      userId,
+      gameId: game.id,
+    })
     return session
   }
 
@@ -443,6 +466,11 @@ export class PentixGameLifecycle {
       type: user.type,
       score: after.statistics.score,
     })
+    this.logger.info('Session finished', {
+      sessionId: after.id,
+      userId: user.id,
+      score: after.statistics.score,
+    })
   }
 
   async move(
@@ -493,7 +521,13 @@ export async function createPentixServer(
 ): Promise<Server> {
   const storage = context.storage ?? createInMemoryStorage()
   const engines = context.demoEngines ?? demoEngineRegistry.list()
-  const highScores = new HighScoreService(storage.highScores, context.highScoreClock)
+  const logger = context.logger ?? createNoopLogger()
+  const clientLogger = context.clientLogger ?? createNoopLogger()
+  const highScores = new HighScoreService(
+    storage.highScores,
+    context.highScoreClock,
+    logger,
+  )
   await highScores.load()
   const lifecycle = new PentixGameLifecycle(
     context.createId ?? uuidv7,
@@ -501,6 +535,7 @@ export async function createPentixServer(
     storage,
     engines,
     highScores,
+    logger,
   )
   await lifecycle.load()
   const demoRuns = new DemoRunService(context.createId ?? uuidv7, {
@@ -510,6 +545,7 @@ export async function createPentixServer(
     clock: context.demoPlanClock,
     storage,
     highScores,
+    logger,
     resolveEngineUserId(engineId: string): string {
       const userId = lifecycle.getEngineUserId(engineId)
       if (userId === undefined) {
@@ -527,7 +563,13 @@ export async function createPentixServer(
       lifecycle.retainSession(session, log, game)
     },
   })
-  const app = createPentixApp(lifecycle, demoRuns, highScores)
+  const app = createPentixApp(
+    lifecycle,
+    demoRuns,
+    highScores,
+    new ClientLogService(clientLogger),
+    logger,
+  )
 
   return createAdaptorServer({ fetch: app.fetch }) as Server
 }

@@ -16,10 +16,12 @@ import {
   advanceDemoPlayback,
   createDemoPlayback,
   createDemoSession,
+  createNoopLogger,
   createPentixGame,
   demoEngineRegistry,
   type DemoEngine,
   type GameSessionStatistics,
+  type ILogger,
   type PentixGame,
   type PentixGameSession,
   type PieceIdSelector,
@@ -114,6 +116,8 @@ export interface DemoRunServiceOptions {
     log: SessionActionLog,
     game: PentixGame,
   ) => void
+  /** The server logger. Defaults to a logger that writes nothing. */
+  readonly logger?: ILogger
 }
 
 interface DemoRunTotals {
@@ -249,6 +253,7 @@ export class DemoRunService {
     log: SessionActionLog,
     game: PentixGame,
   ) => void
+  private readonly logger: ILogger
   private readonly runs = new Map<string, DemoRunRecord>()
   private readonly queue: string[] = []
   private readonly idleWaiters: (() => void)[] = []
@@ -266,6 +271,7 @@ export class DemoRunService {
     this.resolveEngineUserId = options.resolveEngineUserId
     this.resolveEngineUserName = options.resolveEngineUserName
     this.retainSession = options.retainSession
+    this.logger = options.logger ?? createNoopLogger()
   }
 
   /** Creates a queued run and returns its snapshot before any game is played. */
@@ -288,6 +294,10 @@ export class DemoRunService {
 
     this.runs.set(record.id, record)
     this.queue.push(record.id)
+    this.logger.info('Demo run started', {
+      runId: record.id,
+      gameCount: record.gameCount,
+    })
     // A macrotask, not a microtask: the 202 response must leave the process
     // before the first engine starts planning.
     setImmediate(() => {
@@ -451,8 +461,13 @@ export class DemoRunService {
         games,
         engineStandings: this.buildEngineStandings(record.engines, totals),
       })
+      this.logger.info('Demo run completed', {
+        runId: record.id,
+        completedGameCount: record.gameCount,
+      })
       this.trimRetainedRuns()
     } catch (error) {
+      this.logger.error('Demo run failed', error, { runId: record.id })
       this.update(record.id, {
         status: DEMO_RUN_STATUS.failed,
         error: error instanceof Error ? error.message : String(error),

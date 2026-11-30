@@ -5,6 +5,8 @@ import test from 'node:test'
 import {
   advancePentixGameSession,
   createBoardSnapshot,
+  createMemoryLogger,
+  createNoopLogger,
   createPentixGame,
   createTetrisGame,
   decodeBoardCells,
@@ -3018,6 +3020,55 @@ test('a value or zone outside the form answers undefined', () => {
     undefined,
   )
   assert.throws(() => utcDateFromMillis(Number.NaN), RangeError)
+})
+
+// --- Logging ---------------------------------------------------------------
+
+test('the noop logger writes nothing', () => {
+  const logger = createNoopLogger()
+
+  assert.doesNotThrow(() => {
+    logger.debug('debug line')
+    logger.info('info line', { userId: 'u-1' })
+    logger.warn('warn line')
+    logger.error('error line', new Error('boom'), { sessionId: 's-1' })
+  })
+})
+
+test('the memory logger keeps the four levels in order', () => {
+  const logger = createMemoryLogger({
+    clock: () => new Date('2026-11-30T10:00:00.000Z'),
+  })
+
+  logger.debug('debug line')
+  logger.info('info line', { userId: 'u-1' })
+  logger.warn('warn line')
+  logger.error('error line', new Error('boom'), { sessionId: 's-1' })
+
+  const records = logger.records
+  assert.deepEqual(
+    records.map((record) => record.level),
+    ['debug', 'info', 'warn', 'error'],
+  )
+  assert.equal(records[0].time, '2026-11-30T10:00:00.000Z')
+  assert.equal(records[1].context.userId, 'u-1')
+  assert.equal(records[3].error.name, 'Error')
+  assert.equal(records[3].error.message, 'boom')
+  assert.equal(records[3].context.sessionId, 's-1')
+})
+
+test('a caught unknown value passes to error without a cast', () => {
+  const logger = createMemoryLogger()
+
+  try {
+    throw 'plain failure'
+  } catch (error) {
+    logger.error('Operation failed', error, { userId: 'u-1' })
+  }
+
+  assert.equal(logger.records[0].error.name, 'string')
+  assert.equal(logger.records[0].error.message, 'plain failure')
+  assert.equal(logger.records[0].context.userId, 'u-1')
 })
 
 

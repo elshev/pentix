@@ -2,6 +2,7 @@
 import { z } from '@hono/zod-openapi'
 
 import {
+  LOG_LEVELS,
   PIECE_CATALOG,
   UTC_DATE_PATTERN,
   type ActivePieceState,
@@ -13,6 +14,14 @@ import {
   type PieceKey,
   type User,
 } from '../../../../packages/pentix-core/dist/index.js'
+import {
+  CLIENT_LOG_MAX_CONTEXT_KEY_COUNT,
+  CLIENT_LOG_MAX_CONTEXT_VALUE_LENGTH,
+  CLIENT_LOG_MAX_ERROR_TEXT_LENGTH,
+  CLIENT_LOG_MAX_MESSAGE_LENGTH,
+  CLIENT_LOG_MAX_RECORD_COUNT,
+  CLIENT_LOG_MAX_STACK_LENGTH,
+} from '../client-logs.js'
 import type {
   DemoRunEngineStanding,
   DemoRunGameResult,
@@ -540,3 +549,71 @@ export const StartDemoRunRequestSchema = z
     { error: 'Demo run request body must be a JSON object.' },
   )
   .openapi('StartDemoRunRequest')
+
+const LOG_LEVEL_MESSAGE = `Log level must be one of: ${LOG_LEVELS.join(', ')}.`
+const LOG_TIME_MESSAGE = 'Log time must be a UTC date string.'
+const LOG_MESSAGE_LENGTH_MESSAGE = `Log message must hold 1 to ${CLIENT_LOG_MAX_MESSAGE_LENGTH} characters.`
+const LOG_CONTEXT_KEY_COUNT_MESSAGE = `Log context must hold at most ${CLIENT_LOG_MAX_CONTEXT_KEY_COUNT} keys.`
+const LOG_CONTEXT_VALUE_MESSAGE = `Log context value must hold at most ${CLIENT_LOG_MAX_CONTEXT_VALUE_LENGTH} characters.`
+const LOG_ERROR_TEXT_MESSAGE = `Log error text must hold at most ${CLIENT_LOG_MAX_ERROR_TEXT_LENGTH} characters.`
+const LOG_ERROR_STACK_MESSAGE = `Log error stack must hold at most ${CLIENT_LOG_MAX_STACK_LENGTH} characters.`
+const LOG_BATCH_COUNT_MESSAGE = `Client log batch must hold 1 to ${CLIENT_LOG_MAX_RECORD_COUNT} records.`
+
+/** The serialized length of one context value. */
+function contextValueLength(value: unknown): number {
+  const text = JSON.stringify(value)
+
+  return text === undefined ? 0 : text.length
+}
+
+export const LogLevelSchema = z.enum(LOG_LEVELS, { error: LOG_LEVEL_MESSAGE }).openapi('LogLevel')
+
+/** A flat context: at most 20 keys, and at most 1000 characters per value. */
+export const LogContextSchema = z
+  .record(z.string().min(1), z.unknown())
+  .refine(
+    (value) => Object.keys(value).length <= CLIENT_LOG_MAX_CONTEXT_KEY_COUNT,
+    { message: LOG_CONTEXT_KEY_COUNT_MESSAGE },
+  )
+  .refine(
+    (value) =>
+      Object.values(value).every(
+        (entry) =>
+          contextValueLength(entry) <= CLIENT_LOG_MAX_CONTEXT_VALUE_LENGTH,
+      ),
+    { message: LOG_CONTEXT_VALUE_MESSAGE },
+  )
+
+export const LogErrorSchema = z
+  .object({
+    name: z.string().min(1).max(CLIENT_LOG_MAX_ERROR_TEXT_LENGTH, LOG_ERROR_TEXT_MESSAGE),
+    message: z.string().max(CLIENT_LOG_MAX_ERROR_TEXT_LENGTH, LOG_ERROR_TEXT_MESSAGE),
+    stack: z.string().max(CLIENT_LOG_MAX_STACK_LENGTH, LOG_ERROR_STACK_MESSAGE).optional(),
+  })
+  .openapi('LogError')
+
+export const LogRecordSchema = z
+  .object({
+    time: z.string().regex(UTC_DATE_PATTERN, LOG_TIME_MESSAGE),
+    level: LogLevelSchema,
+    message: z.string().min(1, LOG_MESSAGE_LENGTH_MESSAGE).max(CLIENT_LOG_MAX_MESSAGE_LENGTH, LOG_MESSAGE_LENGTH_MESSAGE),
+    context: LogContextSchema.optional(),
+    error: LogErrorSchema.optional(),
+  })
+  .openapi('LogRecord')
+
+export const ClientLogBatchSchema = z
+  .object(
+    {
+      records: z
+        .array(LogRecordSchema)
+        .min(1, LOG_BATCH_COUNT_MESSAGE)
+        .max(CLIENT_LOG_MAX_RECORD_COUNT, LOG_BATCH_COUNT_MESSAGE),
+    },
+    { error: 'Client log request body must be a JSON object.' },
+  )
+  .openapi('ClientLogBatch')
+
+export const ClientLogReceiptSchema = z
+  .object({ acceptedRecordCount: z.number().int() })
+  .openapi('ClientLogReceipt')
