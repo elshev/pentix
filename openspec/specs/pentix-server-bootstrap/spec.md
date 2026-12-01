@@ -122,6 +122,8 @@ A request whose body is present but whose `Content-Type` is not `application/jso
 
 After the server listens, it SHALL write one `info` record with the listening URL, the API reference path, and the OpenAPI document path. It SHALL write one `info` record with the settings file, the data file, the backup directory, and the log directory. The server logger SHALL write those records to standard output and to `server.log`.
 
+After the records land, the process SHALL write one plain-text banner to standard output. The banner SHALL hold one line of `=` characters above the URLs and one such line below them. It SHALL hold one line with the API reference URL and one line with the OpenAPI document URL. The banner SHALL carry no JSON and SHALL NOT reach `server.log`. `startupBannerLines(options)` in `apps/pentix-server/src/startup-banner.ts` SHALL build the lines from the listening URL and the two paths, and `main.ts` SHALL write them through one `process.stdout.write` call.
+
 A settings failure SHALL print the error message to standard error and SHALL exit with code `1`. The process does not know the log directory before it reads the settings.
 
 `PENTIX_SERVER_HOST` and `PENTIX_SERVER_PORT` SHALL keep their current meaning. The app settings file SHALL NOT hold a host, a port, or any other server setting.
@@ -142,6 +144,16 @@ A settings failure SHALL print the error message to standard error and SHALL exi
 - **WHEN** the server listens
 - **THEN** a stamped `-server.log` file in that directory holds one `info` record per startup fact
 - **AND** each record carries the field of its fact
+- **AND** no banner line appears in that file
+
+#### Scenario: The banner names the two URLs
+
+- **GIVEN** a server that listens on `http://127.0.0.1:3100`
+- **WHEN** a reader reads standard output after the listen
+- **THEN** one banner line holds `http://127.0.0.1:3100/docs`
+- **AND** one banner line holds `http://127.0.0.1:3100/openapi.json`
+- **AND** one line of `=` characters sits above both lines
+- **AND** one line of `=` characters sits below both lines
 
 #### Scenario: A broken settings file stops the start
 

@@ -5,6 +5,7 @@ import { API_DOCUMENT_PATH, API_REFERENCE_PATH } from './api/docs.js'
 import { createPinoLogger } from './logging.js'
 import { startPentixServer } from './server.js'
 import { loadPentixServerSettings } from './settings.js'
+import { startupBannerLines } from './startup-banner.js'
 import { createSqliteStorage } from './storage/sqlite.js'
 
 async function main(): Promise<void> {
@@ -48,6 +49,15 @@ async function main(): Promise<void> {
   logger.info('PentixServer log directory', {
     logDirectory: settings.logDirectory,
   })
+
+  // The banner repeats the two documentation URLs in plain text, so a reader
+  // finds them without a search through the JSON records above it.
+  const bannerLines = startupBannerLines({
+    url,
+    apiReferencePath: API_REFERENCE_PATH,
+    apiDocumentPath: API_DOCUMENT_PATH,
+  })
+  process.stdout.write(`\n${bannerLines.join('\n')}\n\n`)
 }
 
 const executedPath = process.argv[1]

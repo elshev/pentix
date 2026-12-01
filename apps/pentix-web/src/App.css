@@ -26,6 +26,10 @@
   --rail-width: calc(
     4 * var(--demo-slot-width) + 3 * var(--demo-rail-gap)
   );
+
+  /* One font size serves the high-score table and the panel toggle, so the two
+     cannot drift apart. */
+  --table-font-size: 1.05rem;
 }
 
 .shell {
@@ -163,7 +167,7 @@
   background: rgba(9, 15, 28, 0.72);
   color: inherit;
   font: inherit;
-  font-size: 0.72rem;
+  font-size: var(--table-font-size);
   cursor: pointer;
 }
 
@@ -619,7 +623,7 @@
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 1.05rem;
+  font-size: var(--table-font-size);
 }
 
 /* The table shows every row of the answer inside one scroll region. The server
@@ -647,13 +651,39 @@
   top: 0;
   z-index: 1;
   font-weight: 600;
-  opacity: 0.75;
+  /* The lighter header text comes from the color, not from `opacity`, because
+     opacity fades the background too and lets the scrolled rows show through. */
+  color: rgba(238, 242, 255, 0.75);
   background: #0b1220;
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .scores__table tbody tr:nth-child(odd) {
   background: rgba(255, 255, 255, 0.03);
+}
+
+/* The three origins carry three text colors: a human row uses the page ink, an
+   AI row uses sky, and the current player uses the amber accent with a heavier
+   weight. The `AI: ` prefix and the ` (you)` suffix repeat the origin in text. */
+.scores__row--human {
+  color: #eef2ff;
+}
+
+.scores__row--ai {
+  color: #7dd3fc;
+}
+
+.scores__row--current {
+  color: #f7c75f;
+  font-weight: 600;
+}
+
+/* The newest human row: the run that ended last. The tint sits under the origin
+   text color. The selector repeats the table and row context so it wins over the
+   zebra stripe, and the inset bar marks the row even on an even stripe. */
+.scores__table tbody tr.scores__row--latest {
+  background: rgba(247, 199, 95, 0.16);
+  box-shadow: inset 3px 0 0 rgba(247, 199, 95, 0.85);
 }
 
 .scores__rank {

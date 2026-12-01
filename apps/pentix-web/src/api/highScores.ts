@@ -103,6 +103,32 @@ export function decodeHighScoreList(
   return Object.freeze(scores.map((entry, index) => decodeEntry(entry, index)))
 }
 
+/**
+ * Returns the session id of the latest human row, or `undefined` when the answer
+ * holds no human row. The dates are fixed-width UTC strings, so a string compare
+ * orders them, and two rows of one date order by session id.
+ */
+export function latestHumanSessionId(
+  rows: readonly HighScoreRow[],
+): string | undefined {
+  let latest: HighScoreRow | undefined
+
+  for (const row of rows) {
+    if (row.type !== 'human') {
+      continue
+    }
+    if (
+      latest === undefined ||
+      row.achievedAt > latest.achievedAt ||
+      (row.achievedAt === latest.achievedAt && row.sessionId < latest.sessionId)
+    ) {
+      latest = row
+    }
+  }
+
+  return latest?.sessionId
+}
+
 /** Reads the list once and answers its rows. A bad status rejects. */
 export async function fetchHighScores(
   fetchImpl: HighScoreFetch,

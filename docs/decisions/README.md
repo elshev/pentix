@@ -67,6 +67,9 @@ Allowed status values:
 | 2026-11-30 | [add-client-sentry](../../openspec/changes/archive/2026-11-30-add-client-sentry/design.md) | `@micro-sentry/browser` behind one `ClientErrorReporter` contract. Page tags, log records as breadcrumbs, an empty DSN as the off switch, and one `onDeliveryFailure` sink on the browser logger | Accepted |
 | 2026-11-30 | [add-high-score-panel](../../openspec/changes/archive/2026-11-30-add-high-score-panel/design.md) | Right-panel toggle with the demo rail or the high-score table, `type=both` list read with a per-entry type, day-only date column, measured list height, and a read after each import | Accepted |
 | 2026-11-30 | [import-finished-session](../../openspec/changes/archive/2026-11-30-import-finished-session/design.md) | One replay-verified import at `game-over`, reducer-owned player log, imported human logs carry `level`, and the import fills the human table | Accepted |
+| 2026-12-01 | [polish-high-score-panel](../../openspec/changes/archive/2026-12-01-polish-high-score-panel/design.md) | Current-player row placed by score, one text color per row origin, toggle font matched to the table, opaque sticky header, and one plain-text server startup banner | Accepted |
+| 2026-12-01 | [highlight-latest-score](../../openspec/changes/archive/2026-12-01-highlight-latest-score/design.md) | Newest human row marked by `achievedAt`, class `scores__row--latest`, amber tint and accent bar, AI rows never marked | Accepted |
+
 
 
 

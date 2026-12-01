@@ -57,6 +57,7 @@ import {
   logFileStamp,
   readLogLevel,
 } from '../apps/pentix-server/dist/logging.js'
+import { startupBannerLines } from '../apps/pentix-server/dist/startup-banner.js'
 import {
   DEFAULT_SETTINGS_FILE,
   DEFAULT_LOG_DIRECTORY,
@@ -5633,6 +5634,40 @@ test('the logger creates a missing log folder', async () => {
     logger.close()
     await temp.cleanup()
   }
+})
+
+test('the startup banner names the two URLs between rule lines', () => {
+  const lines = startupBannerLines({
+    url: 'http://127.0.0.1:3100',
+    apiReferencePath: '/docs',
+    apiDocumentPath: '/openapi.json',
+  })
+
+  assert.equal(lines.length, 5)
+  assert.equal(lines[0], '='.repeat(72))
+  assert.equal(lines[4], '='.repeat(72))
+  assert.equal(lines[1], 'PentixServer listens on http://127.0.0.1:3100')
+  assert.equal(
+    lines[2],
+    'API reference (Swagger UI): http://127.0.0.1:3100/docs',
+  )
+  assert.equal(
+    lines[3],
+    'OpenAPI document: http://127.0.0.1:3100/openapi.json',
+  )
+})
+
+test('the startup banner drops a trailing slash of the listening URL', () => {
+  const lines = startupBannerLines({
+    url: 'http://[::1]:3100/',
+    apiReferencePath: '/docs',
+    apiDocumentPath: '/openapi.json',
+  })
+
+  assert.equal(
+    lines[2],
+    'API reference (Swagger UI): http://[::1]:3100/docs',
+  )
 })
 
 test('a valid client log batch answers 202 and reaches the sink', async () => {

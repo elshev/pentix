@@ -210,7 +210,9 @@ export function createPinoLogger(options: PinoLoggerOptions): PinoLogger {
   const sink = createRotatingFileSink(options)
   const targets: pino.StreamEntry[] = [{ stream: sink }]
   if (options.writeToStdout === true) {
-    targets.push({ stream: pino.destination(1) })
+    // The stdout write is synchronous, so a plain line that follows a record
+    // keeps its place after that record instead of passing a buffered one.
+    targets.push({ stream: pino.destination({ dest: 1, sync: true }) })
   }
 
   const pinoLogger = pino(
