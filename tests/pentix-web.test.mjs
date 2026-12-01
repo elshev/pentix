@@ -47,7 +47,9 @@ import {
 import {
   decodeHighScoreList,
   fetchHighScores,
+  latestHumanSessionId,
 } from '../apps/pentix-web/src/api/highScores.ts'
+import { withCurrentPlayerRow, showsCurrentPlayerRow } from '../apps/pentix-web/src/games/pentix/highScoreRows.ts'
 import {
   configuredSentryDsn,
   configuredSentryEnvironment,
@@ -2767,6 +2769,67 @@ function highScoreResponse(status, body) {
   return { status, json: async () => body }
 }
 
+/** One decoded row for the marker tests. */
+function highScoreRow({
+  sessionId = 'session-1',
+  achievedAt = '2026-11-29T10:00:00.000Z',
+  type = 'human',
+} = {}) {
+  return { sessionId, name: 'Ada', score: 100, achievedAt, type }
+}
+
+test('the newest human row carries the marker', () => {
+  const rows = [
+    highScoreRow({ sessionId: 'old', achievedAt: '2026-11-29T10:00:00.000Z' }),
+    highScoreRow({ sessionId: 'new', achievedAt: '2026-11-30T09:00:00.000Z' }),
+  ]
+
+  assert.equal(latestHumanSessionId(rows), 'new')
+})
+
+test('an AI row cannot win the marker', () => {
+  const rows = [
+    highScoreRow({ sessionId: 'human-1' }),
+    highScoreRow({
+      sessionId: 'ai-1',
+      type: 'ai',
+      achievedAt: '2026-12-01T10:00:00.000Z',
+    }),
+  ]
+
+  assert.equal(latestHumanSessionId(rows), 'human-1')
+})
+
+test('one date orders the marker by session id', () => {
+  const rows = [
+    highScoreRow({ sessionId: 'b' }),
+    highScoreRow({ sessionId: 'a' }),
+  ]
+
+  assert.equal(latestHumanSessionId(rows), 'a')
+})
+
+test('an answer without a human row marks nothing', () => {
+  assert.equal(
+    latestHumanSessionId([highScoreRow({ sessionId: 'ai-1', type: 'ai' })]),
+    undefined,
+  )
+})
+
+test('a later answer moves the marker', () => {
+  const before = [highScoreRow({ sessionId: 'old' })]
+  const after = [
+    highScoreRow({ sessionId: 'old' }),
+    highScoreRow({
+      sessionId: 'fresh',
+      achievedAt: '2026-12-01T10:00:00.000Z',
+    }),
+  ]
+
+  assert.equal(latestHumanSessionId(before), 'old')
+  assert.equal(latestHumanSessionId(after), 'fresh')
+})
+
 test('the high-score endpoint names the requested table set', () => {
   assert.equal(
     highScoreEndpoint('http://127.0.0.1:3100', 'human'),
@@ -2888,6 +2951,112 @@ test('a malformed body fails the read', async () => {
       ),
     /no scores array/,
   )
+})
+
+/** One decoded row as the table reads it. */
+function scoreRow(sessionId, score, type = 'human') {
+  return {
+    sessionId,
+    name: sessionId,
+    score,
+    achievedAt: '2026-11-29T10:00:00.000Z',
+    type,
+  }
+}
+
+test('the current-player row takes the rank its score earns', () => {
+  const rows = [scoreRow('a', 900), scoreRow('b', 700), scoreRow('c', 300)]
+
+  const placed = withCurrentPlayerRow(rows, scoreRow('me', 500))
+
+  assert.equal(placed.length, 4)
+  assert.deepEqual(
+    placed.map((entry) => entry.row.sessionId),
+    ['a', 'b', 'me', 'c'],
+  )
+  assert.deepEqual(
+    placed.map((entry) => entry.isCurrent),
+    [false, false, true, false],
+  )
+})
+
+test('a higher score puts the current-player row first', () => {
+  const rows = [scoreRow('a', 900), scoreRow('b', 700)]
+
+  const placed = withCurrentPlayerRow(rows, scoreRow('me', 1200))
+
+  assert.deepEqual(
+    placed.map((entry) => entry.row.sessionId),
+    ['me', 'a', 'b'],
+  )
+  assert.equal(placed[0].isCurrent, true)
+})
+
+test('a tie leaves the current-player row below the equal scores', () => {
+  const rows = [scoreRow('a', 900), scoreRow('b', 700)]
+
+  const placed = withCurrentPlayerRow(rows, scoreRow('me', 900))
+
+  assert.deepEqual(
+    placed.map((entry) => entry.row.sessionId),
+    ['a', 'me', 'b'],
+  )
+})
+
+test('a lower score puts the current-player row last', () => {
+  const rows = [scoreRow('a', 900), scoreRow('b', 700), scoreRow('c', 300)]
+
+  const placed = withCurrentPlayerRow(rows, scoreRow('me', 100))
+
+  assert.deepEqual(
+    placed.map((entry) => entry.row.sessionId),
+    ['a', 'b', 'c', 'me'],
+  )
+  assert.equal(placed[3].isCurrent, true)
+})
+
+test('the current-player row alone fills an empty answer', () => {
+  const placed = withCurrentPlayerRow([], scoreRow('me', 100))
+
+  assert.equal(placed.length, 1)
+  assert.equal(placed[0].isCurrent, true)
+})
+
+test('an answer row of the same session replaces the current row', () => {
+  const rows = [scoreRow('a', 900), scoreRow('me', 700)]
+
+  const placed = withCurrentPlayerRow(rows, scoreRow('me', 500))
+
+  assert.equal(placed.length, 2)
+  assert.deepEqual(
+    placed.map((entry) => entry.row.score),
+    [900, 700],
+  )
+  assert.equal(placed[1].isCurrent, false)
+})
+
+test('no current row leaves the answer rows alone', () => {
+  const rows = [scoreRow('a', 900), scoreRow('b', 700)]
+
+  const placed = withCurrentPlayerRow(rows, undefined)
+
+  assert.equal(placed.length, 2)
+  assert.equal(
+    placed.every((entry) => entry.isCurrent === false),
+    true,
+  )
+  assert.deepEqual(
+    placed.map((entry) => entry.row.sessionId),
+    ['a', 'b'],
+  )
+})
+
+test('the current-player row lives only while a game runs', () => {
+  assert.equal(showsCurrentPlayerRow('playing'), true)
+  assert.equal(showsCurrentPlayerRow('paused'), true)
+  assert.equal(showsCurrentPlayerRow('game-over'), false)
+  assert.equal(showsCurrentPlayerRow('demo'), false)
+  assert.equal(showsCurrentPlayerRow('demo-over'), false)
 })
 
 /** One game as the import body builder reads it. */

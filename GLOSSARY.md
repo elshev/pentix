@@ -39,9 +39,15 @@ Avoid: score card, score page, row expansion.
 
 **Compact high-score row** — One entry of the `GET /v1/high-scores` list. It is one array of five positions. Position `0` is the session id as a UUIDv7 string. Position `1` is the name, and position `2` is the score. Position `3` is the achievement date as base64 of its `6`-byte big-endian Unix millisecond count. Position `4` is the user type, `human` or `ai`. `encodeTimestamp` and `decodeTimestamp` in `packages/pentix-core/src/compact-values.ts` convert the date. The entry carries no property name.
 
-**High-score panel** (`RightPanel`) — The right column of the game screen. A two-button toggle offers `Demo boards` or `High scores`, and exactly one panel shows at a time. The hidden panel stays mounted, so the rail keeps auto-playing. The table lists the first `10` rows of one `GET /v1/high-scores` read, and its `AI` checkbox selects `type=human` or `type=both`.
+**High-score panel** (`RightPanel`) — The right column of the game screen. A two-button toggle offers `Demo boards` or `High scores`, and exactly one panel shows at a time. The hidden panel stays mounted, so the rail keeps auto-playing. The table lists every row of one `GET /v1/high-scores` read plus the current-player row, and its `AI` checkbox selects `type=human` or `type=both`.
 Avoid: score board, leaderboard panel, tab bar.
 Avoid: score tuple, short row.
+
+**Current-player row** (`currentRow`) — The one table row of the running player session. `Game.tsx` builds it while the session holds a played piece. `withCurrentPlayerRow` in `apps/pentix-web/src/games/pentix/highScoreRows.ts` places it before the first row with a lower score. The row carries the session id, the name `Player01`, the current score, a UTC date, and the type `human`. Its name cell ends with ` (you)`, and its row carries `scores__row--current` and `aria-current`. A stored row of the same session id replaces it.
+Avoid: player row, own row, highlight row.
+
+**Latest score row** (`latestHumanSessionId`) — The human row of one answer with the greatest `achievedAt`, and the smaller session id when two rows share a date. `latestHumanSessionId` in `apps/pentix-web/src/api/highScores.ts` returns its session id, or `undefined` when the answer holds no human row. The table marks that row with `scores__row--latest` and the title `Latest score`, so the run that ended last stands out from the stored rows.
+Avoid: last row, best row, newest row.
 
 **Game replay** (`GameReplay`) — One stored game with the best finished sessions of that game and their per-piece action strings. `GET /v1/games/{gameId}/replays` returns it. `game.board` is one row-major `0`/`1` line, `game.pieceIds` is base64 with one byte per id, and entry `j` of `bestSessions[i].actions` applies to `game.pieceIds[j]`. The list orders by score descending, then `achievedAt`, then the session id, and `bestSessionCount` caps it.
 Avoid: replay file, playback page.

@@ -1,6 +1,7 @@
 /** The right panel: the demo-board rail or the high-score table, one at a time. */
 import type { Dispatch } from 'react'
 
+import type { HighScoreRow } from '../../api/highScores.ts'
 import type { DemoBoardState, GameAction } from '../../engine/gameReducer.ts'
 import { DemoBoard } from './DemoBoard.tsx'
 import { HighScoreTable } from './HighScoreTable.tsx'
@@ -17,6 +18,8 @@ interface RightPanelProps {
   /** True while the main board runs the attract demo, so a double-click swaps. */
   readonly canSwap: boolean
   readonly scores: HighScoreRead
+  /** The running player session as a row, or `undefined` outside one. */
+  readonly currentRow: HighScoreRow | undefined
   readonly showAiScores: boolean
   readonly onShowAiScoresChange: (next: boolean) => void
 }
@@ -33,6 +36,7 @@ export function RightPanel({
   dispatch,
   canSwap,
   scores,
+  currentRow,
   showAiScores,
   onShowAiScoresChange,
 }: RightPanelProps) {
@@ -76,6 +80,8 @@ export function RightPanel({
         <HighScoreTable
           state={scores.state}
           rows={scores.rows}
+          currentRow={currentRow}
+          visible={panel === 'high-scores'}
           showAiScores={showAiScores}
           onShowAiScoresChange={onShowAiScoresChange}
         />

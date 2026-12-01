@@ -1,12 +1,14 @@
 /** Pentix game screen wiring the board, HUD, controls, settings, and game loop. */
-import { utcMillisNow } from '#pentix/core'
+import { utcDateFromMillis, utcMillisNow } from '#pentix/core'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
+import type { HighScoreRow } from '../../api/highScores.ts'
 import {
   createGameReducer,
   createInitialState,
   isDemoCycleOver,
   mainBoardName,
+  PLAYER_NAME,
   type GameDependencies,
 } from '../../engine/gameReducer.ts'
 import { clientLogger } from '../../logging/clientLogger.ts'
@@ -15,6 +17,7 @@ import { Controls } from './Controls.tsx'
 import { Hud } from './Hud.tsx'
 import { RightPanel, type RightPanelId } from './RightPanel.tsx'
 import { Settings } from './Settings.tsx'
+import { showsCurrentPlayerRow } from './highScoreRows.ts'
 import { useDemoController } from './useDemoController.ts'
 import { useDemoRestart } from './useDemoRestart.ts'
 import { useGameEventLog } from './useGameEventLog.ts'
@@ -63,6 +66,7 @@ export function Game() {
     mainEngineId,
     session,
     demoBoards,
+    playerLog,
   } = state
   const level = session.statistics.level
   const name = mainBoardName(state)
@@ -107,6 +111,20 @@ export function Game() {
   const [rightPanel, setRightPanel] = useState<RightPanelId>('demo-boards')
   const [showAiScores, setShowAiScores] = useState(false)
   const scores = useHighScores()
+
+  // The running player joins the table as one row, and the current score places
+  // it. A finished game drops the row, because the import then stores the
+  // session under its own server id.
+  const currentPlayerRow: HighScoreRow | undefined =
+    playerLog.pieces.length > 0 && showsCurrentPlayerRow(phase)
+      ? {
+          sessionId: session.id,
+          name: PLAYER_NAME,
+          score: session.statistics.score,
+          achievedAt: utcDateFromMillis(utcMillisNow()),
+          type: 'human',
+        }
+      : undefined
 
   function selectPanel(next: RightPanelId) {
     if (next === rightPanel) {
@@ -257,6 +275,7 @@ export function Game() {
           dispatch={dispatch}
           canSwap={canSwapBoards}
           scores={scores}
+          currentRow={currentPlayerRow}
           showAiScores={showAiScores}
           onShowAiScoresChange={changeShowAiScores}
         />
