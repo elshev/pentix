@@ -46,3 +46,22 @@ export interface HighScoreEntry {
 export interface HighScoreCollection {
   readonly entries: readonly HighScoreEntry[]
 }
+
+/**
+ * One authentication session: the SHA-256 hash of a bearer token, its user,
+ * and the two UTC date strings of its life. The plaintext token is never
+ * stored, so a copy of the data file holds no usable value.
+ */
+export interface AuthTokenRecord {
+  /** The lowercase hex SHA-256 of the token, which is also its primary key. */
+  readonly id: string
+  readonly userId: string
+  readonly createdAt: string
+  readonly expiresAt: string
+}
+
+/** Snapshot of every authentication session retained by a repository. */
+export interface AuthTokenCollection {
+  readonly tokens: readonly AuthTokenRecord[]
+}
+

@@ -44,6 +44,18 @@ function Overlay({ title, label, onClick }: OverlayProps) {
   )
 }
 
+/** What the shell hands the game: the player identity and the way in. */
+export interface GameProps {
+  /** The signed-in user name. Absent while the page is a guest. */
+  readonly playerName?: string
+  /** The bearer token of the signed-in player. Absent for a guest. */
+  readonly token?: string
+  /** Opens the login dialog from the game-over screen. */
+  readonly onLoginRequired: () => void
+  /** Drops a token that the server refuses. */
+  readonly onAuthRejected: () => void
+}
+
 function defaultCreateId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID()
@@ -51,7 +63,12 @@ function defaultCreateId(): string {
   return `${utcMillisNow().toString(36)}-${Math.random().toString(36).slice(2)}`
 }
 
-export function Game() {
+export function Game({
+  playerName,
+  token,
+  onLoginRequired,
+  onAuthRejected,
+}: GameProps) {
   const dependencies = useMemo<GameDependencies>(() => ({ createId: defaultCreateId }), [])
   const reducer = useMemo(() => createGameReducer(dependencies), [dependencies])
   const [state, dispatch] = useReducer(reducer, dependencies, (deps) =>
@@ -114,12 +131,13 @@ export function Game() {
 
   // The running player joins the table as one row, and the current score places
   // it. A finished game drops the row, because the import then stores the
-  // session under its own server id.
+  // session under its own server id. The name is the signed-in user, or the
+  // guest name while the page holds no token.
   const currentPlayerRow: HighScoreRow | undefined =
     playerLog.pieces.length > 0 && showsCurrentPlayerRow(phase)
       ? {
           sessionId: session.id,
-          name: PLAYER_NAME,
+          name: playerName ?? PLAYER_NAME,
           score: session.statistics.score,
           achievedAt: utcDateFromMillis(utcMillisNow()),
           type: 'human',
@@ -179,12 +197,18 @@ export function Game() {
   )
   useKeyboardControls(phase, dispatch)
   // A finished game sends its import, and a visible table reads again once the
-  // row is stored, so the new score appears without a page reload.
-  useSessionImport(state, () => {
-    if (rightPanel === 'high-scores') {
-      scores.read(showAiScores)
-    }
-  })
+  // row is stored, so the new score appears without a page reload. A guest sends
+  // nothing, and a refused token returns the page to the guest header.
+  useSessionImport(
+    state,
+    token,
+    () => {
+      if (rightPanel === 'high-scores') {
+        scores.read(showAiScores)
+      }
+    },
+    onAuthRejected,
+  )
   useGameOverCooldown(phase === 'game-over' && !gameOverReady, dispatch)
   // The attract cycle restarts only once every board has ended, so a finished
   // main demo waits for the rail instead of starting a new demo beside it.
@@ -246,6 +270,18 @@ export function Game() {
                       Demo
                     </button>
                   </div>
+                  {token === undefined && (
+                    <div className="overlay__signin">
+                      <p className="overlay__hint">Sign in to save your score</p>
+                      <button
+                        type="button"
+                        className="overlay__button overlay__button--secondary"
+                        onClick={onLoginRequired}
+                      >
+                        Log in
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

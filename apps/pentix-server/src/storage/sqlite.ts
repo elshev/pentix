@@ -19,6 +19,8 @@ import {
   type UserType,
 } from '../../../../packages/pentix-core/dist/index.js'
 import type {
+  AuthTokenCollection,
+  AuthTokenRecord,
   GameCollection,
   GameSessionCollection,
   HighScoreCollection,
@@ -27,6 +29,8 @@ import type {
 } from './entities.js'
 import { StorageError } from './errors.js'
 import type {
+  AuthTokenRepository,
+  CredentialRepository,
   GameRepository,
   GameSessionRepository,
   HighScoreRepository,
@@ -57,19 +61,34 @@ export interface SqliteStorage extends PentixStorage {
 }
 
 /**
- * The schema version this build writes. A file below this version loses its
- * game, session, and high-score rows on the first open, because the previous
- * columns hold JSON that the compact tables cannot accept.
+ * The schema version this build writes. A file below `LEGACY_RESET_VERSION`
+ * loses its game, session, and high-score rows on the first open, because the
+ * previous columns hold JSON that the compact tables cannot accept. The step
+ * from `2` to `3` only adds authentication storage.
  */
-export const STORAGE_SCHEMA_VERSION = 2
+export const STORAGE_SCHEMA_VERSION = 3
+
+/** The last version whose game, session, and high-score rows need a reset. */
+const LEGACY_RESET_VERSION = 2
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   type TEXT NOT NULL DEFAULT 'human',
-  engine_id TEXT
+  engine_id TEXT,
+  password_hash TEXT
 );
+
+CREATE TABLE IF NOT EXISTS auth_tokens (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS auth_tokens_expiry
+  ON auth_tokens (expires_at ASC);
 
 CREATE TABLE IF NOT EXISTS games (
   id TEXT PRIMARY KEY,
@@ -123,6 +142,10 @@ const USER_MIGRATION_COLUMNS: readonly MissingColumn[] = [
     sql: "ALTER TABLE users ADD COLUMN type TEXT NOT NULL DEFAULT 'human'",
   },
   { name: 'engine_id', sql: 'ALTER TABLE users ADD COLUMN engine_id TEXT' },
+  {
+    name: 'password_hash',
+    sql: 'ALTER TABLE users ADD COLUMN password_hash TEXT',
+  },
 ]
 
 interface UserRow {
@@ -166,6 +189,14 @@ interface HighScoreRow {
   readonly user_type: string
   readonly score: number
   readonly achieved_at: string
+}
+
+/** One authentication session row. */
+interface AuthTokenRow {
+  readonly id: string
+  readonly user_id: string
+  readonly created_at: string
+  readonly expires_at: string
 }
 
 function describeError(error: unknown): string {
@@ -264,13 +295,14 @@ function readSchemaVersion(database: DatabaseSync): number {
 }
 
 /**
- * Brings the file to the current schema. A version below the current one drops
- * the game, session, and high-score tables before they are created, so those
- * collections start empty. User rows survive, and the user column migration
- * still runs.
+ * Brings the file to the current schema. A file below `LEGACY_RESET_VERSION`
+ * drops the game, session, and high-score tables before they are created, so
+ * those collections start empty. User rows survive, and the guarded column
+ * migration adds every column that an older file lacks. A later version only
+ * adds storage, so it drops nothing.
  */
 function prepareSchema(database: DatabaseSync): void {
-  if (readSchemaVersion(database) < STORAGE_SCHEMA_VERSION) {
+  if (readSchemaVersion(database) < LEGACY_RESET_VERSION) {
     database.exec(RESET_TABLES_SQL)
   }
 
@@ -539,6 +571,30 @@ function readHighScoreRow(row: HighScoreRow): HighScoreEntry {
   })
 }
 
+function readAuthTokenRow(row: AuthTokenRow): AuthTokenRecord {
+  const label = `authentication session ${String(row.id)}`
+
+  if (
+    typeof row.id !== 'string' ||
+    row.id.length === 0 ||
+    typeof row.user_id !== 'string' ||
+    row.user_id.length === 0 ||
+    typeof row.created_at !== 'string' ||
+    !isUtcDate(row.created_at) ||
+    typeof row.expires_at !== 'string' ||
+    !isUtcDate(row.expires_at)
+  ) {
+    throw new StorageError(`Pentix storage contains an invalid ${label}.`)
+  }
+
+  return Object.freeze({
+    id: row.id,
+    userId: row.user_id,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  })
+}
+
 /** Runs synchronous statements in one write transaction. */
 function inTransaction<T>(database: DatabaseSync, action: () => T): T {
   database.exec('BEGIN IMMEDIATE')
@@ -722,6 +778,64 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
   )
   const deleteAllHighScores = database.prepare('DELETE FROM high_scores')
 
+  const selectCredentialHash = database.prepare(
+    'SELECT password_hash FROM users WHERE id = ?',
+  )
+  const updateCredentialHash = database.prepare(
+    'UPDATE users SET password_hash = ? WHERE id = ?',
+  )
+
+  const selectAuthTokens = database.prepare(
+    'SELECT id, user_id, created_at, expires_at FROM auth_tokens ORDER BY rowid',
+  )
+  const selectAuthTokenById = database.prepare(
+    'SELECT id, user_id, created_at, expires_at FROM auth_tokens WHERE id = ?',
+  )
+  const insertAuthToken = database.prepare(
+    `INSERT INTO auth_tokens (id, user_id, created_at, expires_at)
+     VALUES (?, ?, ?, ?)`,
+  )
+  const deleteAuthToken = database.prepare('DELETE FROM auth_tokens WHERE id = ?')
+  const deleteExpiredAuthTokens = database.prepare(
+    'DELETE FROM auth_tokens WHERE expires_at <= ?',
+  )
+
+  const credentials: CredentialRepository = {
+    async findHash(userId: string): Promise<string | undefined> {
+      const row = selectCredentialHash.get(userId) as unknown as
+        | { readonly password_hash?: unknown }
+        | undefined
+      const hash = row?.password_hash
+
+      return typeof hash === 'string' && hash.length > 0 ? hash : undefined
+    },
+    async saveHash(userId: string, passwordHash: string): Promise<void> {
+      updateCredentialHash.run(passwordHash, userId)
+    },
+  }
+
+  const tokens: AuthTokenRepository = {
+    async load(): Promise<AuthTokenCollection> {
+      const rows = selectAuthTokens.all() as unknown as readonly AuthTokenRow[]
+      return { tokens: rows.map(readAuthTokenRow) }
+    },
+    async create(token: AuthTokenRecord): Promise<void> {
+      insertAuthToken.run(token.id, token.userId, token.createdAt, token.expiresAt)
+    },
+    async findById(id: string): Promise<AuthTokenRecord | undefined> {
+      const row = selectAuthTokenById.get(id) as unknown as
+        | AuthTokenRow
+        | undefined
+      return row === undefined ? undefined : readAuthTokenRow(row)
+    },
+    async delete(id: string): Promise<void> {
+      deleteAuthToken.run(id)
+    },
+    async deleteExpired(before: string): Promise<void> {
+      deleteExpiredAuthTokens.run(before)
+    },
+  }
+
   const users: UserRepository = {
     async load(): Promise<UserCollection> {
       const rows = selectUsers.all() as unknown as readonly UserRow[]
@@ -806,6 +920,8 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
 
   return {
     users,
+    credentials,
+    tokens,
     games,
     sessions,
     highScores,

@@ -13,7 +13,7 @@ Each entry gives the term, the code name in parentheses, a definition, and the w
 
 ## Game objects
 
-**User** (`User`) — A registered player. A `User` has a UUIDv7 `id`, a required non-empty `name`, and a `type` of `human` or `ai`. An AI user also carries the `engineId` of the demo engine that owns it.
+**User** (`User`) — A registered player. A `User` has a UUIDv7 `id`, a required non-empty `name`, and a `type` of `human` or `ai`. An AI user also carries the `engineId` of the demo engine that owns it. Only a human user with a password credential can log in.
 Avoid: player, account, profile.
 
 **User type** (`UserType`) — The value `human` or `ai` that states whether a user is a person or a demo engine. The user field is `type`, and `createUser` defaults it to `human`.
@@ -25,7 +25,7 @@ Avoid: bot user, engine account, demo user.
 **Game** (`PentixGame`) — A reusable game definition. A game has a board size, a set of available piece IDs, and a theoretically infinite piece sequence.
 Avoid: match, round, board.
 
-**Session** (`PentixGameSession`) — One play of one `PentixGame` by one `User`. Different users can play the same game in different sessions.
+**Session** (`PentixGameSession`) — One play of one `PentixGame` by one `User`. Different users can play the same game in different sessions. A login session is a different thing, and the code names that value `AuthSessionView` or `ResolvedAuthSession`.
 Avoid: game, run, attempt.
 
 **Session status** (`GameSessionStatus`) — The value `active` or `game-over`.
@@ -43,7 +43,7 @@ Avoid: score card, score page, row expansion.
 Avoid: score board, leaderboard panel, tab bar.
 Avoid: score tuple, short row.
 
-**Current-player row** (`currentRow`) — The one table row of the running player session. `Game.tsx` builds it while the session holds a played piece. `withCurrentPlayerRow` in `apps/pentix-web/src/games/pentix/highScoreRows.ts` places it before the first row with a lower score. The row carries the session id, the name `Player01`, the current score, a UTC date, and the type `human`. Its name cell ends with ` (you)`, and its row carries `scores__row--current` and `aria-current`. A stored row of the same session id replaces it.
+**Current-player row** (`currentRow`) — The one table row of the running player session. `Game.tsx` builds it while the session holds a played piece. `withCurrentPlayerRow` in `apps/pentix-web/src/games/pentix/highScoreRows.ts` places it before the first row with a lower score. The row carries the session id, the signed-in user name or `Player01` for a guest, the current score, a UTC date, and the type `human`. Its name cell ends with ` (you)`, and its row carries `scores__row--current` and `aria-current`. A stored row of the same session id replaces it.
 Avoid: player row, own row, highlight row.
 
 **Latest score row** (`latestHumanSessionId`) — The human row of one answer with the greatest `achievedAt`, and the smaller session id when two rows share a date. `latestHumanSessionId` in `apps/pentix-web/src/api/highScores.ts` returns its session id, or `undefined` when the answer holds no human row. The table marks that row with `scores__row--latest` and the title `Latest score`, so the run that ended last stands out from the stored rows.
@@ -145,7 +145,7 @@ Avoid: piece record, move list.
 **Session action log** (`SessionActionLog`) — The ordered per-piece action log of one session. It is the durable representation of the session. A demo log also carries its opening `level` and its `seedColumn`, so replay reproduces the seeded mino and the starting level. A live human log carries neither field, and an imported human log carries `level` so its replay scores at the level the local game opened on.
 Avoid: history, recording, transcript.
 
-**Session import** (`POST /v1/session-imports`) — One finished browser game sent to the server as a name, an opening level, the game piece ids, and one action string per played piece. The server replays the log, stores the game and the session, and submits the human high-score row. The body carries no board and no score.
+**Session import** (`POST /v1/session-imports`) — One finished browser game sent to the server with a bearer token as an opening level, the game piece ids, and one action string per played piece. The server takes the player from the token, replays the log, stores the game and the session, and submits the human high-score row. The body carries no board, no score, and no name.
 Avoid: session upload, game upload, sync.
 
 **Replay** (`replayPentixGameSession`) — The reconstruction of a session by folding the recorded actions through the deterministic engine.
@@ -206,10 +206,25 @@ Avoid: API, backend, server app.
 **API version** (`API_VERSION`) — The major version in every API path. The current value is `1`, so every endpoint starts with `/v1`, and the OpenAPI document reports `1.0.0`. The value lives in `apps/pentix-server/src/api/version.ts`.
 Avoid: API revision, schema version, version number.
 
-**Repository** (`UserRepository`, `GameRepository`, `GameSessionRepository`, `HighScoreRepository`) — An engine-agnostic storage interface. The HTTP layer never names a storage engine.
+**Password credential** (`users.password_hash`) — The one stored secret of a human user, as a salted `scrypt` hash in the form `scrypt$<N>$<r>$<p>$<salt>$<key>`. `createPasswordHash` writes it and `verifyPassword` checks a password against it in `apps/pentix-server/src/credentials.ts`. No answer, no log record, and no user JSON carries it, and an AI user or a legacy user holds null.
+Avoid: password field, login secret, credential blob.
+
+**Authentication session** (`auth_tokens`) — One signed-in browser, stored as one row of the token hash, the `user_id`, the creation date, and the expiry date. The token value lives `AUTH_TOKEN_LIFETIME_DAYS` (`730`) days, and the store keeps only its SHA-256 value. A logout deletes one row, and a second browser holds its own row.
+Avoid: login, user session, auth record.
+
+**Bearer token** — The value `ptx_` plus `43` base64url characters that a browser sends in `Authorization: Bearer <token>`. The server accepts it on `POST /v1/session-imports`, `POST /v1/auth/logout`, and `GET /v1/auth/session`. A missing, malformed, unknown, or expired value answers `401`.
+Avoid: API key, access key, auth header value.
+
+**Guest** — A page that holds no valid bearer token. A guest plays every mode and sends no session import, so a guest game writes no user, no session log, and no high-score row. The header shows one `Log in` button, the dialog carries the switch to the register form, and the current-player row carries `PLAYER_NAME`.
+Avoid: anonymous user, visitor, public user.
+
+**Login throttle** (`LoginThrottle`) — The in-memory window that refuses a login after `MAX_LOGIN_FAILURE_COUNT` failures of one name inside `LOGIN_FAILURE_WINDOW_MINUTES`, in `apps/pentix-server/src/auth.ts`. The answer carries `429 Too Many Requests` with `Retry-After` in whole seconds. A successful login clears the window, the map holds at most `MAX_LOGIN_FAILURE_NAME_COUNT` names, and a restart clears every window.
+Avoid: rate limiter, lockout, brute-force guard.
+
+**Repository** (`UserRepository`, `GameRepository`, `GameSessionRepository`, `HighScoreRepository`, `CredentialRepository`, `AuthTokenRepository`) — An engine-agnostic storage interface. The HTTP layer never names a storage engine.
 Avoid: store, DAO, data access layer.
 
-**Pentix storage** (`PentixStorage`) — The bundle of the four repositories plus the `close()` handle release.
+**Pentix storage** (`PentixStorage`) — The bundle of the six repositories plus the `close()` handle release.
 Avoid: storage layer, database.
 
 **Game lifecycle** (`PentixGameLifecycle`) — The lifecycle service that owns the request-time working set. It hydrates the maps at startup and saves each successful mutation.

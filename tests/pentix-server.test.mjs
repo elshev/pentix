@@ -59,12 +59,22 @@ import {
 } from '../apps/pentix-server/dist/logging.js'
 import { startupBannerLines } from '../apps/pentix-server/dist/startup-banner.js'
 import {
+  AUTH_TOKEN_LIFETIME_DAYS,
+  createAuthToken,
+  hashAuthToken,
+} from '../apps/pentix-server/dist/auth.js'
+import {
+  createPasswordHash,
+  verifyPassword,
+} from '../apps/pentix-server/dist/credentials.js'
+import {
   DEFAULT_SETTINGS_FILE,
   DEFAULT_LOG_DIRECTORY,
   loadPentixServerSettings,
   SettingsError,
 } from '../apps/pentix-server/dist/settings.js'
 import {
+  AUTH_TOKEN_LENGTH,
   createDemoSession,
   createMemoryLogger,
   createPentixGame,
@@ -123,6 +133,39 @@ async function createTestUser(handle, name = 'Ada') {
   const response = await post(handle.url, apiPath('/users'), { name })
   assert.equal(response.status, 201)
   return response.json()
+}
+
+/** Registers one account and returns its session answer with the token. */
+async function registerTestAccount(
+  handle,
+  name = 'Ada',
+  password = 'correct horse',
+) {
+  const response = await post(handle.url, apiPath('/auth/register'), {
+    name,
+    password,
+  })
+  assert.equal(response.status, 201, await response.clone().text())
+  return response.json()
+}
+
+/** Builds the bearer header of one token. */
+function authHeaders(token) {
+  return { authorization: `Bearer ${token}` }
+}
+
+/** Posts one JSON body with the bearer header of one token. */
+async function postAs(url, path, body, token) {
+  return fetch(`${url}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...authHeaders(token) },
+    body: JSON.stringify(body),
+  })
+}
+
+/** Sends one GET with the bearer header of one token. */
+async function getAs(url, path, token) {
+  return fetch(`${url}${path}`, { headers: authHeaders(token) })
 }
 
 function assertValidPieceIds(value) {
@@ -1255,7 +1298,7 @@ test('SQLite stores a game and a demo session in compact rows', async () => {
   try {
     const version = raw.prepare('PRAGMA user_version').get().user_version
     assert.equal(version, STORAGE_SCHEMA_VERSION)
-    assert.equal(STORAGE_SCHEMA_VERSION, 2)
+    assert.equal(STORAGE_SCHEMA_VERSION, 3)
 
     const gameRow = raw.prepare('SELECT * FROM games').get()
     assert.deepEqual([gameRow.width, gameRow.height], [12, 22])
@@ -1609,6 +1652,617 @@ test('a repeated open keeps version 2 rows and a new file starts empty', async (
   } finally {
     emptyRaw.close()
     await temp.cleanup()
+  }
+})
+
+test('SQLite round-trips a credential and a token row', async () => {
+  const temp = await createTempDataFile()
+  const user = createUser({ id: uuidv7(), name: 'Ada' })
+  const passwordHash = await createPasswordHash('correct horse')
+  const token = createAuthToken()
+  const issuedAt = new Date('2026-12-01T10:00:00.000Z')
+
+  const first = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    await first.users.create(user)
+    await first.credentials.saveHash(user.id, passwordHash)
+    await first.tokens.create({
+      id: hashAuthToken(token),
+      userId: user.id,
+      createdAt: issuedAt.toISOString(),
+      expiresAt: '2028-11-30T10:00:00.000Z',
+    })
+  } finally {
+    first.close()
+  }
+
+  const second = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    assert.equal(await second.credentials.findHash(user.id), passwordHash)
+    const tokens = (await second.tokens.load()).tokens
+    assert.equal(tokens.length, 1)
+    assert.equal(tokens[0].id, hashAuthToken(token))
+    assert.equal(tokens[0].userId, user.id)
+    assert.equal(tokens[0].expiresAt, '2028-11-30T10:00:00.000Z')
+  } finally {
+    second.close()
+  }
+
+  const raw = new DatabaseSync(temp.dataFile)
+  try {
+    const userColumns = raw
+      .prepare('PRAGMA table_info(users)')
+      .all()
+      .map((column) => column.name)
+    assert.ok(userColumns.includes('password_hash'))
+    const stored = raw.prepare('SELECT password_hash FROM users').get()
+    assert.equal(stored.password_hash, passwordHash)
+    const row = raw.prepare('SELECT * FROM auth_tokens').get()
+    assert.notEqual(row.id, token)
+    assert.equal(row.id.length, 64)
+  } finally {
+    raw.close()
+    await temp.cleanup()
+  }
+})
+
+test('a version 2 file keeps every row and gains the authentication tables', async () => {
+  const temp = await createTempDataFile()
+
+  const seeded = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    const user = createUser({ id: uuidv7(), name: 'Ada' })
+    const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 0 })
+    await seeded.users.create(user)
+    await seeded.games.create(game)
+    await seeded.highScores.submit(
+      {
+        sessionId: uuidv7(),
+        userId: user.id,
+        name: 'Ada',
+        type: 'human',
+        score: 900,
+        achievedAt: FIXED_HIGH_SCORE_DATE,
+      },
+      HIGH_SCORE_TABLE_SIZE,
+    )
+  } finally {
+    seeded.close()
+  }
+
+  const raw = new DatabaseSync(temp.dataFile)
+  try {
+    raw.exec(`
+      CREATE TABLE users_v2 (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'human',
+        engine_id TEXT
+      );
+      INSERT INTO users_v2 (id, name, type, engine_id)
+        SELECT id, name, type, engine_id FROM users;
+      DROP TABLE users;
+      ALTER TABLE users_v2 RENAME TO users;
+      DROP TABLE auth_tokens;
+      PRAGMA user_version = 2;
+    `)
+  } finally {
+    raw.close()
+  }
+
+  const storage = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    assert.equal((await storage.users.load()).users.length, 1)
+    assert.equal((await storage.games.load()).games.length, 1)
+    assert.equal((await storage.highScores.load()).entries.length, 1)
+    assert.deepEqual(await storage.tokens.load(), { tokens: [] })
+    assert.equal(await storage.credentials.findHash('missing'), undefined)
+  } finally {
+    storage.close()
+  }
+
+  const check = new DatabaseSync(temp.dataFile)
+  try {
+    assert.equal(
+      check.prepare('PRAGMA user_version').get().user_version,
+      STORAGE_SCHEMA_VERSION,
+    )
+    const userColumns = check
+      .prepare('PRAGMA table_info(users)')
+      .all()
+      .map((column) => column.name)
+    assert.ok(userColumns.includes('password_hash'))
+    assert.ok(check.prepare('SELECT * FROM auth_tokens').all().length === 0)
+  } finally {
+    check.close()
+    await temp.cleanup()
+  }
+})
+
+test('a server start deletes an expired token row', async () => {
+  const temp = await createTempDataFile()
+  const storage = createSqliteStorage({ dataFile: temp.dataFile })
+  const user = createUser({ id: uuidv7(), name: 'Ada' })
+  const expiredToken = createAuthToken()
+  const liveToken = createAuthToken()
+
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: {
+      storage,
+      demoEngines: [],
+      authClock: () => new Date('2026-12-01T10:00:00.000Z'),
+    },
+  })
+
+  try {
+    await storage.users.create(user)
+    await storage.tokens.create({
+      id: hashAuthToken(expiredToken),
+      userId: user.id,
+      createdAt: '2024-01-01T10:00:00.000Z',
+      expiresAt: '2026-01-01T10:00:00.000Z',
+    })
+    await storage.tokens.create({
+      id: hashAuthToken(liveToken),
+      userId: user.id,
+      createdAt: '2026-11-01T10:00:00.000Z',
+      expiresAt: '2028-11-01T10:00:00.000Z',
+    })
+
+    const restarted = createSqliteStorage({ dataFile: temp.dataFile })
+    const secondHandle = await startPentixServer({
+      host: '127.0.0.1',
+      port: 0,
+      context: {
+        storage: restarted,
+        demoEngines: [],
+        authClock: () => new Date('2026-12-01T10:00:00.000Z'),
+      },
+    })
+
+    try {
+      const tokens = (await restarted.tokens.load()).tokens
+      assert.deepEqual(
+        tokens.map((entry) => entry.id),
+        [hashAuthToken(liveToken)],
+      )
+      assert.equal(
+        (await getAs(secondHandle.url, apiPath('/auth/session'), expiredToken))
+          .status,
+        401,
+      )
+    } finally {
+      await secondHandle.close()
+      restarted.close()
+    }
+  } finally {
+    await handle.close()
+    storage.close()
+    await temp.cleanup()
+  }
+})
+
+// --- Authentication ----------------------------------------------------------
+
+test('a password hash carries its salt and checks only its password', async () => {
+  const password = 'correct horse battery'
+  const first = await createPasswordHash(password)
+  const second = await createPasswordHash(password)
+
+  assert.notEqual(first, second)
+  assert.match(
+    first,
+    /^scrypt\$16384\$8\$1\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{86}$/,
+  )
+  assert.equal(await verifyPassword(password, first), true)
+  assert.equal(await verifyPassword('correct horse batterY', first), false)
+  assert.equal(await verifyPassword(password, undefined), false)
+
+  for (const stored of ['plain-text', 'scrypt$1$2$3', 'scrypt$16384$8$1$']) {
+    assert.equal(await verifyPassword(password, stored), false)
+  }
+})
+
+test('POST /auth/register creates a user with a credential and signs it in', async () => {
+  const storage = createInMemoryStorage()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, demoEngines: [] },
+  })
+
+  try {
+    const response = await post(handle.url, apiPath('/auth/register'), {
+      name: 'Ada',
+      password: 'correct horse',
+    })
+    assert.equal(response.status, 201)
+    const answer = await response.json()
+
+    assert.equal(answer.token.length, AUTH_TOKEN_LENGTH)
+    assert.match(answer.token, /^ptx_/)
+    assert.match(answer.expiresAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/)
+    assertUuidV7(answer.user.id)
+    assert.deepEqual(
+      { name: answer.user.name, type: answer.user.type },
+      { name: 'Ada', type: 'human' },
+    )
+    assert.equal('passwordHash' in answer.user, false)
+    assert.equal('password_hash' in answer.user, false)
+
+    const users = await (await fetch(`${handle.url}${apiPath('/users')}`)).json()
+    assert.ok(users.users.some((user) => user.name === 'Ada'))
+
+    const hash = await storage.credentials.findHash(answer.user.id)
+    assert.match(hash, /^scrypt\$/)
+    assert.equal((await storage.tokens.load()).tokens.length, 1)
+
+    const session = await getAs(handle.url, apiPath('/auth/session'), answer.token)
+    assert.equal(session.status, 200)
+    const sessionBody = await session.json()
+    assert.equal(sessionBody.user.id, answer.user.id)
+    assert.equal(sessionBody.expiresAt, answer.expiresAt)
+    assert.equal('token' in sessionBody, false)
+  } finally {
+    await handle.close()
+    storage.close()
+  }
+})
+
+test('POST /auth/register validates its body and keeps names unique', async () => {
+  const handle = await startTestServer()
+
+  try {
+    const short = await post(handle.url, apiPath('/auth/register'), {
+      name: 'Ada',
+      password: 'short',
+    })
+    assert.equal(short.status, 400)
+    assert.match((await short.json()).message, /Password must hold 8 to 256/)
+
+    const missing = await post(handle.url, apiPath('/auth/register'), {
+      name: 'Ada',
+    })
+    assert.equal(missing.status, 400)
+
+    const extra = await post(handle.url, apiPath('/auth/register'), {
+      name: 'Ada',
+      password: 'correct horse',
+      email: 'ada@example.com',
+    })
+    assert.equal(extra.status, 400)
+
+    const notJson = await fetch(`${handle.url}${apiPath('/auth/register')}`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: 'name=Ada',
+    })
+    assert.equal(notJson.status, 415)
+
+    await createTestUser(handle, 'Grace')
+    const taken = await post(handle.url, apiPath('/auth/register'), {
+      name: 'grace',
+      password: 'correct horse',
+    })
+    assert.equal(taken.status, 409)
+    assert.match((await taken.json()).message, /grace/i)
+
+    const users = await (await fetch(`${handle.url}${apiPath('/users')}`)).json()
+    assert.equal(
+      users.users.filter((user) => user.name.toLowerCase() === 'grace').length,
+      1,
+    )
+  } finally {
+    await handle.close()
+  }
+})
+
+test('POST /auth/login answers a token for the right password only', async () => {
+  const handle = await startTestServer()
+
+  try {
+    const account = await registerTestAccount(handle, 'Ada', 'correct horse')
+
+    const right = await post(handle.url, apiPath('/auth/login'), {
+      name: 'ada',
+      password: 'correct horse',
+    })
+    assert.equal(right.status, 200)
+    const answer = await right.json()
+    assert.notEqual(answer.token, account.token)
+    assert.equal(answer.user.id, account.user.id)
+
+    const wrong = await post(handle.url, apiPath('/auth/login'), {
+      name: 'Ada',
+      password: 'correct horsey',
+    })
+    assert.equal(wrong.status, 401)
+    assert.equal(wrong.headers.get('www-authenticate'), 'Bearer')
+    assert.deepEqual(await wrong.json(), {
+      message: 'Name or password is incorrect.',
+    })
+
+    const unknown = await post(handle.url, apiPath('/auth/login'), {
+      name: 'Nobody',
+      password: 'correct horse',
+    })
+    assert.equal(unknown.status, 401)
+    assert.deepEqual(await unknown.json(), {
+      message: 'Name or password is incorrect.',
+    })
+
+    const badType = await post(handle.url, apiPath('/auth/login'), {
+      name: 7,
+      password: true,
+    })
+    assert.equal(badType.status, 400)
+
+    // Login accepts the stored value as it is, so a short password reaches the
+    // check and fails with the one credential message. Only the maximum is a
+    // body rule, because it bounds the hash cost.
+    const short = await post(handle.url, apiPath('/auth/login'), {
+      name: 'Ada',
+      password: 'short',
+    })
+    assert.equal(short.status, 401)
+
+    const tooLong = await post(handle.url, apiPath('/auth/login'), {
+      name: 'Ada',
+      password: 'x'.repeat(257),
+    })
+    assert.equal(tooLong.status, 400)
+  } finally {
+    await handle.close()
+  }
+})
+
+test('a user without a credential cannot log in', async () => {
+  const handle = await startTestServer()
+
+  try {
+    await createTestUser(handle, 'Legacy')
+    const created = await post(handle.url, apiPath('/auth/login'), {
+      name: 'Legacy',
+      password: 'correct horse',
+    })
+    assert.equal(created.status, 401)
+
+    const users = await (await fetch(`${handle.url}${apiPath('/users')}`)).json()
+    const aiUser = users.users.find((user) => user.type === 'ai')
+    assert.ok(aiUser)
+    const ai = await post(handle.url, apiPath('/auth/login'), {
+      name: aiUser.name,
+      password: 'correct horse',
+    })
+    assert.equal(ai.status, 401)
+  } finally {
+    await handle.close()
+  }
+})
+
+test('logout revokes one token and keeps the other', async () => {
+  const handle = await startTestServer()
+
+  try {
+    const account = await registerTestAccount(handle, 'Ada')
+    const second = await post(handle.url, apiPath('/auth/login'), {
+      name: 'Ada',
+      password: 'correct horse',
+    })
+    const secondToken = (await second.json()).token
+
+    const cleared = await fetch(`${handle.url}${apiPath('/auth/logout')}`, {
+      method: 'POST',
+      headers: authHeaders(account.token),
+    })
+    assert.equal(cleared.status, 204)
+    assert.equal(await cleared.text(), '')
+
+    const revoked = await getAs(
+      handle.url,
+      apiPath('/auth/session'),
+      account.token,
+    )
+    assert.equal(revoked.status, 401)
+    assert.equal(revoked.headers.get('www-authenticate'), 'Bearer')
+
+    const again = await fetch(`${handle.url}${apiPath('/auth/logout')}`, {
+      method: 'POST',
+      headers: authHeaders(account.token),
+    })
+    assert.equal(again.status, 401)
+
+    const alive = await getAs(handle.url, apiPath('/auth/session'), secondToken)
+    assert.equal(alive.status, 200)
+
+    const missing = await fetch(`${handle.url}${apiPath('/auth/logout')}`, {
+      method: 'POST',
+    })
+    assert.equal(missing.status, 401)
+  } finally {
+    await handle.close()
+  }
+})
+
+test('an unusable authorization header answers 401', async () => {
+  const handle = await startTestServer()
+
+  try {
+    const account = await registerTestAccount(handle, 'Ada')
+    for (const header of [
+      'Basic dXNlcjpwYXNz',
+      'Bearer',
+      `Bearer  ${account.token}`,
+      'Bearer ptx_abc',
+    ]) {
+      const response = await fetch(`${handle.url}${apiPath('/auth/session')}`, {
+        headers: { authorization: header },
+      })
+      assert.equal(response.status, 401, header)
+      assert.deepEqual(await response.json(), {
+        message: 'Authentication is required.',
+      })
+    }
+
+    const lower = await fetch(`${handle.url}${apiPath('/auth/session')}`, {
+      headers: { authorization: `bearer ${account.token}` },
+    })
+    assert.equal(lower.status, 200)
+  } finally {
+    await handle.close()
+  }
+})
+
+test('a token expires after its lifetime', async () => {
+  const storage = createInMemoryStorage()
+  const issuedAt = new Date('2026-12-01T10:00:00.000Z')
+  let now = issuedAt
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, demoEngines: [], authClock: () => now },
+  })
+
+  try {
+    const account = await registerTestAccount(handle, 'Ada')
+    assert.equal(account.expiresAt, '2028-11-30T10:00:00.000Z')
+
+    const valid = await getAs(handle.url, apiPath('/auth/session'), account.token)
+    assert.equal(valid.status, 200)
+
+    now = new Date(
+      issuedAt.getTime() + (AUTH_TOKEN_LIFETIME_DAYS + 1) * 24 * 60 * 60 * 1000,
+    )
+    const expired = await getAs(
+      handle.url,
+      apiPath('/auth/session'),
+      account.token,
+    )
+    assert.equal(expired.status, 401)
+    assert.equal((await storage.tokens.load()).tokens.length, 0)
+  } finally {
+    await handle.close()
+    storage.close()
+  }
+})
+
+test('the login throttle refuses the eleventh attempt', async () => {
+  const storage = createInMemoryStorage()
+  const issuedAt = new Date('2026-12-01T10:00:00.000Z')
+  let now = issuedAt
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, demoEngines: [], authClock: () => now },
+  })
+
+  try {
+    await registerTestAccount(handle, 'Ada')
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      const failed = await post(handle.url, apiPath('/auth/login'), {
+        name: 'ada',
+        password: 'wrong password',
+      })
+      assert.equal(failed.status, 401, `attempt ${attempt + 1}`)
+    }
+
+    const limited = await post(handle.url, apiPath('/auth/login'), {
+      name: 'ada',
+      password: 'correct horse',
+    })
+    assert.equal(limited.status, 429)
+    assert.deepEqual(await limited.json(), {
+      message: 'Too many login attempts. Try again later.',
+    })
+    assert.ok(Number(limited.headers.get('retry-after')) >= 1)
+
+    const otherName = await registerTestAccount(handle, 'Grace')
+    const graceLogin = await post(handle.url, apiPath('/auth/login'), {
+      name: 'Grace',
+      password: 'correct horse',
+    })
+    assert.equal(graceLogin.status, 200)
+    assert.notEqual(otherName.token, (await graceLogin.json()).token)
+
+    now = new Date(issuedAt.getTime() + 16 * 60 * 1000)
+    const afterWindow = await post(handle.url, apiPath('/auth/login'), {
+      name: 'Ada',
+      password: 'correct horse',
+    })
+    assert.equal(afterWindow.status, 200)
+  } finally {
+    await handle.close()
+    storage.close()
+  }
+})
+
+test('an import with an AI token answers 403', async () => {
+  const storage = createInMemoryStorage()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, selectPieceId: () => 0 },
+  })
+
+  try {
+    const users = await storage.users.load()
+    const aiUser = users.users.find((user) => user.type === 'ai')
+    assert.ok(aiUser)
+
+    const token = createAuthToken()
+    const issuedAt = new Date('2026-12-01T10:00:00.000Z')
+    await storage.tokens.create({
+      id: hashAuthToken(token),
+      userId: aiUser.id,
+      createdAt: issuedAt.toISOString(),
+      expiresAt: new Date(
+        issuedAt.getTime() + AUTH_TOKEN_LIFETIME_DAYS * 24 * 60 * 60 * 1000,
+      ).toISOString(),
+    })
+
+    const response = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      { openingLevel: 1, pieceIds: [0, 1], pieces: ['H'] },
+      token,
+    )
+    assert.equal(response.status, 403)
+    assert.deepEqual(await response.json(), {
+      message: 'An AI user cannot import a browser session.',
+    })
+    assert.equal((await storage.sessions.load()).sessions.length, 0)
+  } finally {
+    await handle.close()
+    storage.close()
+  }
+})
+
+test('an import without a token writes no row', async () => {
+  const storage = createInMemoryStorage()
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, selectPieceId: () => 0 },
+  })
+
+  try {
+    const response = await post(handle.url, apiPath('/session-imports'), {
+      openingLevel: 1,
+      pieceIds: [0, 1],
+      pieces: ['H'],
+    })
+    assert.equal(response.status, 401)
+    assert.equal((await storage.sessions.load()).sessions.length, 0)
+
+    const table = HighScoreListSchema.parse(
+      (await getJson(handle.url, apiPath('/high-scores?type=human'))).body,
+    )
+    assert.deepEqual(table.scores, [])
+  } finally {
+    await handle.close()
+    storage.close()
   }
 })
 
@@ -2394,7 +3048,7 @@ test('GET /openapi.json serves the documented API', async () => {
     assert.deepEqual(apiDocument.servers, [
       { url: handle.url, description: 'This server' },
     ])
-    assert.equal(Object.keys(apiDocument.paths).length, 16)
+    assert.equal(Object.keys(apiDocument.paths).length, 20)
 
     for (const path of Object.keys(apiDocument.paths)) {
       assert.ok(
@@ -2587,7 +3241,7 @@ test('every route config has exactly one handler', () => {
 
 test('every route key carries the /v1 prefix', () => {
   const keys = listPentixRouteKeys()
-  assert.equal(keys.length, 17)
+  assert.equal(keys.length, 21)
 
   for (const key of keys) {
     const path = key.split(' ')[1]
@@ -2672,13 +3326,20 @@ test('the document documents the session import operation', async () => {
       operation.requestBody.content['application/json'].schema,
     )
     assert.deepEqual(requestSchema.required.sort(), [
-      'name',
       'openingLevel',
       'pieceIds',
       'pieces',
     ])
+    assert.equal('name' in requestSchema.properties, false)
+    assert.ok(
+      operation.parameters.some(
+        (parameter) =>
+          parameter.in === 'header' &&
+          parameter.name.toLowerCase() === 'authorization',
+      ),
+    )
 
-    for (const status of ['201', '400', '409']) {
+    for (const status of ['201', '400', '401', '403', '409']) {
       assert.ok(operation.responses[status])
     }
 
@@ -4005,8 +4666,8 @@ test('an imported finished session enters the human table', async () => {
   })
 
   try {
-    const user = await createTestUser(handle, 'Ada')
-    const finished = await playHumanSessionToGameOver(handle, user.id)
+    const account = await registerTestAccount(handle, 'Ada')
+    const finished = await playHumanSessionToGameOver(handle, account.user.id)
     const storedLog = (await storage.sessions.load()).sessions.find(
       (entry) => entry.sessionId === finished.id,
     )
@@ -4014,13 +4675,17 @@ test('an imported finished session enters the human table', async () => {
       (entry) => entry.id === storedLog.gameId,
     )
     const body = {
-      name: 'Imported Ada',
       openingLevel: 1,
       pieceIds: [...storedGame.pieceIds],
       pieces: storedLog.pieces.map((piece) => piece.actions),
     }
 
-    const response = await post(handle.url, apiPath('/session-imports'), body)
+    const response = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      body,
+      account.token,
+    )
     assert.equal(response.status, 201)
     const imported = SessionImportSchema.parse(await response.json())
     assertUuidV7(imported.sessionId)
@@ -4033,7 +4698,7 @@ test('an imported finished session enters the human table', async () => {
     )
     const row = table.scores.find((entry) => entry[0] === imported.sessionId)
     assert.ok(row)
-    assert.equal(row[1], 'Imported Ada')
+    assert.equal(row[1], 'Ada')
     assert.equal(row[2], imported.score)
     assert.equal(row[4], 'human')
 
@@ -4056,8 +4721,8 @@ test('a repeated import stores a second session', async () => {
   })
 
   try {
-    const user = await createTestUser(handle, 'Ada')
-    const finished = await playHumanSessionToGameOver(handle, user.id)
+    const account = await registerTestAccount(handle, 'Ada')
+    const finished = await playHumanSessionToGameOver(handle, account.user.id)
     const storedLog = (await storage.sessions.load()).sessions.find(
       (entry) => entry.sessionId === finished.id,
     )
@@ -4065,17 +4730,20 @@ test('a repeated import stores a second session', async () => {
       (entry) => entry.id === storedLog.gameId,
     )
     const body = {
-      name: 'Repeat Ada',
       openingLevel: 1,
       pieceIds: [...storedGame.pieceIds],
       pieces: storedLog.pieces.map((piece) => piece.actions),
     }
 
     const first = SessionImportSchema.parse(
-      await (await post(handle.url, apiPath('/session-imports'), body)).json(),
+      await (
+        await postAs(handle.url, apiPath('/session-imports'), body, account.token)
+      ).json(),
     )
     const second = SessionImportSchema.parse(
-      await (await post(handle.url, apiPath('/session-imports'), body)).json(),
+      await (
+        await postAs(handle.url, apiPath('/session-imports'), body, account.token)
+      ).json(),
     )
 
     assert.notEqual(first.sessionId, second.sessionId)
@@ -4099,8 +4767,8 @@ test('an import refuses a bad body', async () => {
   })
 
   try {
-    const user = await createTestUser(handle, 'Ada')
-    const finished = await playHumanSessionToGameOver(handle, user.id)
+    const account = await registerTestAccount(handle, 'Ada')
+    const finished = await playHumanSessionToGameOver(handle, account.user.id)
     const storedLog = (await storage.sessions.load()).sessions.find(
       (entry) => entry.sessionId === finished.id,
     )
@@ -4108,37 +4776,56 @@ test('an import refuses a bad body', async () => {
       (entry) => entry.id === storedLog.gameId,
     )
     const body = {
-      name: 'Bad Body',
       openingLevel: 1,
       pieceIds: [...storedGame.pieceIds],
       pieces: storedLog.pieces.map((piece) => piece.actions),
     }
 
-    const badAction = await post(handle.url, apiPath('/session-imports'), {
-      ...body,
-      pieces: ['LTX'],
-    })
+    const badAction = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      { ...body, pieces: ['LTX'] },
+      account.token,
+    )
     assert.equal(badAction.status, 400)
     assert.match((await badAction.json()).message, /Piece actions/)
 
-    const extraKey = await post(handle.url, apiPath('/session-imports'), {
-      ...body,
-      score: 999,
-    })
+    const extraKey = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      { ...body, score: 999 },
+      account.token,
+    )
     assert.equal(extraKey.status, 400)
 
-    const badLevel = await post(handle.url, apiPath('/session-imports'), {
-      ...body,
-      openingLevel: 11,
-    })
+    const bodyName = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      { ...body, name: 'Ada' },
+      account.token,
+    )
+    assert.equal(bodyName.status, 400)
+
+    const badLevel = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      { ...body, openingLevel: 11 },
+      account.token,
+    )
     assert.equal(badLevel.status, 400)
 
-    const shortIds = await post(handle.url, apiPath('/session-imports'), {
-      ...body,
-      pieceIds: body.pieceIds.slice(0, body.pieces.length),
-    })
+    const shortIds = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      { ...body, pieceIds: body.pieceIds.slice(0, body.pieces.length) },
+      account.token,
+    )
     assert.equal(shortIds.status, 400)
     assert.match((await shortIds.json()).message, /one id more/)
+
+    const noToken = await post(handle.url, apiPath('/session-imports'), body)
+    assert.equal(noToken.status, 401)
+    assert.equal(noToken.headers.get('www-authenticate'), 'Bearer')
   } finally {
     await handle.close()
     storage.close()
@@ -4154,21 +4841,27 @@ test('an import refuses a session that is still active', async () => {
   })
 
   try {
-    const user = await createTestUser(handle, 'Bob')
+    const account = await registerTestAccount(handle, 'Bob')
     const session = await (
-      await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
+      await post(handle.url, apiPath('/game-sessions'), {
+        userId: account.user.id,
+      })
     ).json()
     await post(handle.url, apiPath(`/game-sessions/${session.id}/drop`))
     const game = (await storage.games.load()).games.find(
       (entry) => entry.id === session.gameId,
     )
 
-    const response = await post(handle.url, apiPath('/session-imports'), {
-      name: 'Bob',
-      openingLevel: 1,
-      pieceIds: [...game.pieceIds],
-      pieces: ['H'],
-    })
+    const response = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      {
+        openingLevel: 1,
+        pieceIds: [...game.pieceIds],
+        pieces: ['H'],
+      },
+      account.token,
+    )
 
     assert.equal(response.status, 409)
     assert.deepEqual(await response.json(), {
@@ -4206,8 +4899,8 @@ test('a failed import write answers 500 and stores no row', async () => {
   })
 
   try {
-    const user = await createTestUser(handle, 'Ada')
-    const finished = await playHumanSessionToGameOver(handle, user.id)
+    const account = await registerTestAccount(handle, 'Ada')
+    const finished = await playHumanSessionToGameOver(handle, account.user.id)
     const storedLog = (await base.sessions.load()).sessions.find(
       (entry) => entry.sessionId === finished.id,
     )
@@ -4216,18 +4909,27 @@ test('a failed import write answers 500 and stores no row', async () => {
     )
 
     rejectWrites = true
-    const response = await post(handle.url, apiPath('/session-imports'), {
-      name: 'Write Fail',
-      openingLevel: 1,
-      pieceIds: [...storedGame.pieceIds],
-      pieces: storedLog.pieces.map((piece) => piece.actions),
-    })
+    const rowCountBefore = (
+      HighScoreListSchema.parse(
+        (await getJson(handle.url, apiPath('/high-scores?type=human'))).body,
+      ).scores.length
+    )
+    const response = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      {
+        openingLevel: 1,
+        pieceIds: [...storedGame.pieceIds],
+        pieces: storedLog.pieces.map((piece) => piece.actions),
+      },
+      account.token,
+    )
     assert.equal(response.status, 500)
 
     const table = HighScoreListSchema.parse(
       (await getJson(handle.url, apiPath('/high-scores?type=human'))).body,
     )
-    assert.ok(table.scores.every((entry) => entry[1] !== 'Write Fail'))
+    assert.equal(table.scores.length, rowCountBefore)
   } finally {
     await handle.close()
     base.close()
@@ -4282,6 +4984,8 @@ test('a high-score read and a replay read change no stored row', async () => {
         return base.highScores.replace(entries, tableLimit)
       },
     },
+    credentials: base.credentials,
+    tokens: base.tokens,
     close: () => base.close(),
   }
   const handle = await startPentixServer({
@@ -4360,6 +5064,8 @@ test('a high-score write failure fails the request and keeps the log', async () 
       },
       async replace() {},
     },
+    credentials: base.credentials,
+    tokens: base.tokens,
     close() {
       base.close()
     },

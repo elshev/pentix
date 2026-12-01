@@ -45,6 +45,10 @@
 }
 
 .hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
   padding: 0.3rem 1.25rem;
   border-radius: 14px;
   background:
@@ -915,4 +919,161 @@
 .piece-count__value {
   font-weight: 700;
   color: #eef2ff;
+}
+
+/* The authentication controls of the header: two buttons for a guest, and the
+   player name with one button for a signed-in player. */
+.auth {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.auth__name {
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #eef2ff;
+}
+
+.auth__button {
+  padding: 0.35rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid rgba(247, 199, 95, 0.55);
+  background: linear-gradient(135deg, #f7c75f, #f2a93b);
+  color: #1a1310;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.auth__button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.auth__button--secondary {
+  background: rgba(26, 41, 74, 0.85);
+  color: #eef2ff;
+}
+
+.auth__button:not(:disabled):hover {
+  filter: brightness(1.05);
+}
+
+/* The one authentication dialog over the page. */
+.dialog {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(4, 8, 16, 0.72);
+  backdrop-filter: blur(3px);
+}
+
+.dialog__card {
+  display: grid;
+  gap: 0.7rem;
+  width: min(22rem, 100%);
+  padding: 1.2rem;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(135deg, rgba(17, 25, 40, 0.98), rgba(26, 41, 74, 0.96));
+  box-shadow: 0 24px 80px rgba(4, 10, 24, 0.45);
+}
+
+.dialog__title {
+  margin: 0;
+  font-size: 1.1rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #f7c75f;
+}
+
+.dialog__field {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(233, 239, 255, 0.72);
+}
+
+.dialog__field input {
+  padding: 0.45rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(8, 14, 26, 0.9);
+  color: #eef2ff;
+  font-size: 0.95rem;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.dialog__field input:focus {
+  outline: 2px solid rgba(247, 199, 95, 0.65);
+  outline-offset: 1px;
+}
+
+.dialog__error {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #ffb3a7;
+}
+
+.dialog__actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.dialog__button {
+  flex: 1;
+  padding: 0.5rem 1rem;
+  border-radius: 10px;
+  border: none;
+  background: linear-gradient(135deg, #f7c75f, #f2a93b);
+  color: #1a1310;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.dialog__button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.dialog__button--secondary {
+  flex: 0 0 auto;
+  background: rgba(26, 41, 74, 0.9);
+  color: #eef2ff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.dialog__switch {
+  padding: 0;
+  border: none;
+  background: none;
+  color: rgba(233, 239, 255, 0.72);
+  font-size: 0.8rem;
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* The way to register is the only other action of the login form, so its label
+   sits exactly `1.2` times the size of the switch back to login. */
+.dialog__switch--register {
+  font-size: 0.96rem;
+}
+
+/* The sign-in prompt under the game-over actions. */
+.overlay__signin {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: center;
 }

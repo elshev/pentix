@@ -11,6 +11,7 @@ import {
 } from '../../../packages/pentix-core/dist/index.js'
 import type { PentixAppEnv } from './app-env.js'
 import { buildPentixRoutes, listPentixRouteKeys } from './api/routes.js'
+import type { AuthService } from './auth.js'
 import {
   API_DOCUMENT_PATH,
   API_REFERENCE_PATH,
@@ -135,6 +136,7 @@ export function createPentixApp(
   highScores: HighScoreService,
   clientLogs: ClientLogService,
   sessionImports: SessionImporter,
+  auth: AuthService,
   logger: ILogger,
 ): OpenAPIHono<PentixAppEnv> {
   const app = new OpenAPIHono<PentixAppEnv>({ defaultHook })
@@ -149,6 +151,7 @@ export function createPentixApp(
       highScores,
       clientLogs,
       sessionImports,
+      auth,
     ),
   )
   registerApiReference(app)
@@ -164,6 +167,10 @@ export function createPentixApp(
 
   app.onError((error, c) => {
     if (error instanceof HttpError) {
+      for (const [name, value] of Object.entries(error.headers)) {
+        c.header(name, value)
+      }
+
       return writeJson(c, error.statusCode, { message: error.message })
     }
 
