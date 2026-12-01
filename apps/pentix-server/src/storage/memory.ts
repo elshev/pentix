@@ -1,9 +1,14 @@
+import {
+  compareUtcDates,
+} from '../../../../packages/pentix-core/dist/index.js'
 import type {
   PentixGame,
   SessionActionLog,
   User,
 } from '../../../../packages/pentix-core/dist/index.js'
 import type {
+  AuthTokenCollection,
+  AuthTokenRecord,
   GameCollection,
   GameSessionCollection,
   HighScoreCollection,
@@ -12,6 +17,8 @@ import type {
 } from './entities.js'
 import { orderHighScoreEntries } from './high-scores.js'
 import type {
+  AuthTokenRepository,
+  CredentialRepository,
   GameRepository,
   GameSessionRepository,
   HighScoreRepository,
@@ -81,6 +88,41 @@ export function createInMemoryStorage(): PentixStorage {
 
   const highScoreRows = new Map<string, HighScoreEntry>()
 
+  const credentialHashes = new Map<string, string>()
+
+  const credentialRepository: CredentialRepository = {
+    async findHash(userId: string): Promise<string | undefined> {
+      return credentialHashes.get(userId)
+    },
+    async saveHash(userId: string, passwordHash: string): Promise<void> {
+      credentialHashes.set(userId, passwordHash)
+    },
+  }
+
+  const tokenRows = new Map<string, AuthTokenRecord>()
+
+  const tokenRepository: AuthTokenRepository = {
+    async load(): Promise<AuthTokenCollection> {
+      return { tokens: [...tokenRows.values()] }
+    },
+    async create(token: AuthTokenRecord): Promise<void> {
+      tokenRows.set(token.id, token)
+    },
+    async findById(id: string): Promise<AuthTokenRecord | undefined> {
+      return tokenRows.get(id)
+    },
+    async delete(id: string): Promise<void> {
+      tokenRows.delete(id)
+    },
+    async deleteExpired(before: string): Promise<void> {
+      for (const [id, token] of tokenRows) {
+        if (compareUtcDates(token.expiresAt, before) <= 0) {
+          tokenRows.delete(id)
+        }
+      }
+    },
+  }
+
   /** Drops the rows of each type beyond the limit. */
   function trimHighScores(tableLimit: number): void {
     for (const type of HIGH_SCORE_TYPES) {
@@ -130,6 +172,8 @@ export function createInMemoryStorage(): PentixStorage {
 
   return {
     users: userRepository,
+    credentials: credentialRepository,
+    tokens: tokenRepository,
     games: gameRepository,
     sessions: sessionRepository,
     highScores: highScoreRepository,

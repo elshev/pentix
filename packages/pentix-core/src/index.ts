@@ -1,4 +1,13 @@
-﻿/** Public API barrel for pentix-core, consumed by the server and the web client. */
+/** Public API barrel for pentix-core, consumed by the server and the web client. */
+export {
+  AUTH_TOKEN_LENGTH,
+  AUTH_TOKEN_PATTERN,
+  AUTH_TOKEN_PREFIX,
+  AUTH_TOKEN_RANDOM_BYTES,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  USER_NAME_MAX_LENGTH,
+} from './auth-token.js'
 export {
   Board,
   createBoard,

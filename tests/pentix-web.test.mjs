@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { PIECE_CATALOG, demoEngineRegistry, delphi5DemoEngine, encodeTimestamp, formatUtcDateInZone, getPieceDefinitionById } from '#pentix/core'
@@ -24,7 +24,7 @@ import {
   describeDemoBoardEvent,
   describeGameEvent,
 } from '../apps/pentix-web/src/engine/logEvents.ts'
-import { mapKeyToAction } from '../apps/pentix-web/src/engine/keyMap.ts'
+import { mapKeyToAction, isTextEntryTarget } from '../apps/pentix-web/src/engine/keyMap.ts'
 import {
   DEFAULT_LOCAL_DATE_FORMAT,
   browserTimeZone,
@@ -36,6 +36,10 @@ import {
   configuredClientLogOrigin,
 } from '../apps/pentix-web/src/logging/endpoint.ts'
 import {
+  authLoginEndpoint,
+  authLogoutEndpoint,
+  authRegisterEndpoint,
+  authSessionEndpoint,
   configuredServerOrigin,
   highScoreEndpoint,
   sessionImportEndpoint,
@@ -43,7 +47,24 @@ import {
 import {
   buildSessionImportBody,
   importSession,
+  SessionImportFailure,
 } from '../apps/pentix-web/src/api/sessionImport.ts'
+import {
+  AUTH_TOKEN_STORAGE_KEY,
+  browserTokenStorage,
+  clearStoredToken,
+  readStoredToken,
+  storeToken,
+} from '../apps/pentix-web/src/auth/authStore.ts'
+import {
+  readAuthSession,
+  revokeAuthSession,
+  submitCredentials,
+} from '../apps/pentix-web/src/api/auth.ts'
+import {
+  authFormProblem,
+  PASSWORD_MISMATCH_MESSAGE,
+} from '../apps/pentix-web/src/auth/authForm.ts'
 import {
   decodeHighScoreList,
   fetchHighScores,
@@ -1472,7 +1493,7 @@ test('a finished demo board keeps its final board and ignores steps', () => {
   assert.equal(stepped.demoBoards[0].session.status, 'game-over')
 })
 
-test('demo-board steps run through the engine at the board’s own level', () => {
+test('demo-board steps run through the engine at the board�s own level', () => {
   const deps = createDeps([0, 1])
   const reducer = createGameReducer(deps)
   const playing = createInitialState(deps, 'playing', settings({ startingLevel: 4 }))
@@ -3131,19 +3152,18 @@ test('the demo records nothing in the player log', () => {
   assert.equal(state.playerLog.pieces.length, 0)
 })
 
-test('the import body carries the log and the piece ids', () => {
-  const body = buildSessionImportBody(
-    importGame([0, 1, 0]),
-    { openingLevel: 3, pieces: [{ pieceId: 1, actions: 'LCT' }] },
-    'Player01',
-  )
+test('the import body carries the log and the piece ids and no name', () => {
+  const body = buildSessionImportBody(importGame([0, 1, 0]), {
+    openingLevel: 3,
+    pieces: [{ pieceId: 1, actions: 'LCT' }],
+  })
 
   assert.deepEqual(body, {
-    name: 'Player01',
     openingLevel: 3,
     pieceIds: [0, 1, 0],
     pieces: ['LCT'],
   })
+  assert.equal('name' in body, false)
 })
 
 test('the import endpoint follows the configured origin', () => {
@@ -3154,12 +3174,11 @@ test('the import endpoint follows the configured origin', () => {
   assert.equal(sessionImportEndpoint(''), '/v1/session-imports')
 })
 
-test('one import sends the body and reads its answer', async () => {
-  const body = buildSessionImportBody(
-    importGame(),
-    { openingLevel: 1, pieces: [{ pieceId: 0, actions: 'H' }] },
-    'Player01',
-  )
+test('one import sends the body, the token, and reads its answer', async () => {
+  const body = buildSessionImportBody(importGame(), {
+    openingLevel: 1,
+    pieces: [{ pieceId: 0, actions: 'H' }],
+  })
   const calls = []
   const answer = await importSession(
     async (endpoint, init) => {
@@ -3176,24 +3195,289 @@ test('one import sends the body and reads its answer', async () => {
     },
     '/v1/session-imports',
     body,
+    'ptx_token',
   )
 
   assert.equal(answer.score, 60)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].init.method, 'POST')
   assert.equal(calls[0].init.keepalive, true)
+  assert.equal(calls[0].init.headers.authorization, 'Bearer ptx_token')
   assert.deepEqual(JSON.parse(calls[0].init.body), body)
 })
 
-test('a failed import rejects', async () => {
+test('a failed import rejects with its status', async () => {
   await assert.rejects(
     () =>
       importSession(
         async () => ({ status: 500, json: async () => ({ message: 'no' }) }),
         '/v1/session-imports',
-        { name: 'Player01', openingLevel: 1, pieceIds: [0, 1], pieces: ['H'] },
+        { openingLevel: 1, pieceIds: [0, 1], pieces: ['H'] },
+        'ptx_token',
       ),
-    /status 500/,
+    (error) => error instanceof SessionImportFailure && error.status === 500,
+  )
+
+  await assert.rejects(
+    () =>
+      importSession(
+        async () => ({ status: 401, json: async () => ({ message: 'no' }) }),
+        '/v1/session-imports',
+        { openingLevel: 1, pieceIds: [0, 1], pieces: ['H'] },
+        'ptx_token',
+      ),
+    (error) => error instanceof SessionImportFailure && error.status === 401,
+  )
+})
+
+test('the auth endpoints follow the configured origin', () => {
+  const origin = 'http://127.0.0.1:3100/'
+  assert.equal(authRegisterEndpoint(origin), 'http://127.0.0.1:3100/v1/auth/register')
+  assert.equal(authLoginEndpoint(origin), 'http://127.0.0.1:3100/v1/auth/login')
+  assert.equal(authLogoutEndpoint(origin), 'http://127.0.0.1:3100/v1/auth/logout')
+  assert.equal(authSessionEndpoint(origin), 'http://127.0.0.1:3100/v1/auth/session')
+  assert.equal(authSessionEndpoint(''), '/v1/auth/session')
+})
+
+/** Builds one in-memory storage of the kind `localStorage` provides. */
+function createTokenStorage(initial) {
+  const values = new Map(initial === undefined ? [] : [[AUTH_TOKEN_STORAGE_KEY, initial]])
+
+  return {
+    getItem(key) {
+      return values.get(key) ?? null
+    },
+    setItem(key, value) {
+      values.set(key, value)
+    },
+    removeItem(key) {
+      values.delete(key)
+    },
+    size() {
+      return values.size
+    },
+  }
+}
+
+const SAMPLE_TOKEN = `ptx_${'a'.repeat(43)}`
+
+test('a stored token survives a read and a logout clears it', () => {
+  const storage = createTokenStorage()
+  assert.equal(readStoredToken(storage), undefined)
+
+  storeToken(storage, SAMPLE_TOKEN)
+  assert.equal(readStoredToken(storage), SAMPLE_TOKEN)
+
+  storeToken(storage, 'not-a-token')
+  assert.equal(readStoredToken(storage), undefined)
+
+  storeToken(storage, SAMPLE_TOKEN)
+  clearStoredToken(storage)
+  assert.equal(readStoredToken(storage), undefined)
+  assert.equal(storage.size(), 0)
+})
+
+test('a page without browser storage holds no token', () => {
+  assert.equal(browserTokenStorage(), undefined)
+  assert.equal(readStoredToken(undefined), undefined)
+  assert.doesNotThrow(() => storeToken(undefined, SAMPLE_TOKEN))
+  assert.doesNotThrow(() => clearStoredToken(undefined))
+})
+
+test('register sends the credential body and answers the session', async () => {
+  const calls = []
+  const result = await submitCredentials(
+    async (endpoint, init) => {
+      calls.push({ endpoint, init })
+      return {
+        ok: true,
+        status: 201,
+        json: async () => ({
+          token: SAMPLE_TOKEN,
+          expiresAt: '2028-11-30T10:00:00.000Z',
+          user: { id: 'user-1', name: 'Ada', type: 'human' },
+        }),
+      }
+    },
+    '/v1/auth/register',
+    'Ada',
+    'correct horse',
+  )
+
+  assert.equal(result.ok, true)
+  assert.equal(result.value.user.name, 'Ada')
+  assert.deepEqual(JSON.parse(calls[0].init.body), {
+    name: 'Ada',
+    password: 'correct horse',
+  })
+  assert.equal(calls[0].init.method, 'POST')
+})
+
+test('a refused register answers the server message', async () => {
+  const result = await submitCredentials(
+    async () => ({
+      ok: false,
+      status: 409,
+      json: async () => ({ message: 'User with name "Ada" already exists.' }),
+    }),
+    '/v1/auth/register',
+    'ada',
+    'correct horse',
+  )
+
+  assert.equal(result.ok, false)
+  assert.equal(result.status, 409)
+  assert.match(result.message, /already exists/)
+
+  const unreachable = await submitCredentials(
+    async () => {
+      throw new Error('offline')
+    },
+    '/v1/auth/register',
+    'Ada',
+    'correct horse',
+  )
+  assert.equal(unreachable.ok, false)
+  assert.equal(unreachable.status, 0)
+})
+
+test('login and the session read carry the bearer header', async () => {
+  const loginCalls = []
+  const login = await submitCredentials(
+    async (endpoint, init) => {
+      loginCalls.push({ endpoint, init })
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          token: SAMPLE_TOKEN,
+          expiresAt: '2028-11-30T10:00:00.000Z',
+          user: { id: 'user-1', name: 'Ada', type: 'human' },
+        }),
+      }
+    },
+    '/v1/auth/login',
+    'Ada',
+    'correct horse',
+  )
+  assert.equal(login.ok, true)
+  assert.equal(loginCalls[0].init.headers.authorization, undefined)
+
+  const sessionCalls = []
+  const session = await readAuthSession(
+    async (endpoint, init) => {
+      sessionCalls.push({ endpoint, init })
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          expiresAt: '2028-11-30T10:00:00.000Z',
+          user: { id: 'user-1', name: 'Ada', type: 'human' },
+        }),
+      }
+    },
+    '/v1/auth/session',
+    SAMPLE_TOKEN,
+  )
+  assert.equal(session.ok, true)
+  assert.equal(session.value.user.name, 'Ada')
+  assert.equal(sessionCalls[0].init.headers.authorization, `Bearer ${SAMPLE_TOKEN}`)
+
+  const rejected = await readAuthSession(
+    async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ message: 'Authentication is required.' }),
+    }),
+    '/v1/auth/session',
+    SAMPLE_TOKEN,
+  )
+  assert.equal(rejected.ok, false)
+  assert.equal(rejected.status, 401)
+})
+
+test('logout answers whether the server accepted the token', async () => {
+  const calls = []
+  const accepted = await revokeAuthSession(
+    async (endpoint, init) => {
+      calls.push({ endpoint, init })
+      return { ok: true, status: 204 }
+    },
+    '/v1/auth/logout',
+    SAMPLE_TOKEN,
+  )
+  assert.equal(accepted, true)
+  assert.equal(calls[0].init.method, 'POST')
+  assert.equal(calls[0].init.headers.authorization, `Bearer ${SAMPLE_TOKEN}`)
+
+  const offline = await revokeAuthSession(
+    async () => {
+      throw new Error('offline')
+    },
+    '/v1/auth/logout',
+    SAMPLE_TOKEN,
+  )
+  assert.equal(offline, false)
+})
+
+test('a text field keeps the game keys', () => {
+  assert.equal(isTextEntryTarget('INPUT', false), true)
+  assert.equal(isTextEntryTarget('input', false), true)
+  assert.equal(isTextEntryTarget('TEXTAREA', false), true)
+  assert.equal(isTextEntryTarget('SELECT', false), true)
+  assert.equal(isTextEntryTarget('DIV', true), true)
+  assert.equal(isTextEntryTarget('DIV', false), false)
+  assert.equal(isTextEntryTarget('BODY', false), false)
+
+  // A digit, a letter, and Enter all carry a game action, so the field guard is
+  // what keeps them inside the field.
+  assert.deepEqual(mapKeyToAction('5', 'demo'), {
+    type: 'setStartingLevel',
+    level: 5,
+  })
+  assert.deepEqual(mapKeyToAction('p', 'playing'), { type: 'togglePause' })
+  assert.deepEqual(mapKeyToAction('Enter', 'game-over'), { type: 'start' })
+})
+
+test('the register form asks for the password twice', () => {
+  assert.equal(
+    authFormProblem('register', {
+      name: 'Ada',
+      password: 'correct horse',
+      confirmation: 'correct horse',
+    }),
+    undefined,
+  )
+
+  assert.equal(
+    authFormProblem('register', {
+      name: 'Ada',
+      password: 'correct horse',
+      confirmation: 'correct hors',
+    }),
+    'mismatch',
+  )
+  assert.equal(PASSWORD_MISMATCH_MESSAGE, 'Passwords do not match.')
+
+  assert.equal(
+    authFormProblem('register', {
+      name: 'Ada',
+      password: 'correct horse',
+      confirmation: '',
+    }),
+    'empty',
+  )
+  assert.equal(
+    authFormProblem('login', {
+      name: 'Ada',
+      password: 'correct horse',
+      confirmation: '',
+    }),
+    undefined,
+  )
+  assert.equal(
+    authFormProblem('login', { name: '  ', password: 'x', confirmation: '' }),
+    'empty',
   )
 })
 

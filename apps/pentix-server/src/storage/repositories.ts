@@ -4,6 +4,8 @@ import type {
   User,
 } from '../../../../packages/pentix-core/dist/index.js'
 import type {
+  AuthTokenCollection,
+  AuthTokenRecord,
   GameCollection,
   GameSessionCollection,
   HighScoreCollection,
@@ -70,11 +72,44 @@ export interface HighScoreRepository {
 }
 
 /**
+ * Persistence contract for the password credential of one user. The value lives
+ * in the `password_hash` column of the `users` row, so a user save never wipes
+ * it and a credential write never touches the profile fields.
+ */
+export interface CredentialRepository {
+  /** Returns the stored hash of one user, or `undefined` when it holds none. */
+  findHash(userId: string): Promise<string | undefined>
+  /** Writes the hash of one user. */
+  saveHash(userId: string, passwordHash: string): Promise<void>
+}
+
+/**
+ * Persistence contract for authentication sessions. A row is the SHA-256 hash
+ * of one bearer token with its user and its expiry, so the store never holds a
+ * value that a caller can present.
+ */
+export interface AuthTokenRepository {
+  /** Returns every retained token row, or an empty collection when nothing is stored. */
+  load(): Promise<AuthTokenCollection>
+  /** Persists one issued token row. */
+  create(token: AuthTokenRecord): Promise<void>
+  /** Returns the row of one token hash, or `undefined`. */
+  findById(id: string): Promise<AuthTokenRecord | undefined>
+  /** Deletes the row of one token hash. */
+  delete(id: string): Promise<void>
+  /** Deletes every row whose `expiresAt` is at or before the supplied UTC date. */
+  deleteExpired(before: string): Promise<void>
+}
+
+/**
  * The repository set injected into `PentixServerContext` and consumed by the
- * lifecycle. Users, games, sessions, and high scores are stored separately.
+ * lifecycle. Users, credentials, authentication sessions, games, sessions, and
+ * high scores are stored separately.
  */
 export interface PentixStorage {
   readonly users: UserRepository
+  readonly credentials: CredentialRepository
+  readonly tokens: AuthTokenRepository
   readonly games: GameRepository
   readonly sessions: GameSessionRepository
   readonly highScores: HighScoreRepository

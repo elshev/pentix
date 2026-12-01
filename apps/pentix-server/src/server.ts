@@ -11,6 +11,7 @@ import {
   gameSessionEngine,
   getPieceDefinition,
   replayPentixGameSession,
+  utcInstantNow,
   type ILogger,
   type MoveDirection,
   type DemoEngine,
@@ -25,6 +26,7 @@ import {
 import { v7 as uuidv7 } from 'uuid'
 
 import { createPentixApp } from './app.js'
+import { AuthService } from './auth.js'
 import { ClientLogService } from './client-logs.js'
 import { DemoRunService } from './demo-runs.js'
 import { HighScoreService } from './high-scores.js'
@@ -49,6 +51,8 @@ export interface PentixServerContext {
   readonly demoPlanClock?: () => number
   /** Clock used to stamp a high-score achievement date. Defaults to the real clock. */
   readonly highScoreClock?: () => Date
+  /** Clock used to stamp a token date and a login failure window. Defaults to the real clock. */
+  readonly authClock?: () => Date
   /** The server logger. Defaults to a logger that writes nothing. */
   readonly logger?: ILogger
   /** The sink for browser log batches. Defaults to a logger that writes nothing. */
@@ -291,10 +295,10 @@ export class PentixGameLifecycle {
   }
 
   /**
-   * Returns the human user of one name, or creates it. An import repeats the
-   * player's name, so the name is the identity that keeps one user.
+   * Returns the human user of one name, without a case difference, or
+   * `undefined`. The authentication service owns the lookup that a login uses.
    */
-  async findOrCreateHumanUser(name: string): Promise<User> {
+  findHumanUserByName(name: string): User | undefined {
     const normalizedName = name.trim()
     for (const user of this.users.values()) {
       if (
@@ -305,15 +309,7 @@ export class PentixGameLifecycle {
       }
     }
 
-    const user = createUser({
-      id: this.createId(),
-      name: normalizedName,
-      type: 'human',
-    })
-    await this.storage.users.create(user)
-    this.users.set(user.id, user)
-    this.logger.info('User created', { userId: user.id })
-    return user
+    return undefined
   }
 
   getUser(userId: string): User | undefined {
@@ -565,6 +561,14 @@ export async function createPentixServer(
     logger,
   )
   await lifecycle.load()
+  const auth = new AuthService({
+    users: lifecycle,
+    credentials: storage.credentials,
+    tokens: storage.tokens,
+    clock: context.authClock ?? utcInstantNow,
+    logger,
+  })
+  await auth.sweepExpiredTokens()
   const demoRuns = new DemoRunService(context.createId ?? uuidv7, {
     selectPieceId: context.selectPieceId,
     engines,
@@ -595,7 +599,7 @@ export async function createPentixServer(
     demoRuns,
     highScores,
     new ClientLogService(clientLogger),
-    (request) =>
+    (request, user) =>
       importFinishedSession(
         {
           storage,
@@ -604,7 +608,9 @@ export async function createPentixServer(
           createId: context.createId ?? uuidv7,
         },
         request,
+        user,
       ),
+    auth,
     logger,
   )
 

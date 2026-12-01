@@ -5,7 +5,10 @@ import {
   CORRELATION_ID_HEADER,
   CORRELATION_ID_MAX_LENGTH,
   LOG_LEVELS,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
   PIECE_CATALOG,
+  USER_NAME_MAX_LENGTH,
   UTC_DATE_PATTERN,
   type ActivePieceState,
   type BoardCell,
@@ -183,12 +186,6 @@ const MAX_IMPORTED_PIECE_COUNT = 399
 /** One finished browser session as the import accepts it. */
 export const SessionImportRequestSchema = z
   .object({
-    name: z
-      .string()
-      .trim()
-      .min(1, 'Name must hold 1 to 40 characters.')
-      .max(40, 'Name must hold 1 to 40 characters.')
-      .openapi({ example: 'Player01' }),
     openingLevel: z
       .number()
       .int()
@@ -283,6 +280,79 @@ export const UserListSchema = z
     users: z.array(UserSchema).readonly(),
   })
   .openapi('UserList')
+
+const AUTH_NAME_MESSAGE = `Name must hold 1 to ${USER_NAME_MAX_LENGTH} characters.`
+const AUTH_NAME_REQUIRED_MESSAGE = 'User name is required.'
+const AUTH_PASSWORD_MESSAGE = `Password must hold ${PASSWORD_MIN_LENGTH} to ${PASSWORD_MAX_LENGTH} characters.`
+const LOGIN_PASSWORD_MESSAGE = `Password must hold 1 to ${PASSWORD_MAX_LENGTH} characters.`
+const AUTH_BODY_MESSAGE = 'Authentication request body must be a JSON object.'
+const AUTH_HEADER_DESCRIPTION =
+  'The bearer token of one authentication session, as `Bearer ptx_...`.'
+
+/** The shared name rule of register and login. */
+const authName = z
+  .string({ error: AUTH_NAME_REQUIRED_MESSAGE })
+  .trim()
+  .min(1, AUTH_NAME_MESSAGE)
+  .max(USER_NAME_MAX_LENGTH, AUTH_NAME_MESSAGE)
+
+/** The password rule of register. Login accepts the stored value as it is. */
+const authPassword = z
+  .string({ error: AUTH_PASSWORD_MESSAGE })
+  .min(PASSWORD_MIN_LENGTH, AUTH_PASSWORD_MESSAGE)
+  .max(PASSWORD_MAX_LENGTH, AUTH_PASSWORD_MESSAGE)
+
+export const RegisterRequestSchema = z
+  .object({ name: authName, password: authPassword }, { error: AUTH_BODY_MESSAGE })
+  .strict()
+  .openapi('RegisterRequest')
+
+export const LoginRequestSchema = z
+  .object(
+    {
+      name: authName,
+      password: z
+        .string({ error: LOGIN_PASSWORD_MESSAGE })
+        .min(1, LOGIN_PASSWORD_MESSAGE)
+        .max(PASSWORD_MAX_LENGTH, LOGIN_PASSWORD_MESSAGE),
+    },
+    { error: AUTH_BODY_MESSAGE },
+  )
+  .strict()
+  .openapi('LoginRequest')
+
+/** The issued session that register and login answer. */
+export const AuthSessionSchema = z
+  .object({
+    token: z.string().min(1),
+    expiresAt: UtcDateSchema,
+    user: UserSchema,
+  })
+  .openapi('AuthSession')
+
+/** The current session of one request, without the token value. */
+export const AuthSessionInfoSchema = z
+  .object({
+    user: UserSchema,
+    expiresAt: UtcDateSchema,
+  })
+  .openapi('AuthSessionInfo')
+
+/**
+ * The documented `authorization` header. The value stays optional in the
+ * schema, so the handler answers `401` with its own message rather than a
+ * generic `400` from the validator.
+ */
+export const AuthHeadersSchema = z.object({
+  authorization: z
+    .string()
+    .optional()
+    .openapi({
+      param: { name: 'authorization', in: 'header', required: true },
+      description: AUTH_HEADER_DESCRIPTION,
+      example: 'Bearer ptx_0000000000000000000000000000000000000000000',
+    }),
+})
 
 /** The compact game body that `POST /v1/games` returns. */
 export interface CompactPentixGame {

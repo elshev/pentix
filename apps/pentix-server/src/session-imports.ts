@@ -1,7 +1,7 @@
 /**
  * Imports one finished browser session: replay its action log, store the game
- * and the session, and submit its score. The client sends no board and no
- * result, so the replay is the only source of the stored values.
+ * and the session, and submit its score. The player comes from the bearer token
+ * of the request, so the body carries no name and a guest writes nothing.
  */
 import {
   createPentixGame,
@@ -10,6 +10,7 @@ import {
   type PentixGame,
   type PentixGameSession,
   type SessionActionLog,
+  type User,
 } from '../../../packages/pentix-core/dist/index.js'
 import type { HighScoreService } from './high-scores.js'
 import { HttpError, HttpStatus } from './http.js'
@@ -17,7 +18,6 @@ import type { PentixStorage } from './storage/repositories.js'
 
 /** One finished game as the browser sends it. */
 export interface SessionImportRequest {
-  readonly name: string
   readonly openingLevel: number
   readonly pieceIds: readonly number[]
   readonly pieces: readonly string[]
@@ -33,11 +33,6 @@ export interface SessionImportResult {
 
 /** The lifecycle work that an import needs. */
 export interface SessionImportLifecycle {
-  findOrCreateHumanUser(name: string): Promise<{
-    readonly id: string
-    readonly name: string
-    readonly type: 'human' | 'ai'
-  }>
   retainSession(
     session: PentixGameSession,
     log: SessionActionLog,
@@ -84,6 +79,7 @@ export function buildImportedGame(
 export async function importFinishedSession(
   dependencies: SessionImportDependencies,
   request: SessionImportRequest,
+  user: User,
 ): Promise<SessionImportResult> {
   if (request.pieces.length >= request.pieceIds.length) {
     throw new HttpError(
@@ -92,7 +88,6 @@ export async function importFinishedSession(
     )
   }
 
-  const user = await dependencies.lifecycle.findOrCreateHumanUser(request.name)
   const game = buildImportedGame(dependencies.createId(), request.pieceIds)
   const sessionId = dependencies.createId()
   const log: SessionActionLog = Object.freeze({

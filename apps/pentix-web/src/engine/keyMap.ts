@@ -3,6 +3,25 @@ import type { GameAction, GamePhase } from './gameReducer.ts'
 
 const DIGIT_PATTERN = /^[0-9]$/
 
+/** The elements that own their own text and a caret. */
+const TEXT_ENTRY_TAGS: ReadonlySet<string> = new Set([
+  'INPUT',
+  'TEXTAREA',
+  'SELECT',
+])
+
+/**
+ * True when a key event lands in a field that owns its own text. The game
+ * listener ignores such an event, so a digit, a letter, or a space reaches the
+ * field instead of the game.
+ */
+export function isTextEntryTarget(
+  tagName: string,
+  isContentEditable: boolean,
+): boolean {
+  return isContentEditable || TEXT_ENTRY_TAGS.has(tagName.toUpperCase())
+}
+
 /**
  * Maps a keyboard event `key` plus the current phase to a game action.
  * Pure and framework-free so it can be unit tested without React.

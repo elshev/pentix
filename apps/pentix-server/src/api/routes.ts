@@ -1,6 +1,8 @@
 /** OpenAPI route contracts and handlers for the PentixServer REST API. */
 import { createRoute, type RouteHandler } from '@hono/zod-openapi'
 
+import type { User } from '../../../../packages/pentix-core/dist/index.js'
+import type { AuthService } from '../auth.js'
 import { HttpError, HttpStatus } from '../http.js'
 import { checkUuid } from '../request.js'
 import type { ClientLogService } from '../client-logs.js'
@@ -21,6 +23,9 @@ import {
   toCompactSession,
 } from './compact-views.js'
 import {
+  AuthHeadersSchema,
+  AuthSessionInfoSchema,
+  AuthSessionSchema,
   BestSessionCountQuerySchema,
   ClientLogBatchSchema,
   ClientLogHeadersSchema,
@@ -36,9 +41,11 @@ import {
   HighScoreDetailSchema,
   HighScoreListSchema,
   HighScoreQuerySchema,
+  LoginRequestSchema,
   MoveRequestSchema,
   PentixGameSchema,
   PentixGameSessionSchema,
+  RegisterRequestSchema,
   RotateRequestSchema,
   SessionImportRequestSchema,
   SessionImportSchema,
@@ -52,6 +59,7 @@ import { versionedPath } from './version.js'
 /** One finished-session import, as the route calls it. */
 export type SessionImporter = (
   request: SessionImportRequest,
+  user: User,
 ) => Promise<SessionImportResult>
 
 const createGameRoute = createRoute({
@@ -196,6 +204,103 @@ const getUserRoute = createRoute({
     },
     404: {
       description: 'No retained user has that id.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+  },
+})
+
+const registerRoute = createRoute({
+  method: 'post',
+  path: versionedPath('/auth/register'),
+  tags: ['Authentication'],
+  summary: 'Create one user with a password and sign it in',
+  request: {
+    body: {
+      content: { 'application/json': { schema: RegisterRequestSchema } },
+    },
+  },
+  responses: {
+    201: {
+      description: 'The new user and its authentication session.',
+      content: { 'application/json': { schema: AuthSessionSchema } },
+    },
+    400: {
+      description: 'The body or a field is invalid.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    409: {
+      description: 'A user with that name already exists.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    415: {
+      description: 'A body was sent without a JSON content type.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+  },
+})
+
+const loginRoute = createRoute({
+  method: 'post',
+  path: versionedPath('/auth/login'),
+  tags: ['Authentication'],
+  summary: 'Sign one user in with its name and password',
+  request: {
+    body: {
+      content: { 'application/json': { schema: LoginRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: 'The authentication session.',
+      content: { 'application/json': { schema: AuthSessionSchema } },
+    },
+    400: {
+      description: 'The body or a field is invalid.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    401: {
+      description: 'The name or the password is incorrect.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    415: {
+      description: 'A body was sent without a JSON content type.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    429: {
+      description: 'The name holds too many recent failures.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+  },
+})
+
+const logoutRoute = createRoute({
+  method: 'post',
+  path: versionedPath('/auth/logout'),
+  tags: ['Authentication'],
+  summary: 'Revoke the authentication session of the request',
+  request: { headers: AuthHeadersSchema },
+  responses: {
+    204: { description: 'The session is gone.' },
+    401: {
+      description: 'The bearer token is missing or invalid.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+  },
+})
+
+const getAuthSessionRoute = createRoute({
+  method: 'get',
+  path: versionedPath('/auth/session'),
+  tags: ['Authentication'],
+  summary: 'Read the user and expiry of the request token',
+  request: { headers: AuthHeadersSchema },
+  responses: {
+    200: {
+      description: 'The user and the expiry of the session.',
+      content: { 'application/json': { schema: AuthSessionInfoSchema } },
+    },
+    401: {
+      description: 'The bearer token is missing or invalid.',
       content: { 'application/json': { schema: ErrorResponseSchema } },
     },
   },
@@ -429,6 +534,7 @@ const importFinishedSessionRoute = createRoute({
   tags: ['Sessions'],
   summary: 'Store one finished browser session and its score',
   request: {
+    headers: AuthHeadersSchema,
     body: {
       content: { 'application/json': { schema: SessionImportRequestSchema } },
     },
@@ -440,6 +546,14 @@ const importFinishedSessionRoute = createRoute({
     },
     400: {
       description: 'The body or its piece ids are outside a rule.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    401: {
+      description: 'The bearer token is missing or invalid.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    403: {
+      description: 'The token names an AI user.',
       content: { 'application/json': { schema: ErrorResponseSchema } },
     },
     409: {
@@ -481,6 +595,10 @@ export const PENTIX_ROUTE_CONFIGS = [
   createGameRoute,
   getGameReplayRoute,
   createGameSessionRoute,
+  registerRoute,
+  loginRoute,
+  logoutRoute,
+  getAuthSessionRoute,
   createUserRoute,
   listUsersRoute,
   getUserRoute,
@@ -528,6 +646,7 @@ export function buildPentixRoutes(
   highScores: HighScoreService,
   clientLogs: ClientLogService,
   sessionImports: SessionImporter,
+  auth: AuthService,
 ) {
   const createGame: RouteHandler<typeof createGameRoute> = async (c) => {
     const body = c.req.valid('json')
@@ -573,6 +692,30 @@ export function buildPentixRoutes(
   const createUser: RouteHandler<typeof createUserRoute> = async (c) => {
     const { name } = c.req.valid('json')
     return writeJson(c, HttpStatus.created201, await lifecycle.createUser(name))
+  }
+
+  const register: RouteHandler<typeof registerRoute> = async (c) => {
+    const { name, password } = c.req.valid('json')
+    return writeJson(c, HttpStatus.created201, await auth.register(name, password))
+  }
+
+  const login: RouteHandler<typeof loginRoute> = async (c) => {
+    const { name, password } = c.req.valid('json')
+    return writeJson(c, HttpStatus.ok200, await auth.login(name, password))
+  }
+
+  const logout: RouteHandler<typeof logoutRoute> = async (c) => {
+    await auth.logout(c.req.header('authorization'))
+
+    return c.body(null, HttpStatus.noContent204)
+  }
+
+  const getAuthSession: RouteHandler<typeof getAuthSessionRoute> = async (c) => {
+    return writeJson(
+      c,
+      HttpStatus.ok200,
+      await auth.readSession(c.req.header('authorization')),
+    )
   }
 
   const listUsers: RouteHandler<typeof listUsersRoute> = (c) => {
@@ -701,13 +844,23 @@ export function buildPentixRoutes(
   const importFinishedSession: RouteHandler<
     typeof importFinishedSessionRoute
   > = async (c) => {
-    return writeJson(c, HttpStatus.created201, await sessionImports(c.req.valid('json')))
+    const session = await auth.resolveHuman(c.req.header('authorization'))
+
+    return writeJson(
+      c,
+      HttpStatus.created201,
+      await sessionImports(c.req.valid('json'), session.user),
+    )
   }
 
   return [
     { route: createGameRoute, handler: createGame },
     { route: getGameReplayRoute, handler: getGameReplay },
     { route: createGameSessionRoute, handler: createGameSession },
+    { route: registerRoute, handler: register },
+    { route: loginRoute, handler: login },
+    { route: logoutRoute, handler: logout },
+    { route: getAuthSessionRoute, handler: getAuthSession },
     { route: createUserRoute, handler: createUser },
     { route: listUsersRoute, handler: listUsers },
     { route: getUserRoute, handler: getUser },
