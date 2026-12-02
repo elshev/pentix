@@ -22,6 +22,11 @@ interface RightPanelProps {
   readonly currentRow: HighScoreRow | undefined
   readonly showAiScores: boolean
   readonly onShowAiScoresChange: (next: boolean) => void
+  /** Opens the game high scores of one stored row. */
+  readonly onOpenGameScores: (
+    row: HighScoreRow,
+    trigger: HTMLButtonElement,
+  ) => void
 }
 
 /**
@@ -39,6 +44,7 @@ export function RightPanel({
   currentRow,
   showAiScores,
   onShowAiScoresChange,
+  onOpenGameScores,
 }: RightPanelProps) {
   return (
     <aside className="right-panel">
@@ -84,6 +90,7 @@ export function RightPanel({
           visible={panel === 'high-scores'}
           showAiScores={showAiScores}
           onShowAiScoresChange={onShowAiScoresChange}
+          onOpenGameScores={onOpenGameScores}
         />
       </div>
     </aside>

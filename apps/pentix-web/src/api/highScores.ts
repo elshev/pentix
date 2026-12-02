@@ -2,7 +2,11 @@
  * The high-score list read: one request, the compact entry decode, and the
  * ten-row cap of the right panel.
  */
-import { decodeTimestamp, utcDateFromMillis } from '#pentix/core'
+import {
+  decodeTimestamp,
+  GAME_HIGH_SCORE_ROW_COUNT,
+  utcDateFromMillis,
+} from '#pentix/core'
 
 import type { HighScoreListType } from './endpoint.ts'
 
@@ -129,16 +133,63 @@ export function latestHumanSessionId(
   return latest?.sessionId
 }
 
+/** One game high-score read as the dialog uses it. */
+export interface GameHighScoreAnswer {
+  readonly gameId: string
+  readonly rows: readonly HighScoreRow[]
+}
+
+/** Reads one 200 body, and rejects every other status with the read name. */
+async function readHighScoreBody(
+  fetchImpl: HighScoreFetch,
+  endpoint: string,
+  readName: string,
+): Promise<unknown> {
+  const response = await fetchImpl(endpoint)
+  if (response.status !== 200) {
+    throw new Error(`${readName} answered status ${response.status}.`)
+  }
+
+  return response.json()
+}
+
+/**
+ * Reads one game's high scores and answers its rows with the game identity. A
+ * bad status, an absent `gameId`, or more than `GAME_HIGH_SCORE_ROW_COUNT`
+ * entries rejects.
+ */
+export async function fetchGameHighScores(
+  fetchImpl: HighScoreFetch,
+  endpoint: string,
+  type: HighScoreListType,
+): Promise<GameHighScoreAnswer> {
+  const body = await readHighScoreBody(
+    fetchImpl,
+    endpoint,
+    'Game high score read',
+  )
+  const rows = decodeHighScoreList(body, type)
+  if (rows.length > GAME_HIGH_SCORE_ROW_COUNT) {
+    throw new Error(
+      `Game high score read holds ${rows.length} rows, above the ${GAME_HIGH_SCORE_ROW_COUNT} row cap.`,
+    )
+  }
+
+  const { gameId } = body as { readonly gameId?: unknown }
+  if (typeof gameId !== 'string' || gameId.length === 0) {
+    throw new Error('Game high score read holds no game id.')
+  }
+
+  return Object.freeze({ gameId, rows })
+}
+
 /** Reads the list once and answers its rows. A bad status rejects. */
 export async function fetchHighScores(
   fetchImpl: HighScoreFetch,
   endpoint: string,
   type: HighScoreListType,
 ): Promise<readonly HighScoreRow[]> {
-  const response = await fetchImpl(endpoint)
-  if (response.status !== 200) {
-    throw new Error(`High score read answered status ${response.status}.`)
-  }
+  const body = await readHighScoreBody(fetchImpl, endpoint, 'High score read')
 
-  return decodeHighScoreList(await response.json(), type)
+  return decodeHighScoreList(body, type)
 }

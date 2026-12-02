@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { PIECE_CATALOG, demoEngineRegistry, delphi5DemoEngine, encodeTimestamp, formatUtcDateInZone, getPieceDefinitionById } from '#pentix/core'
+import { PIECE_CATALOG, demoEngineRegistry, delphi5DemoEngine, encodeTimestamp, formatUtcDateInZone, getPieceDefinitionById, GAME_HIGH_SCORE_ROW_COUNT } from '#pentix/core'
 
 import { buildRenderGrid, getActiveCells } from '../apps/pentix-web/src/engine/projection.ts'
 import {
@@ -41,6 +41,7 @@ import {
   authRegisterEndpoint,
   authSessionEndpoint,
   configuredServerOrigin,
+  gameHighScoreEndpoint,
   highScoreEndpoint,
   sessionImportEndpoint,
 } from '../apps/pentix-web/src/api/endpoint.ts'
@@ -67,10 +68,20 @@ import {
 } from '../apps/pentix-web/src/auth/authForm.ts'
 import {
   decodeHighScoreList,
+  fetchGameHighScores,
   fetchHighScores,
   latestHumanSessionId,
 } from '../apps/pentix-web/src/api/highScores.ts'
-import { withCurrentPlayerRow, showsCurrentPlayerRow } from '../apps/pentix-web/src/games/pentix/highScoreRows.ts'
+import {
+  scoreRowClassName,
+  scoreRowName,
+  withCurrentPlayerRow,
+  showsCurrentPlayerRow,
+} from '../apps/pentix-web/src/games/pentix/highScoreRows.ts'
+import {
+  beginLoading,
+  loadingSnapshot,
+} from '../apps/pentix-web/src/loading/loadingStore.ts'
 import {
   configuredSentryDsn,
   configuredSentryEnvironment,
@@ -1493,7 +1504,7 @@ test('a finished demo board keeps its final board and ignores steps', () => {
   assert.equal(stepped.demoBoards[0].session.status, 'game-over')
 })
 
-test('demo-board steps run through the engine at the board�s own level', () => {
+test('demo-board steps run through the engine at the board�s own level', () => {
   const deps = createDeps([0, 1])
   const reducer = createGameReducer(deps)
   const playing = createInitialState(deps, 'playing', settings({ startingLevel: 4 }))
@@ -2972,6 +2983,170 @@ test('a malformed body fails the read', async () => {
       ),
     /no scores array/,
   )
+})
+
+test('the game endpoint names the session and the table set', () => {
+  assert.equal(
+    gameHighScoreEndpoint('http://127.0.0.1:3100', 'session-1', 'human'),
+    'http://127.0.0.1:3100/v1/high-scores/session-1/game?type=human',
+  )
+  assert.equal(
+    gameHighScoreEndpoint('', 'a b', 'both'),
+    '/v1/high-scores/a%20b/game?type=both',
+  )
+})
+
+test('a good game read answers its game and rows', async () => {
+  const read = await fetchGameHighScores(
+    async () =>
+      highScoreResponse(200, {
+        gameId: 'game-1',
+        type: 'human',
+        scores: [highScoreWireEntry()],
+      }),
+    '/v1/high-scores/session-1/game?type=human',
+    'human',
+  )
+
+  assert.equal(read.gameId, 'game-1')
+  assert.equal(read.rows.length, 1)
+  assert.equal(read.rows[0].score, 1200)
+})
+
+test('a game read of another table set fails', async () => {
+  await assert.rejects(
+    () =>
+      fetchGameHighScores(
+        async () =>
+          highScoreResponse(200, {
+            gameId: 'game-1',
+            type: 'both',
+            scores: [],
+          }),
+        '/v1/high-scores/session-1/game?type=human',
+        'human',
+      ),
+    /is not human/,
+  )
+})
+
+test('a game read without a game id fails', async () => {
+  await assert.rejects(
+    () =>
+      fetchGameHighScores(
+        async () => highScoreResponse(200, { type: 'human', scores: [] }),
+        '/v1/high-scores/session-1/game?type=human',
+        'human',
+      ),
+    /no game id/,
+  )
+})
+
+test('a game read above the row cap fails', async () => {
+  const scores = Array.from(
+    { length: GAME_HIGH_SCORE_ROW_COUNT + 1 },
+    (_, index) => highScoreWireEntry({ sessionId: `session-${index}` }),
+  )
+
+  await assert.rejects(
+    () =>
+      fetchGameHighScores(
+        async () => highScoreResponse(200, { gameId: 'g', type: 'human', scores }),
+        '/v1/high-scores/session-1/game?type=human',
+        'human',
+      ),
+    /above the 20 row cap/,
+  )
+})
+
+test('a bad game read status fails', async () => {
+  await assert.rejects(
+    () =>
+      fetchGameHighScores(
+        async () => highScoreResponse(404, { message: 'missing' }),
+        '/v1/high-scores/session-1/game?type=human',
+        'human',
+      ),
+    /status 404/,
+  )
+})
+
+test('one bad game entry fails the whole read', async () => {
+  await assert.rejects(
+    () =>
+      fetchGameHighScores(
+        async () =>
+          highScoreResponse(200, {
+            gameId: 'g',
+            type: 'human',
+            scores: [highScoreWireEntry().slice(0, 4)],
+          }),
+        '/v1/high-scores/session-1/game?type=human',
+        'human',
+      ),
+    /five positions/,
+  )
+})
+
+test('the row class keeps the origin and the latest marker', () => {
+  assert.equal(
+    scoreRowClassName(highScoreRow({ type: 'human' }), false, false),
+    'scores__row--human',
+  )
+  assert.equal(
+    scoreRowClassName(highScoreRow({ type: 'ai' }), false, false),
+    'scores__row--ai',
+  )
+  assert.equal(
+    scoreRowClassName(highScoreRow({ type: 'human' }), false, true),
+    'scores__row--human scores__row--latest',
+  )
+  assert.equal(
+    scoreRowClassName(highScoreRow({ type: 'ai' }), true, true),
+    'scores__row--current',
+  )
+})
+
+test('the row name carries the AI prefix and the player suffix', () => {
+  assert.equal(scoreRowName(highScoreRow({ type: 'human' }), false), 'Ada')
+  assert.equal(scoreRowName(highScoreRow({ type: 'ai' }), false), 'AI: Ada')
+  assert.equal(scoreRowName(highScoreRow({ type: 'human' }), true), 'Ada (you)')
+})
+
+test('one load shows its message and the last stop hides it', () => {
+  const stop = beginLoading('Loading game high scores…')
+
+  assert.deepEqual(loadingSnapshot(), {
+    isLoading: true,
+    message: 'Loading game high scores…',
+  })
+
+  stop()
+  assert.deepEqual(loadingSnapshot(), { isLoading: false, message: '' })
+})
+
+test('nested loads keep the first message', () => {
+  const first = beginLoading('Loading game high scores…')
+  const second = beginLoading('Loading high scores…')
+
+  assert.deepEqual(loadingSnapshot(), {
+    isLoading: true,
+    message: 'Loading game high scores…',
+  })
+
+  first()
+  assert.equal(loadingSnapshot().isLoading, true)
+  second()
+  assert.equal(loadingSnapshot().isLoading, false)
+})
+
+test('a repeated stop changes nothing', () => {
+  const stop = beginLoading('Loading game high scores…')
+
+  stop()
+  stop()
+
+  assert.deepEqual(loadingSnapshot(), { isLoading: false, message: '' })
 })
 
 /** One decoded row as the table reads it. */

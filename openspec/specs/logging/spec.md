@@ -3,7 +3,6 @@
 ## Purpose
 
 Define the one `ILogger` contract that the server and the browser client share. Define the Pino server logger and its stamped files, the request and lifecycle records of `PentixServer`, and the correlation id that every record carries.
-
 ## Requirements
 ### Requirement: One logger contract serves the server and the browser client
 
@@ -176,7 +175,7 @@ A session that reaches `game-over` SHALL write one `info` record with `sessionId
 #### Scenario: A finished session writes one record
 
 - **GIVEN** a server with a memory logger
-- **WHEN** a gameplay request ends one session
+- **WHEN** an import or a next-piece request ends one session
 - **THEN** one record carries the session id, the user id, and the final score
 
 #### Scenario: A failed demo run writes one error record

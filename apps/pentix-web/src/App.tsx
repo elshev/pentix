@@ -5,6 +5,7 @@ import { AuthControls } from './auth/AuthControls.tsx'
 import { AuthDialog } from './auth/AuthDialog.tsx'
 import { useAuth, type AuthMode } from './auth/useAuth.ts'
 import { Game } from './games/pentix/Game.tsx'
+import { LoadingOverlay } from './loading/LoadingOverlay.tsx'
 
 import './App.css'
 
@@ -62,6 +63,7 @@ function App() {
           }}
         />
       )}
+      <LoadingOverlay />
     </main>
   )
 }

@@ -85,4 +85,6 @@ A standing decision outlives its change, so `docs/foundation.md` states it in pr
 | The glossary is `GLOSSARY.md` at the repository root | [GLOSSARY.md](../../GLOSSARY.md) | Accepted |
 | Ported agent skills are vendored in the repository, not installed by an upstream installer | [agent-skills.md](../agent-skills.md#update-model) | Accepted |
 
-| 2026-11-15 | [delay-after-game-over](../../openspec/changes/archive/2026-11-15-delay-after-game-over/design.md) | Game-over cooldown in reducer state (`gameOverReady`) | Superseded by [fix-demo-cycle-timing](../../openspec/changes/archive/2026-11-17-fix-demo-cycle-timing/design.md) |
+| 2026-11-15 | [delay-after-game-over](../../openspec/changes/archive/2026-11-15-delay-after-game-over/design.md) | Game-over cooldown in reducer state (`gameOverReady`). | Superseded by [fix-demo-cycle-timing](../../openspec/changes/archive/2026-11-17-fix-demo-cycle-timing/design.md) |
+| 2026-12-02 | [add-game-high-scores](../../openspec/changes/archive/2026-12-02-add-game-high-scores/design.md) | Game high-score dialog, game-scoped read with a 20-row per-user cap, app-wide loading overlay, removal of the four `/v1` piece-action endpoints. | Accepted |
+

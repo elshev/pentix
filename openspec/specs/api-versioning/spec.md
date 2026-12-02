@@ -11,10 +11,6 @@ TBD - created by archiving change add-server-api-versioning. Update Purpose afte
 - `GET /v1/games/{gameId}/replays`
 - `POST /v1/game-sessions`
 - `POST /v1/game-sessions/{id}/next-piece`
-- `POST /v1/game-sessions/{id}/move`
-- `POST /v1/game-sessions/{id}/rotate`
-- `POST /v1/game-sessions/{id}/tick`
-- `POST /v1/game-sessions/{id}/drop`
 - `POST /v1/session-imports`
 - `POST /v1/users`
 - `GET /v1/users`
@@ -23,6 +19,7 @@ TBD - created by archiving change add-server-api-versioning. Update Purpose afte
 - `GET /v1/demo-runs/{id}`
 - `GET /v1/high-scores`
 - `GET /v1/high-scores/{sessionId}`
+- `GET /v1/high-scores/{sessionId}/game`
 - `POST /v1/client-logs`
 
 One exported constant SHALL hold the prefix. Every route config SHALL build its path from that constant, and no route config SHALL repeat the prefix as a literal. The version SHALL appear only in the path. The server SHALL NOT read a version from a request header or a query parameter. It SHALL NOT add a version field to a response body or to a response `Content-Type`.
@@ -43,14 +40,6 @@ The two documentation endpoints `GET /docs` and `GET /openapi.json` SHALL stay o
 - **THEN** every API path starts with `/v1`
 - **AND** no API path repeats the prefix
 - **AND** no documentation path starts with the prefix
-
-#### Scenario: The version lives only in the path
-
-- **GIVEN** a valid request to a versioned endpoint
-- **WHEN** a reviewer inspects the request and the response
-- **THEN** no request header selects the version
-- **AND** no query parameter selects the version
-- **AND** the response body and `Content-Type` carry no version marker
 
 ### Requirement: An unprefixed or unknown-version path is not found
 
@@ -97,6 +86,8 @@ A breaking contract change SHALL ship under a new major path prefix. A breaking 
 
 An additive change SHALL stay inside `/v1`. Such a change is a new endpoint, a new optional request field, or a new response field. A handler SHALL NOT branch on the version prefix.
 
+One exception covers an unused operation. A removed endpoint MAY stay inside `/v1` when three facts hold. No client in this repository calls it, the change proposal names every removed operation, and the archive adds one decision row to `docs/decisions/README.md`. The README SHALL name the removed operations. Every other breaking change SHALL use a new major prefix.
+
 #### Scenario: A breaking change moves to a new prefix
 
 - **GIVEN** a planned change that removes a documented response field
@@ -109,4 +100,19 @@ An additive change SHALL stay inside `/v1`. Such a change is a new endpoint, a n
 - **GIVEN** a planned new optional request field
 - **WHEN** the change ships
 - **THEN** the existing `/v1` paths accept the request with and without the field
+
+#### Scenario: An unused operation leaves `/v1`
+
+- **GIVEN** four gameplay action endpoints that no repository client calls
+- **WHEN** the removal ships
+- **THEN** each removed path answers `404`
+- **AND** the proposal, the README, and one decision row name the four operations
+- **AND** every remaining `/v1` path keeps its request and response shapes
+
+#### Scenario: A used operation cannot vanish
+
+- **GIVEN** a planned removal of an operation that a repository client calls
+- **WHEN** a developer reviews the removal
+- **THEN** it does not ship inside `/v1`
+- **AND** it needs a new major prefix
 

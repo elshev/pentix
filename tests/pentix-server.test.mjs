@@ -15,6 +15,7 @@ import {
   DemoRunGameStandingSchema,
   DemoRunSnapshotSchema,
   ErrorResponseSchema,
+  GameHighScoreListSchema,
   GameReplaySchema,
   HighScoreDetailSchema,
   HighScoreListSchema,
@@ -32,6 +33,7 @@ import {
 import { DEFAULT_BEST_SESSION_COUNT } from '../apps/pentix-server/dist/best-sessions.js'
 import { buildGameReplay } from '../apps/pentix-server/dist/game-replays.js'
 import { buildHighScoreDetail } from '../apps/pentix-server/dist/high-score-details.js'
+import { buildGameHighScores } from '../apps/pentix-server/dist/game-high-scores.js'
 import { createInMemoryStorage } from '../apps/pentix-server/dist/storage/memory.js'
 import {
   compareHighScoreEntries,
@@ -86,6 +88,9 @@ import {
   encodeTimestamp,
   DEFAULT_DEMO_STARTING_LEVEL,
   demoEngineRegistry,
+  GAME_HIGH_SCORE_ROW_COUNT,
+  gameSessionEngine,
+  getPieceDefinition,
   PIECE_CATALOG,
   playDemoSession,
   replayPentixGameSession,
@@ -803,68 +808,7 @@ test('PentixServer returns valid IPv6 URLs', async (t) => {
   }
 })
 
-test('POST /game-sessions/{id}/move shifts the active piece', async () => {
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { selectPieceId: () => 3 },
-  })
-
-  try {
-    const user = await createTestUser(handle)
-    const session = await (
-      await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
-    ).json()
-
-    const response = await post(handle.url, apiPath(`/game-sessions/${session.id}/move`), {
-      direction: 'right',
-    })
-    const moved = await response.json()
-
-    assert.equal(response.status, 200)
-    assert.equal(moved.id, session.id)
-    assertCompactBoard(moved)
-    assert.equal(
-      moved.activePiece.origin.column,
-      session.activePiece.origin.column + 1,
-    )
-    assert.equal(moved.statistics.actions.moves, 1)
-    assert.equal(moved.nextPieceIndex, session.nextPieceIndex)
-  } finally {
-    await handle.close()
-  }
-})
-
-test('POST /game-sessions/{id}/rotate rotates a full-rotation piece', async () => {
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { selectPieceId: () => 3 },
-  })
-
-  try {
-    const user = await createTestUser(handle)
-    const session = await (
-      await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
-    ).json()
-    assert.equal(session.activePiece.key, '3Corner')
-
-    const response = await post(
-      handle.url,
-      apiPath(`/game-sessions/${session.id}/rotate`),
-      { direction: 'clockwise' },
-    )
-    const rotated = await response.json()
-
-    assert.equal(response.status, 200)
-    assert.equal(rotated.activePiece.angle, 270)
-    assert.equal(rotated.statistics.actions.rotates, 1)
-  } finally {
-    await handle.close()
-  }
-})
-
-test('POST /game-sessions/{id}/tick moves the piece down', async () => {
+test('the removed gameplay action paths answer 404', async () => {
   const handle = await startTestServer()
 
   try {
@@ -873,86 +817,14 @@ test('POST /game-sessions/{id}/tick moves the piece down', async () => {
       await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
     ).json()
 
-    const response = await post(handle.url, apiPath(`/game-sessions/${session.id}/tick`))
-    const ticked = await response.json()
-
-    assert.equal(response.status, 200)
-    assert.equal(ticked.activePiece.origin.row, session.activePiece.origin.row + 1)
-    assert.deepEqual(ticked.statistics.actions, session.statistics.actions)
-  } finally {
-    await handle.close()
-  }
-})
-
-test('POST /game-sessions/{id}/drop defers locking until the next tick', async () => {
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { selectPieceId: () => 3 },
-  })
-
-  try {
-    const user = await createTestUser(handle)
-    const session = await (
-      await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
-    ).json()
-
-    const dropResponse = await post(handle.url, apiPath(`/game-sessions/${session.id}/drop`))
-    const dropped = await dropResponse.json()
-
-    assert.equal(dropResponse.status, 200)
-    assert.equal(dropped.status, 'active')
-    assert.equal(dropped.activePiece.origin.row, 21)
-    assertCompactBoard(dropped)
-    assert.equal(occupiedCells(dropped).length, 0)
-    assert.ok(dropped.statistics.score > 0)
-    assert.equal(dropped.statistics.actions.drops, 1)
-
-    const tickResponse = await post(handle.url, apiPath(`/game-sessions/${session.id}/tick`))
-    const settled = await tickResponse.json()
-
-    assert.equal(tickResponse.status, 200)
-    assert.equal(settled.status, 'active')
-    assert.equal(settled.statistics.blocks, 1)
-    assert.equal(settled.statistics.pieceCounts[session.activePiece.key], 1)
-    const settledCells = occupiedCells(settled)
-    assert.ok(settledCells.length > 0)
-    assert.ok(
-      settledCells.every(
-        (cell) => cell.isOccupied && cell.pieceKey === session.activePiece.key,
-      ),
-    )
-  } finally {
-    await handle.close()
-  }
-})
-
-test('gameplay endpoints validate direction and unknown sessions', async () => {
-  const handle = await startTestServer()
-
-  try {
-    const user = await createTestUser(handle)
-    const session = await (
-      await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
-    ).json()
-
-    const badMove = await post(handle.url, apiPath(`/game-sessions/${session.id}/move`), {
-      direction: 'up',
-    })
-    assert.equal(badMove.status, 400)
-
-    const missingDirection = await post(
-      handle.url,
-      apiPath(`/game-sessions/${session.id}/rotate`),
-      {},
-    )
-    assert.equal(missingDirection.status, 400)
-
-    const unknownTick = await post(
-      handle.url,
-      apiPath(`/game-sessions/${UNKNOWN_UUID_V7}/tick`),
-    )
-    assert.equal(unknownTick.status, 404)
+    for (const action of ['move', 'rotate', 'tick', 'drop']) {
+      const response = await post(
+        handle.url,
+        apiPath(`/game-sessions/${session.id}/${action}`),
+        { direction: 'right' },
+      )
+      assert.equal(response.status, 404)
+    }
   } finally {
     await handle.close()
   }
@@ -1145,19 +1017,11 @@ test('a created user, game, and session survive a server restart with SQLite sto
 
   let user
   let session
-  let moved
   try {
     user = await createTestUser(first, 'Grace')
     session = await (
       await post(first.url, apiPath('/game-sessions'), { userId: user.id })
     ).json()
-
-    moved = await (
-      await post(first.url, apiPath(`/game-sessions/${session.id}/move`), {
-        direction: 'right',
-      })
-    ).json()
-    assert.equal(moved.activePiece.origin.column, session.activePiece.origin.column + 1)
   } finally {
     await first.close()
     storage.close()
@@ -1182,16 +1046,17 @@ test('a created user, game, and session survive a server restart with SQLite sto
     const userResponse = await fetch(apiUrl(second.url, `/users/${user.id}`))
     assert.deepEqual(await userResponse.json(), user)
 
-    // The recorded move is recovered by replaying the action log after restart.
-    const movedAgain = await (
-      await post(second.url, apiPath(`/game-sessions/${session.id}/move`), {
-        direction: 'right',
-      })
-    ).json()
-    assert.equal(
-      movedAgain.activePiece.origin.column,
-      moved.activePiece.origin.column + 1,
+    const storedLog = (await reopenedStorage.sessions.load()).sessions.find(
+      (entry) => entry.sessionId === session.id,
     )
+    assert.ok(storedLog)
+    assert.equal(storedLog.gameId, session.gameId)
+    assert.equal(storedLog.userId, user.id)
+    const storedGame = (await reopenedStorage.games.load()).games.find(
+      (entry) => entry.id === session.gameId,
+    )
+    assert.ok(storedGame)
+    assert.equal(storedGame.id, session.gameId)
   } finally {
     await second.close()
     reopenedStorage.close()
@@ -3048,7 +2913,7 @@ test('GET /openapi.json serves the documented API', async () => {
     assert.deepEqual(apiDocument.servers, [
       { url: handle.url, description: 'This server' },
     ])
-    assert.equal(Object.keys(apiDocument.paths).length, 20)
+    assert.equal(Object.keys(apiDocument.paths).length, 17)
 
     for (const path of Object.keys(apiDocument.paths)) {
       assert.ok(
@@ -3112,6 +2977,36 @@ test('the document matches the registered routes', async () => {
 
     const listOperation = apiDocument.paths[`${API_BASE_PATH}/high-scores`].get
     assert.deepEqual(listOperation.tags, ['High scores'])
+
+    const gameOperation =
+      apiDocument.paths[`${API_BASE_PATH}/high-scores/{sessionId}/game`].get
+    assert.deepEqual(gameOperation.tags, ['High scores'])
+    const gameParameters = gameOperation.parameters.map(
+      (parameter) => `${parameter.in}:${parameter.name}`,
+    )
+    assert.ok(gameParameters.includes('path:sessionId'))
+    assert.ok(gameParameters.includes('query:type'))
+    const gameTypeParameter = gameOperation.parameters.find(
+      (parameter) => parameter.in === 'query' && parameter.name === 'type',
+    )
+    assert.equal(gameTypeParameter.required, true)
+    assert.deepEqual(gameTypeParameter.schema.enum, ['ai', 'both', 'human'])
+    for (const status of ['200', '400', '404']) {
+      assert.ok(gameOperation.responses[status])
+    }
+    const gameBodySchema = resolveSchema(
+      apiDocument,
+      gameOperation.responses['200'].content['application/json'].schema,
+    )
+    assert.deepEqual(
+      Object.keys(gameBodySchema.properties).sort(),
+      ['gameId', 'scores', 'type'],
+    )
+    assert.equal(
+      gameBodySchema.properties.scores.items.$ref,
+      '#/components/schemas/HighScoreEntry',
+    )
+
     const entrySchema = resolveSchema(
       apiDocument,
       listOperation.responses['200'].content['application/json'].schema,
@@ -3131,6 +3026,7 @@ test('the document matches the registered routes', async () => {
       'HighScoreDetail',
       'HighScoreDetailStatistics',
       'HighScoreSessionSummary',
+      'GameHighScoreList',
       'GameReplay',
       'GameReplayGame',
       'GameReplaySession',
@@ -3241,7 +3137,7 @@ test('every route config has exactly one handler', () => {
 
 test('every route key carries the /v1 prefix', () => {
   const keys = listPentixRouteKeys()
-  assert.equal(keys.length, 21)
+  assert.equal(keys.length, 18)
 
   for (const key of keys) {
     const path = key.split(' ')[1]
@@ -4386,25 +4282,48 @@ test('a non-empty high-score table is not rewritten at startup', async () => {
 })
 
 
-/** Plays one human 1Line session until no new piece can appear. */
-async function playHumanSessionToGameOver(handle, userId) {
-  const session = await (
-    await post(handle.url, apiPath('/game-sessions'), { userId })
-  ).json()
-  let latest = session
+/**
+ * Plays one local 1Line session to game-over and answers a valid import body.
+ * The server records no HTTP action log, so a finished human log comes from the
+ * same local play that the browser records.
+ */
+function buildFinishedImportBody() {
+  let game = createPentixGame({ id: uuidv7(), selectPieceId: () => 0 })
+  let session = createPentixGameSession({
+    id: uuidv7(),
+    userId: uuidv7(),
+    game,
+  })
+  const entries = []
 
-  for (let step = 0; step < 400 && latest.status !== 'game-over'; step += 1) {
-    await post(handle.url, apiPath(`/game-sessions/${latest.id}/drop`))
-    const response = await post(
-      handle.url,
-      apiPath(`/game-sessions/${latest.id}/tick`),
-    )
-    assert.equal(response.status, 200)
-    latest = await response.json()
+  const record = (code) => {
+    const pieceId = getPieceDefinition(session.activePiece.key).id
+    const last = entries.at(-1)
+    if (last === undefined || entries.length <= session.nextPieceIndex - 1) {
+      entries.push({ pieceId, actions: code })
+    } else {
+      last.actions += code
+    }
   }
 
-  assert.equal(latest.status, 'game-over')
-  return latest
+  for (let step = 0; step < 400 && session.status !== 'game-over'; step += 1) {
+    record('H')
+    const dropped = gameSessionEngine.drop(session, game, () => 0)
+    game = dropped.game
+    session = dropped.session
+
+    record('T')
+    const ticked = gameSessionEngine.tick(session, game, () => 0)
+    game = ticked.game
+    session = ticked.session
+  }
+
+  assert.equal(session.status, 'game-over')
+  return {
+    openingLevel: 1,
+    pieceIds: [...game.pieceIds],
+    pieces: entries.map((entry) => entry.actions),
+  }
 }
 
 test('a finished human session enters the human high-score table', async () => {
@@ -4421,8 +4340,15 @@ test('a finished human session enters the human high-score table', async () => {
   })
 
   try {
-    const user = await createTestUser(handle, 'Ada')
-    const finished = await playHumanSessionToGameOver(handle, user.id)
+    const account = await registerTestAccount(handle, 'Ada')
+    const response = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      buildFinishedImportBody(),
+      account.token,
+    )
+    assert.equal(response.status, 201)
+    const finished = SessionImportSchema.parse(await response.json())
 
     const { status, body } = await getJson(
       handle.url,
@@ -4434,9 +4360,9 @@ test('a finished human session enters the human high-score table', async () => {
     const parsed = HighScoreListSchema.parse(body)
     assert.deepEqual(parsed.scores, [
       [
-        finished.id,
+        finished.sessionId,
         'Ada',
-        finished.statistics.score,
+        finished.score,
         encodeTimestamp(Date.parse(clock.toISOString())),
         'human',
       ],
@@ -4446,14 +4372,14 @@ test('a finished human session enters the human high-score table', async () => {
       (
         await getJson(
           handle.url,
-          apiPath(`/high-scores/${finished.id}`),
+          apiPath(`/high-scores/${finished.sessionId}`),
         )
       ).body,
     )
     assert.equal('pieceCounts' in detail.statistics, false)
     assert.equal(detail.bestSessions.length, 1)
     const human = detail.bestSessions[0]
-    assert.equal(human.sessionId, finished.id)
+    assert.equal(human.sessionId, finished.sessionId)
     assert.equal(human.type, 'human')
     assert.equal('level' in human, false)
     assert.equal('seedColumn' in human, false)
@@ -4471,10 +4397,10 @@ test('a finished human session enters the human high-score table', async () => {
     assert.equal(replay.bestSessions.length, 1)
     const humanReplay = replay.bestSessions[0]
     assert.equal(humanReplay.type, 'human')
-    assert.equal('level' in humanReplay, false)
+    assert.equal(humanReplay.level, 1)
     assert.equal('seedColumn' in humanReplay, false)
     const storedLog = (await storage.sessions.load()).sessions.find(
-      (log) => log.sessionId === finished.id,
+      (log) => log.sessionId === finished.sessionId,
     )
     assert.ok(storedLog)
     assert.deepEqual(
@@ -4496,7 +4422,6 @@ test('an unfinished human session stays out of the high-score table', async () =
     const session = await (
       await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
     ).json()
-    await post(handle.url, apiPath(`/game-sessions/${session.id}/drop`))
 
     const { status, body } = await getJson(
       handle.url,
@@ -4667,18 +4592,7 @@ test('an imported finished session enters the human table', async () => {
 
   try {
     const account = await registerTestAccount(handle, 'Ada')
-    const finished = await playHumanSessionToGameOver(handle, account.user.id)
-    const storedLog = (await storage.sessions.load()).sessions.find(
-      (entry) => entry.sessionId === finished.id,
-    )
-    const storedGame = (await storage.games.load()).games.find(
-      (entry) => entry.id === storedLog.gameId,
-    )
-    const body = {
-      openingLevel: 1,
-      pieceIds: [...storedGame.pieceIds],
-      pieces: storedLog.pieces.map((piece) => piece.actions),
-    }
+    const body = buildFinishedImportBody()
 
     const response = await postAs(
       handle.url,
@@ -4689,9 +4603,7 @@ test('an imported finished session enters the human table', async () => {
     assert.equal(response.status, 201)
     const imported = SessionImportSchema.parse(await response.json())
     assertUuidV7(imported.sessionId)
-    assert.equal(imported.score, finished.statistics.score)
-    assert.equal(imported.clearedLines, finished.statistics.clearedLines)
-    assert.equal(imported.blocks, finished.statistics.blocks)
+    assert.ok(imported.score > 0)
 
     const table = HighScoreListSchema.parse(
       (await getJson(handle.url, apiPath('/high-scores?type=human'))).body,
@@ -4722,18 +4634,7 @@ test('a repeated import stores a second session', async () => {
 
   try {
     const account = await registerTestAccount(handle, 'Ada')
-    const finished = await playHumanSessionToGameOver(handle, account.user.id)
-    const storedLog = (await storage.sessions.load()).sessions.find(
-      (entry) => entry.sessionId === finished.id,
-    )
-    const storedGame = (await storage.games.load()).games.find(
-      (entry) => entry.id === storedLog.gameId,
-    )
-    const body = {
-      openingLevel: 1,
-      pieceIds: [...storedGame.pieceIds],
-      pieces: storedLog.pieces.map((piece) => piece.actions),
-    }
+    const body = buildFinishedImportBody()
 
     const first = SessionImportSchema.parse(
       await (
@@ -4768,18 +4669,7 @@ test('an import refuses a bad body', async () => {
 
   try {
     const account = await registerTestAccount(handle, 'Ada')
-    const finished = await playHumanSessionToGameOver(handle, account.user.id)
-    const storedLog = (await storage.sessions.load()).sessions.find(
-      (entry) => entry.sessionId === finished.id,
-    )
-    const storedGame = (await storage.games.load()).games.find(
-      (entry) => entry.id === storedLog.gameId,
-    )
-    const body = {
-      openingLevel: 1,
-      pieceIds: [...storedGame.pieceIds],
-      pieces: storedLog.pieces.map((piece) => piece.actions),
-    }
+    const body = buildFinishedImportBody()
 
     const badAction = await postAs(
       handle.url,
@@ -4842,15 +4732,7 @@ test('an import refuses a session that is still active', async () => {
 
   try {
     const account = await registerTestAccount(handle, 'Bob')
-    const session = await (
-      await post(handle.url, apiPath('/game-sessions'), {
-        userId: account.user.id,
-      })
-    ).json()
-    await post(handle.url, apiPath(`/game-sessions/${session.id}/drop`))
-    const game = (await storage.games.load()).games.find(
-      (entry) => entry.id === session.gameId,
-    )
+    const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 0 })
 
     const response = await postAs(
       handle.url,
@@ -4870,7 +4752,7 @@ test('an import refuses a session that is still active', async () => {
     const sessionIds = (await storage.sessions.load()).sessions.map(
       (entry) => entry.sessionId,
     )
-    assert.equal(sessionIds.length, 1)
+    assert.equal(sessionIds.length, 0)
   } finally {
     await handle.close()
     storage.close()
@@ -4900,13 +4782,7 @@ test('a failed import write answers 500 and stores no row', async () => {
 
   try {
     const account = await registerTestAccount(handle, 'Ada')
-    const finished = await playHumanSessionToGameOver(handle, account.user.id)
-    const storedLog = (await base.sessions.load()).sessions.find(
-      (entry) => entry.sessionId === finished.id,
-    )
-    const storedGame = (await base.games.load()).games.find(
-      (entry) => entry.id === storedLog.gameId,
-    )
+    const body = buildFinishedImportBody()
 
     rejectWrites = true
     const rowCountBefore = (
@@ -4917,11 +4793,7 @@ test('a failed import write answers 500 and stores no row', async () => {
     const response = await postAs(
       handle.url,
       apiPath('/session-imports'),
-      {
-        openingLevel: 1,
-        pieceIds: [...storedGame.pieceIds],
-        pieces: storedLog.pieces.map((piece) => piece.actions),
-      },
+      body,
       account.token,
     )
     assert.equal(response.status, 500)
@@ -4936,9 +4808,10 @@ test('a failed import write answers 500 and stores no row', async () => {
   }
 })
 
-test('a high-score read and a replay read change no stored row', async () => {
+test('the score reads change no stored row', async () => {
   const base = createInMemoryStorage()
   const writes = { create: 0, save: 0, submit: 0, replace: 0 }
+  let repositoryReadCount = 0
   const storage = {
     users: {
       ...base.users,
@@ -4975,6 +4848,10 @@ test('a high-score read and a replay read change no stored row', async () => {
     },
     highScores: {
       ...base.highScores,
+      load: async () => {
+        repositoryReadCount += 1
+        return base.highScores.load()
+      },
       submit: async (entry, tableLimit) => {
         writes.submit += 1
         return base.highScores.submit(entry, tableLimit)
@@ -5019,6 +4896,7 @@ test('a high-score read and a replay read change no stored row', async () => {
     for (const key of Object.keys(writes)) {
       writes[key] = 0
     }
+    repositoryReadCount = 0
 
     for (const type of ['ai', 'human']) {
       const { status } = await getJson(
@@ -5033,6 +4911,13 @@ test('a high-score read and a replay read change no stored row', async () => {
     )
     assert.equal(detail.status, 200)
 
+    const game = await getJson(
+      handle.url,
+      apiPath(`/high-scores/${row[0]}/game?type=ai`),
+    )
+    assert.equal(game.status, 200)
+    assert.equal(game.body.scores.length, 1)
+
     const replay = await getJson(
       handle.url,
       apiPath(`/games/${detail.body.gameId}/replays`),
@@ -5041,6 +4926,7 @@ test('a high-score read and a replay read change no stored row', async () => {
     assert.ok(replay.body.bestSessions.length > 0)
 
     assert.deepEqual(writes, { create: 0, save: 0, submit: 0, replace: 0 })
+    assert.equal(repositoryReadCount, 0)
     assert.equal(await snapshot(), before)
   } finally {
     await handle.close()
@@ -5077,38 +4963,18 @@ test('a high-score write failure fails the request and keeps the log', async () 
   })
 
   try {
-    const user = await createTestUser(handle, 'Ada')
-    const session = await (
-      await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
-    ).json()
+    const account = await registerTestAccount(handle, 'Ada')
+    const response = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      buildFinishedImportBody(),
+      account.token,
+    )
 
-    let failed = false
-    for (let step = 0; step < 400 && !failed; step += 1) {
-      const dropResponse = await post(
-        handle.url,
-        apiPath(`/game-sessions/${session.id}/drop`),
-      )
-      const dropBody = await dropResponse.json()
-      if (dropResponse.status === 500) {
-        assert.deepEqual(dropBody, { message: 'Internal server error.' })
-        failed = true
-        break
-      }
-
-      const tickResponse = await post(
-        handle.url,
-        apiPath(`/game-sessions/${session.id}/tick`),
-      )
-      const tickBody = await tickResponse.json()
-      if (tickResponse.status === 500) {
-        assert.deepEqual(tickBody, { message: 'Internal server error.' })
-        failed = true
-        break
-      }
-      assert.notEqual(tickBody.status, 'game-over')
-    }
-
-    assert.equal(failed, true)
+    assert.equal(response.status, 500)
+    assert.deepEqual(await response.json(), {
+      message: 'Internal server error.',
+    })
     assert.equal((await storage.sessions.load()).sessions.length, 1)
   } finally {
     await handle.close()
@@ -5850,6 +5716,349 @@ test('the game replay rejects a bad id or count', async () => {
 
 
 
+/** A fake lifecycle over finished-session records, for the game read tests. */
+function fakeGameLifecycle(records, games) {
+  const byId = new Map(records.map((record) => [record.session.id, record]))
+  return {
+    getReplayedSession: (sessionId) => byId.get(sessionId)?.session,
+    getSessionLog: (sessionId) => byId.get(sessionId)?.log,
+    getGame: (gameId) => games.find((game) => game.id === gameId),
+    listGameSessions: (gameId) =>
+      records
+        .filter((record) => record.session.gameId === gameId)
+        .map(({ session, log, user }) => ({
+          session,
+          log,
+          ...(user === undefined ? {} : { user }),
+        })),
+  }
+}
+
+/** Stores the high-score row that dates one finished-session record. */
+async function submitFinishedRecord(storage, record) {
+  await storage.highScores.submit(
+    {
+      sessionId: record.session.id,
+      userId: record.session.userId,
+      name: record.user?.name ?? record.session.userId,
+      type: record.user?.type ?? 'human',
+      score: record.session.statistics.score,
+      achievedAt: record.achievedAt,
+    },
+    HIGH_SCORE_TABLE_SIZE,
+  )
+}
+
+/** One finished-session record for the game read tests. */
+function finishedRecord(game, user, score, achievedAt, sessionId = uuidv7()) {
+  const userId = user?.id ?? uuidv7()
+  return {
+    session: {
+      id: sessionId,
+      userId,
+      gameId: game.id,
+      status: 'game-over',
+      statistics: {
+        score,
+        level: 1,
+        clearedLines: 0,
+        blocks: 0,
+        actions: { moves: 0, rotates: 0, drops: 0 },
+      },
+    },
+    log: {
+      sessionId,
+      userId,
+      gameId: game.id,
+      pieces: [{ pieceId: 3, actions: 'H' }],
+    },
+    ...(user === undefined ? {} : { user }),
+    achievedAt,
+  }
+}
+
+test('the game read ranks one game and keeps one row per user', async () => {
+  const gameA = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
+  const gameB = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
+  const alpha = createUser({
+    id: uuidv7(),
+    name: 'Alpha',
+    type: 'ai',
+    engineId: 'alpha',
+  })
+  const beta = createUser({
+    id: uuidv7(),
+    name: 'Beta',
+    type: 'ai',
+    engineId: 'beta',
+  })
+  const ada = createUser({ id: uuidv7(), name: 'Ada' })
+
+  const best = finishedRecord(gameA, beta, 1200, '2026-11-28T12:00:00.000Z')
+  const duplicate = finishedRecord(
+    gameA,
+    beta,
+    900,
+    '2026-11-28T13:00:00.000Z',
+  )
+  const records = [
+    best,
+    duplicate,
+    finishedRecord(gameA, alpha, 1100, '2026-11-28T11:00:00.000Z'),
+    finishedRecord(gameA, ada, 700, '2026-11-28T10:00:00.000Z'),
+    finishedRecord(gameA, undefined, 100, '2026-11-28T09:00:00.000Z'),
+    finishedRecord(gameB, alpha, 5000, '2026-11-28T08:00:00.000Z'),
+  ]
+  const storage = createInMemoryStorage()
+  for (const record of records) {
+    await submitFinishedRecord(storage, record)
+  }
+
+  const highScores = new HighScoreService(storage.highScores)
+  await highScores.load()
+  const lifecycle = fakeGameLifecycle(records, [gameA, gameB])
+
+  try {
+    const both = buildGameHighScores(
+      lifecycle,
+      highScores,
+      best.session.id,
+      'both',
+    )
+    assert.equal(both.gameId, gameA.id)
+    assert.equal(both.type, 'both')
+    assert.deepEqual(
+      both.scores.map((row) => [row.score, row.type]),
+      [
+        [1200, 'ai'],
+        [1100, 'ai'],
+        [700, 'human'],
+        [100, 'human'],
+      ],
+    )
+    assert.equal(new Set(both.scores.map((row) => row.sessionId)).size, 4)
+    const gone = both.scores.at(-1)
+    assert.equal(gone.name, records[4].session.userId)
+
+    const human = buildGameHighScores(
+      lifecycle,
+      highScores,
+      duplicate.session.id,
+      'human',
+    )
+    assert.deepEqual(
+      human.scores.map((row) => row.score),
+      [700, 100],
+    )
+
+    const ai = buildGameHighScores(
+      lifecycle,
+      highScores,
+      best.session.id,
+      'ai',
+    )
+    assert.deepEqual(
+      ai.scores.map((row) => row.score),
+      [1200, 1100],
+    )
+
+    const otherGame = buildGameHighScores(
+      lifecycle,
+      highScores,
+      records[5].session.id,
+      'both',
+    )
+    assert.deepEqual(
+      otherGame.scores.map((row) => row.score),
+      [5000],
+    )
+
+    assert.equal(
+      buildGameHighScores(lifecycle, highScores, uuidv7(), 'both'),
+      undefined,
+    )
+  } finally {
+    storage.close()
+  }
+})
+
+test('the game read caps at twenty rows after the dedupe', async () => {
+  const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
+  const records = []
+  for (let index = 0; index < 25; index += 1) {
+    const user = createUser({ id: uuidv7(), name: `User ${index}` })
+    records.push(
+      finishedRecord(
+        game,
+        user,
+        1000 - index,
+        `2026-11-28T${String(index).padStart(2, '0')}:00:00.000Z`,
+      ),
+    )
+  }
+
+  records.push(
+    finishedRecord(
+      game,
+      records[0].user,
+      999,
+      '2026-11-28T23:00:00.000Z',
+    ),
+  )
+
+  const storage = createInMemoryStorage()
+  for (const record of records) {
+    await submitFinishedRecord(storage, record)
+  }
+  const highScores = new HighScoreService(storage.highScores)
+  await highScores.load()
+  const lifecycle = fakeGameLifecycle(records, [game])
+
+  try {
+    const list = buildGameHighScores(
+      lifecycle,
+      highScores,
+      records[0].session.id,
+      'both',
+    )
+    assert.equal(GAME_HIGH_SCORE_ROW_COUNT, 20)
+    assert.equal(list.scores.length, 20)
+    assert.equal(new Set(list.scores.map((row) => row.sessionId)).size, 20)
+    assert.equal(list.scores[0].score, 1000)
+    assert.equal(list.scores.at(-1).score, 981)
+  } finally {
+    storage.close()
+  }
+})
+
+test('the game read keeps the earlier row of a tie', async () => {
+  const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
+  const user = createUser({ id: uuidv7(), name: 'Tie' })
+  const later = finishedRecord(game, user, 900, '2026-11-28T14:00:00.000Z')
+  const earlier = finishedRecord(game, user, 900, '2026-11-28T09:00:00.000Z')
+
+  const storage = createInMemoryStorage()
+  await submitFinishedRecord(storage, later)
+  await submitFinishedRecord(storage, earlier)
+  const highScores = new HighScoreService(storage.highScores)
+  await highScores.load()
+  const lifecycle = fakeGameLifecycle([later, earlier], [game])
+
+  try {
+    const list = buildGameHighScores(
+      lifecycle,
+      highScores,
+      later.session.id,
+      'both',
+    )
+    assert.equal(list.scores.length, 1)
+    assert.equal(list.scores[0].sessionId, earlier.session.id)
+    assert.equal(list.scores[0].achievedAt, '2026-11-28T09:00:00.000Z')
+  } finally {
+    storage.close()
+  }
+})
+
+test('the game read dates a session without a row by its UUIDv7 id', async () => {
+  const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
+  const user = createUser({ id: uuidv7(), name: 'Grace' })
+  const record = finishedRecord(game, user, 640, 'unused')
+
+  const storage = createInMemoryStorage()
+  const highScores = new HighScoreService(storage.highScores)
+  await highScores.load()
+  const lifecycle = fakeGameLifecycle([record], [game])
+
+  try {
+    const list = buildGameHighScores(
+      lifecycle,
+      highScores,
+      record.session.id,
+      'both',
+    )
+    assert.equal(list.scores.length, 1)
+    assert.equal(list.scores[0].sessionId, record.session.id)
+    assert.equal(
+      list.scores[0].achievedAt,
+      achievedAtFromSessionId(record.session.id),
+    )
+  } finally {
+    storage.close()
+  }
+})
+
+test('GET /v1/high-scores/{sessionId}/game answers the game list', async () => {
+  const handle = await startTestServer()
+
+  try {
+    const account = await registerTestAccount(handle, 'Ada')
+    const imported = SessionImportSchema.parse(
+      await (
+        await postAs(
+          handle.url,
+          apiPath('/session-imports'),
+          buildFinishedImportBody(),
+          account.token,
+        )
+      ).json(),
+    )
+
+    const { status, body } = await getJson(
+      handle.url,
+      apiPath(`/high-scores/${imported.sessionId}/game?type=human`),
+    )
+    assert.equal(status, 200)
+    const list = GameHighScoreListSchema.parse(body)
+    assertUuidV7(list.gameId)
+    assert.equal(list.type, 'human')
+    assert.equal(list.scores.length, 1)
+    assert.equal(list.scores[0][0], imported.sessionId)
+    assert.equal(list.scores[0][1], 'Ada')
+    assert.equal(list.scores[0][2], imported.score)
+    assert.equal(list.scores[0][4], 'human')
+
+    for (const requestPath of [
+      `/high-scores/${imported.sessionId}/game`,
+      `/high-scores/${imported.sessionId}/game?type=bot`,
+      `/high-scores/${imported.sessionId}/game?type=ai&type=human`,
+    ]) {
+      const response = await getJson(handle.url, apiPath(requestPath))
+      assert.equal(response.status, 400)
+      assert.deepEqual(response.body, {
+        message: 'High score type must be one of: ai, both, human.',
+      })
+    }
+
+    const badId = await getJson(
+      handle.url,
+      apiPath('/high-scores/not-a-uuid/game?type=human'),
+    )
+    assert.equal(badId.status, 400)
+
+    const unknown = await getJson(
+      handle.url,
+      apiPath(`/high-scores/${UNKNOWN_UUID_V7}/game?type=human`),
+    )
+    assert.equal(unknown.status, 404)
+    assert.deepEqual(unknown.body, {
+      message: `High score session ${UNKNOWN_UUID_V7} was not found.`,
+    })
+
+    const active = await (
+      await post(handle.url, apiPath('/game-sessions'), {
+        userId: account.user.id,
+      })
+    ).json()
+    const activeRead = await getJson(
+      handle.url,
+      apiPath(`/high-scores/${active.id}/game?type=human`),
+    )
+    assert.equal(activeRead.status, 404)
+  } finally {
+    await handle.close()
+  }
+})
+
 test('a stored game with no finished session answers an empty replay', async () => {
   const handle = await startTestServer()
 
@@ -6485,6 +6694,8 @@ test('a server without a client sink stays silent', async () => {
     assert.equal(response.status, 202)
   } finally {
     await handle.close()
+  }
+})
 
 test('the server echoes a valid correlation id', async () => {
   const handle = await startTestServer()
@@ -6671,9 +6882,6 @@ test('the document documents the client correlation header', async () => {
   }
 })
 
-  }
-})
-
 test('a successful request writes one info request record', async () => {
   const logger = createMemoryLogger()
   const handle = await startPentixServer({
@@ -6789,14 +6997,23 @@ test('a finished session writes one record with its score', async () => {
   })
 
   try {
-    const user = await createTestUser(handle, 'Ada')
-    const session = await playHumanSessionToGameOver(handle, user.id)
+    const account = await registerTestAccount(handle, 'Ada')
+    const imported = SessionImportSchema.parse(
+      await (
+        await postAs(
+          handle.url,
+          apiPath('/session-imports'),
+          buildFinishedImportBody(),
+          account.token,
+        )
+      ).json(),
+    )
 
     const [record] = loggedRecords(logger, 'Session finished')
     assert.ok(record, 'a finished session record')
-    assert.equal(record.context.sessionId, session.id)
-    assert.equal(record.context.userId, user.id)
-    assert.equal(record.context.score, session.statistics.score)
+    assert.equal(record.context.sessionId, imported.sessionId)
+    assert.equal(record.context.userId, account.user.id)
+    assert.equal(record.context.score, imported.score)
   } finally {
     await handle.close()
   }

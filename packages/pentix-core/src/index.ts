@@ -28,6 +28,7 @@ export {
   encodeTimestamp,
   MAX_TIMESTAMP_MILLISECONDS,
 } from './compact-values.js'
+export { GAME_HIGH_SCORE_ROW_COUNT } from './high-scores.js'
 export {
   compareUtcDates,
   formatUtcDateInZone,
