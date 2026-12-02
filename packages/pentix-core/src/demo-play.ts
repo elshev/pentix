@@ -30,10 +30,13 @@ import type { PentixGame, PieceIdSelector } from './game.js'
 import { gameSessionEngine } from './session-engine.js'
 import {
   createPentixGameSession,
+  withSessionLevel,
   type PentixGameSession,
 } from './session.js'
 import {
+  SESSION_ACTIONS,
   appendPieceCode,
+  applySessionAction,
   type PieceActionLog,
   type SessionAction,
   type SessionActionLog,
@@ -71,13 +74,7 @@ export function createDemoSession(
     userId: options.userId,
     game: options.game,
   })
-  const leveled = Object.freeze({
-    ...session,
-    statistics: Object.freeze({
-      ...session.statistics,
-      level: options.level,
-    }),
-  })
+  const leveled = withSessionLevel(session, options.level)
 
   return withSeededDemoMino(leveled, options.seedColumn)
 }
@@ -221,41 +218,6 @@ function planIfNeeded(playback: DemoPlayback): DemoPlayback {
   })
 }
 
-/** Applies one code through the shared engine and returns the settled state. */
-function applyDemoAction(
-  playback: DemoPlayback,
-  code: string,
-): {
-  readonly game: PentixGame
-  readonly session: PentixGameSession
-} {
-  const { game, session } = playback
-
-  switch (code) {
-    case DEMO_ACTION_CODES.left:
-      return { game, session: gameSessionEngine.move(session, 'left') }
-    case DEMO_ACTION_CODES.right:
-      return { game, session: gameSessionEngine.move(session, 'right') }
-    case DEMO_ACTION_CODES.clockwise:
-      return { game, session: gameSessionEngine.rotate(session, 'clockwise') }
-    case DEMO_ACTION_CODES.anticlockwise:
-      return {
-        game,
-        session: gameSessionEngine.rotate(session, 'counterclockwise'),
-      }
-    case DEMO_ACTION_CODES.hardDrop: {
-      const result = gameSessionEngine.drop(
-        session,
-        game,
-        playback.selectPieceId,
-      )
-      return { game: result.game, session: result.session }
-    }
-    default:
-      return { game, session }
-  }
-}
-
 /**
  * Applies exactly the operation named by `slot` and returns the next state.
  * A tick moves the piece down or locks it. An action replays one log code. After
@@ -270,7 +232,7 @@ export function advanceDemoPlayback(playback: DemoPlayback): DemoPlayback {
   }
 
   if (playback.slot === 'tick') {
-    const recorded = recordCode(playback, playback.session, 'T')
+    const recorded = recordCode(playback, playback.session, SESSION_ACTIONS.tick)
     const result = gameSessionEngine.tick(
       playback.session,
       playback.game,
@@ -296,7 +258,12 @@ export function advanceDemoPlayback(playback: DemoPlayback): DemoPlayback {
     })
   }
 
-  const applied = applyDemoAction(planned, code)
+  const applied = applySessionAction(
+    planned.session,
+    planned.game,
+    code,
+    planned.selectPieceId,
+  )
   const recorded = recordCode(planned, planned.session, code)
   return Object.freeze({
     ...recorded,
@@ -326,5 +293,4 @@ export function playDemoSession(
     planTimeMs: playback.planTimeMs,
   }
 }
-
 

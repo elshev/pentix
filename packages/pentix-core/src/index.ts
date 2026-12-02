@@ -159,6 +159,7 @@ export type {
 } from './demo-engine.js'
 export {
   builtInDemoEngines,
+  chatGpt6LunaExtraHighDemoEngine,
   claudeOpus55ExtraDemoEngine,
   claudeSonnet55ExtraDemoEngine,
   deepseekV4Flash1107MaxDemoEngine,

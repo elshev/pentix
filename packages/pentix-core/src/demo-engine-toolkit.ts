@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Stable helper surface for demo-engine modules and the wrappers that adapt an
  * authored plan function into an engine.
  *

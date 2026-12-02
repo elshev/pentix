@@ -4,13 +4,13 @@ import {
   demoCanPlaceAt,
   demoLandingRow,
   demoOffsetCells,
+  orientationCells,
   type DemoBoard,
   type DemoLastTickMove,
   type DemoPieceOrientation,
 } from './demo-actions.js'
 import { canPlace, getActivePiece, getOccupiedCells } from './placement.js'
 import {
-  getOccupiedOffsets,
   normalizeAngle,
   type RotationAngle,
   type RotationMode,
@@ -107,6 +107,26 @@ function pieceExtents(cells: DemoPieceOrientation): PieceExtents {
   return { minColumn, maxColumn, minRow, maxRow }
 }
 
+/** The holes of one column: a free cell below the column's first settled cell. */
+function countColumnHoles(
+  grid: readonly boolean[][],
+  height: number,
+  column: number,
+): number {
+  let hasBlock = false
+  let holes = 0
+
+  for (let row = 0; row < height; row += 1) {
+    if (grid[row][column]) {
+      hasBlock = true
+    } else if (hasBlock) {
+      holes += 1
+    }
+  }
+
+  return holes
+}
+
 /** The scratch grid and the base-board facts a placement score needs. */
 function createDemoGrid(board: DemoBoard): DemoGrid {
   const height = board.length
@@ -115,16 +135,7 @@ function createDemoGrid(board: DemoBoard): DemoGrid {
   const columnHoles: number[] = new Array<number>(width).fill(0)
 
   for (let column = 0; column < width; column += 1) {
-    let hasBlock = false
-    let holes = 0
-    for (let row = 0; row < height; row += 1) {
-      if (grid[row][column]) {
-        hasBlock = true
-      } else if (hasBlock) {
-        holes += 1
-      }
-    }
-    columnHoles[column] = holes
+    columnHoles[column] = countColumnHoles(grid, height, column)
   }
 
   return {
@@ -243,16 +254,7 @@ function scorePlacement(
 
   let holesDelta = 0
   for (const column of touchedColumns) {
-    let hasBlock = false
-    let holes = 0
-    for (let row = 0; row < height; row += 1) {
-      if (grid[row][column]) {
-        hasBlock = true
-      } else if (hasBlock) {
-        holes += 1
-      }
-    }
-    holesDelta += holes - columnHoles[column]
+    holesDelta += countColumnHoles(grid, height, column) - columnHoles[column]
   }
 
   let fullLines = 0
@@ -374,7 +376,6 @@ function lastTickMoveOf(choice: DemoChoice): DemoLastTickMove | null {
   return null
 }
 
-
 /** The chosen reachable orientation index and origin column. */
 export interface DemoOrientationDestination {
   readonly orientation: number
@@ -407,9 +408,7 @@ export function planDemoDestination(
   const piece = getActivePiece(session)
   const angles = candidateAngles(piece.rotationMode)
   const orientations = angles.map((angle) =>
-    demoOffsetCells(
-      getOccupiedOffsets(piece.definition.offsets, angle, piece.rotationMode),
-    ),
+    orientationCells(piece.definition.offsets, angle, piece.rotationMode),
   )
   const destination = planDemoDestinationForOrientations(
     demoBoardOf(session.board),
@@ -518,7 +517,6 @@ export function planDemoDestinationForOrientations(
         lastTickMove: lastTickMoveOf(best),
       }
 }
-
 
 /**
  * True while the active demo piece can still be placed one row lower, i.e. it is

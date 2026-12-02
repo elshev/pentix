@@ -11,11 +11,18 @@ export const AUTH_TOKEN_PREFIX = 'ptx_'
 /** The number of random bytes behind one token. */
 export const AUTH_TOKEN_RANDOM_BYTES = 32
 
-/** The character count of one token: the prefix and `43` base64url characters. */
-export const AUTH_TOKEN_LENGTH = 47
+/**
+ * The character count of one token: the prefix length and the base64url
+ * characters that `AUTH_TOKEN_RANDOM_BYTES` random bytes hold.
+ */
+export const AUTH_TOKEN_LENGTH =
+  AUTH_TOKEN_PREFIX.length + Math.ceil((AUTH_TOKEN_RANDOM_BYTES * 4) / 3)
 
 /** The token form that the server accepts and issues. */
-export const AUTH_TOKEN_PATTERN = /^ptx_[A-Za-z0-9_-]{43}$/u
+export const AUTH_TOKEN_PATTERN = new RegExp(
+  `^${AUTH_TOKEN_PREFIX}[A-Za-z0-9_-]{${AUTH_TOKEN_LENGTH - AUTH_TOKEN_PREFIX.length}}$`,
+  'u',
+)
 
 /** The shortest password that register accepts. */
 export const PASSWORD_MIN_LENGTH = 8

@@ -6,7 +6,8 @@ import {
   type BoardSize,
   type BoardSnapshot,
 } from './board.js'
-import { PIECES_BY_ID, PIECE_CATALOG } from './catalog.js'
+import { PIECE_CATALOG, getPieceDefinitionById } from './catalog.js'
+import { requireNonEmptyText } from './text.js'
 
 export interface PentixGame {
   readonly id: string
@@ -44,20 +45,8 @@ const TETROMINO_PIECE_IDS = Object.freeze(
 
 const TETRIS_BOARD_SIZE: BoardSize = Object.freeze({ width: 10, height: 20 })
 
-function assertEntityId(id: string, entityName: string): string {
-  const normalizedId = id.trim()
-  if (normalizedId.length === 0) {
-    throw new Error(`${entityName} id must not be empty.`)
-  }
-
-  return normalizedId
-}
-
 function assertPieceId(id: number): number {
-  if (PIECES_BY_ID[id] === undefined) {
-    throw new Error(`Unknown Pentix piece id: ${id}.`)
-  }
-
+  getPieceDefinitionById(id)
   return id
 }
 
@@ -113,7 +102,7 @@ function createPentixGameWithPieces(
   const board = createBoard(build.boardSize)
 
   return Object.freeze({
-    id: assertEntityId(build.id, 'PentixGame'),
+    id: requireNonEmptyText(build.id, 'PentixGame id'),
     name: build.name ?? '',
     board: createBoardSnapshot(board),
     availablePieceIds,

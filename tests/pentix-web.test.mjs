@@ -1196,7 +1196,7 @@ test('a fresh state starts one demo board per registered engine', () => {
     .slice(0, MAX_DEMO_BOARDS)
     .map((engine) => engine.id)
 
-  assert.equal(expectedEngines.length, 9)
+  assert.equal(expectedEngines.length, 10)
   assert.equal(
     state.demoBoards.length,
     Math.min(registered.length, MAX_DEMO_BOARDS),

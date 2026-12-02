@@ -2,15 +2,17 @@
  * The built-in demo-engine catalog: one module per engine, in rail order.
  *
  * Every engine module in this folder is named `<engine-id>-demo-engine.ts` and
- * exports `id`, `name`, `description`, and `plan`. Adding an engine is a new
- * module under this folder plus one entry in `builtInDemoEngines`. No registry
- * or browser-client code changes.
+ * exports `id`, `name`, `description`, and `plan`. Adding an engine takes three
+ * edits: one new module under this folder, one named export in this file, and
+ * one line in `builtInDemoEngines`. The browser client reads the registry, so it
+ * needs no edit.
  */
 import {
   DEFAULT_DEMO_ENGINE_ID,
   DemoEngineRegistry,
 } from '../demo-engine.js'
 import type { DemoEngine, DemoEngineId } from '../demo-engine.js'
+import * as chatGpt6LunaExtraHigh from './chat-gpt-6-luna-extra-high-demo-engine.js'
 import * as claudeOpus55Extra from './claude-opus-5-5-extra-demo-engine.js'
 import * as claudeSonnet55Extra from './claude-sonnet-5-5-extra-demo-engine.js'
 import * as deepseekV4Flash1107Max from './deepseek-v4-flash-1107-max-demo-engine.js'
@@ -30,6 +32,7 @@ export const deepseekV4ProMaxDemoEngine: DemoEngine = deepseekV4ProMax
 export const glm53FlashExtraDemoEngine: DemoEngine = glm53FlashExtra
 export const minimaxM31FlashExtraDemoEngine: DemoEngine = minimaxM31FlashExtra
 export const qwen4MaxDemoEngine: DemoEngine = qwen4Max
+export const chatGpt6LunaExtraHighDemoEngine: DemoEngine = chatGpt6LunaExtraHigh
 
 /** Every built-in engine, in registration order. */
 export const builtInDemoEngines: readonly DemoEngine[] = Object.freeze([
@@ -42,6 +45,7 @@ export const builtInDemoEngines: readonly DemoEngine[] = Object.freeze([
   glm53FlashExtraDemoEngine,
   minimaxM31FlashExtraDemoEngine,
   qwen4MaxDemoEngine,
+  chatGpt6LunaExtraHighDemoEngine,
 ])
 
 /** The application registry containing the built-in demo engines. */
