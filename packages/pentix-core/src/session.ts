@@ -16,6 +16,7 @@ import {
   type PieceIdSelector,
 } from './game.js'
 import type { RotationAngle } from './piece.js'
+import { requireNonEmptyText } from './text.js'
 
 export type GameSessionStatus = 'active' | 'game-over'
 
@@ -69,24 +70,6 @@ export interface AdvancePentixGameSessionResult {
   readonly session: PentixGameSession
 }
 
-function assertSessionId(id: string): string {
-  const normalizedId = id.trim()
-  if (normalizedId.length === 0) {
-    throw new Error('PentixGameSession id must not be empty.')
-  }
-
-  return normalizedId
-}
-
-function assertUserId(userId: string): string {
-  const normalizedUserId = userId.trim()
-  if (normalizedUserId.length === 0) {
-    throw new Error('PentixGameSession userId must not be empty.')
-  }
-
-  return normalizedUserId
-}
-
 function createBoardFromSnapshot(snapshot: BoardSnapshot): Board {
   const board = createBoard({
     width: snapshot.width,
@@ -108,7 +91,11 @@ function createBoardFromSnapshot(snapshot: BoardSnapshot): Board {
   return board
 }
 
-function getGamePieceKey(game: PentixGame, pieceIndex: number): PieceKey {
+/** Returns the piece key that `game` holds at `pieceIndex`. */
+export function getGamePieceKey(
+  game: PentixGame,
+  pieceIndex: number,
+): PieceKey {
   const pieceId = game.pieceIds[pieceIndex]
   if (pieceId === undefined) {
     throw new RangeError(
@@ -119,17 +106,77 @@ function getGamePieceKey(game: PentixGame, pieceIndex: number): PieceKey {
   return getPieceDefinitionById(pieceId).key
 }
 
-function createActivePieceState(
+/**
+ * The active piece at the spawn position: the row below the top and the middle
+ * column. The session factory and the engine spawn both use this one factory.
+ */
+export function createSpawnActivePiece(
   key: PieceKey,
-  boardWidth: number,
+  width: number,
 ): ActivePieceState {
   return Object.freeze({
     key,
     angle: 0 as RotationAngle,
     origin: Object.freeze({
       row: 1,
-      column: Math.floor(boardWidth / 2),
+      column: Math.floor(width / 2),
     }),
+  })
+}
+
+/** The next spawn: the promoted piece, the extended game, and the next preview. */
+export interface SpawnAdvance {
+  readonly game: PentixGame
+  readonly activePieceKey: PieceKey
+  readonly nextPieceKey: PieceKey
+  readonly nextPieceIndex: number
+}
+
+/**
+ * Promotes the piece at `session.nextPieceIndex` and extends the game sequence,
+ * so the preview after it exists. The session factory, the engine spawn, and
+ * `advancePentixGameSession` share this one rule.
+ */
+export function advanceSpawn(
+  game: PentixGame,
+  session: PentixGameSession,
+  selectPieceId?: PieceIdSelector,
+): SpawnAdvance {
+  const activePieceKey = getGamePieceKey(game, session.nextPieceIndex)
+  const nextPieceIndex = session.nextPieceIndex + 1
+  const nextGame = ensurePentixGamePieceAtIndex(
+    game,
+    nextPieceIndex,
+    selectPieceId,
+  )
+
+  return {
+    game: nextGame,
+    activePieceKey,
+    nextPieceKey: getGamePieceKey(nextGame, nextPieceIndex),
+    nextPieceIndex,
+  }
+}
+
+/** Returns `session` with `statistics`, frozen, and every other field kept. */
+export function withSessionStatistics(
+  session: PentixGameSession,
+  statistics: GameSessionStatistics,
+): PentixGameSession {
+  return Object.freeze({
+    ...session,
+    statistics: Object.freeze({ ...statistics }),
+  })
+}
+
+/** Returns `session` at the opening `level`, with every other statistic kept. */
+export function withSessionLevel(
+  session: PentixGameSession,
+  level: number,
+): PentixGameSession {
+  return withSessionStatistics(session, {
+    ...session.statistics,
+    level,
   })
 }
 
@@ -155,19 +202,19 @@ function createOpeningStatistics(): GameSessionStatistics {
 export function createPentixGameSession(
   options: CreatePentixGameSessionOptions,
 ): PentixGameSession {
-  const id = assertSessionId(options.id)
+  const id = requireNonEmptyText(options.id, 'PentixGameSession id')
   const board = createBoardFromSnapshot(options.game.board)
   const activePieceKey = getGamePieceKey(options.game, 0)
   const nextPieceKey = getGamePieceKey(options.game, 1)
 
   return Object.freeze({
     id,
-    userId: assertUserId(options.userId),
+    userId: requireNonEmptyText(options.userId, 'PentixGameSession userId'),
     gameId: options.game.id,
     status: 'active' as const,
     board: createBoardSnapshot(board),
     statistics: createOpeningStatistics(),
-    activePiece: createActivePieceState(activePieceKey, board.width),
+    activePiece: createSpawnActivePiece(activePieceKey, board.width),
     nextPieceKey,
     nextPieceIndex: 1,
   })
@@ -184,25 +231,18 @@ export function advancePentixGameSession(
     )
   }
 
-  const activePieceKey = getGamePieceKey(game, session.nextPieceIndex)
-  const nextPieceIndex = session.nextPieceIndex + 1
-  const nextGame = ensurePentixGamePieceAtIndex(
-    game,
-    nextPieceIndex,
-    selectPieceId,
-  )
-  const nextPieceKey = getGamePieceKey(nextGame, nextPieceIndex)
+  const advance = advanceSpawn(game, session, selectPieceId)
 
   return Object.freeze({
-    game: nextGame,
+    game: advance.game,
     session: Object.freeze({
       ...session,
-      activePiece: createActivePieceState(
-        activePieceKey,
+      activePiece: createSpawnActivePiece(
+        advance.activePieceKey,
         session.board.width,
       ),
-      nextPieceKey,
-      nextPieceIndex,
+      nextPieceKey: advance.nextPieceKey,
+      nextPieceIndex: advance.nextPieceIndex,
     }),
   })
 }

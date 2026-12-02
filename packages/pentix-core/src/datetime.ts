@@ -27,6 +27,17 @@ function utcDateTimeOf(date: Date): DateTime {
   return DateTime.fromJSDate(date, { zone: UTC_ZONE })
 }
 
+/** Returns the UTC date string of one `DateTime`, or rejects with `label`. */
+function utcDateOf(dateTime: DateTime, label: string): string {
+  const value = dateTime.toISO()
+
+  if (value === null) {
+    throw new RangeError(`${label} has no UTC date string.`)
+  }
+
+  return value
+}
+
 /** True when one string holds the UTC date form. */
 export function isUtcDate(value: string): boolean {
   return UTC_DATE_PATTERN.test(value)
@@ -34,26 +45,15 @@ export function isUtcDate(value: string): boolean {
 
 /** Returns the UTC date string of one Unix millisecond count. */
 export function utcDateFromMillis(milliseconds: number): string {
-  const value = DateTime.fromMillis(milliseconds, { zone: UTC_ZONE }).toISO()
-
-  if (value === null) {
-    throw new RangeError(
-      `Millisecond count ${milliseconds} has no UTC date string.`,
-    )
-  }
-
-  return value
+  return utcDateOf(
+    DateTime.fromMillis(milliseconds, { zone: UTC_ZONE }),
+    `Millisecond count ${milliseconds}`,
+  )
 }
 
 /** Returns the UTC date string of one `Date` value. */
 export function utcDateFromInstant(date: Date): string {
-  const value = utcDateTimeOf(date).toISO()
-
-  if (value === null) {
-    throw new RangeError(`Date value ${String(date)} has no UTC date string.`)
-  }
-
-  return value
+  return utcDateOf(utcDateTimeOf(date), `Date value ${String(date)}`)
 }
 
 /** Returns the current Unix millisecond count. */

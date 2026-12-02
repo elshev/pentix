@@ -16,50 +16,20 @@ import type { BoardSnapshot } from './board.js'
 import { getActivePiece } from './placement.js'
 import { getOccupiedOffsets, normalizeAngle } from './piece.js'
 import type { Offset, RotationAngle, RotationMode } from './piece.js'
-import { SESSION_ACTIONS, type SessionAction } from './session-log.js'
+import { DEMO_ACTION_CODES } from './session-action.js'
+import type { DemoLastTickMove } from './session-action.js'
 import type { PentixGameSession } from './session.js'
 
-/** A single demo action code: any session action except the tick. */
-export type DemoAction = Exclude<
-  SessionAction,
-  (typeof SESSION_ACTIONS)['tick']
->
-
-/**
- * The one-column side-step a demo may take after its hard drop: the code that
- * follows `H` in a `DemoActionLog`.
- */
-export type DemoLastTickMove =
-  | (typeof DEMO_ACTION_CODES)['left']
-  | (typeof DEMO_ACTION_CODES)['right']
-
-/** The demo action codes, derived from the one session action vocabulary. */
-export const DEMO_ACTION_CODES = Object.freeze({
-  left: SESSION_ACTIONS.left,
-  right: SESSION_ACTIONS.right,
-  clockwise: SESSION_ACTIONS.clockwise,
-  anticlockwise: SESSION_ACTIONS.anticlockwise,
-  hardDrop: SESSION_ACTIONS.hardDrop,
-} satisfies Record<string, DemoAction>)
+/** The demo action vocabularies, owned by `session-action.ts`. */
+export {
+  DEMO_ACTION_CODES,
+  isDemoAction,
+  isDemoLastTickMove,
+} from './session-action.js'
+export type { DemoAction, DemoLastTickMove } from './session-action.js'
 
 /** A replayable sequence of demo actions for one piece. Never contains `T`. */
 export type DemoActionLog = string
-
-const DEMO_ACTION_VALUES: readonly string[] = Object.freeze(
-  Object.values(DEMO_ACTION_CODES),
-)
-
-/** True when `code` is one of the demo's action codes. */
-export function isDemoAction(code: string): code is DemoAction {
-  return DEMO_ACTION_VALUES.includes(code)
-}
-
-/** True when `code` is a legal last-tick move (a one-column side-step). */
-export function isDemoLastTickMove(code: string): code is DemoLastTickMove {
-  return (
-    code === DEMO_ACTION_CODES.left || code === DEMO_ACTION_CODES.right
-  )
-}
 
 /** The visible board: one row per line, `1` occupied and `0` free. */
 export type DemoBoard = readonly (readonly (0 | 1)[])[]
@@ -106,6 +76,15 @@ export function demoOffsetCells(offsets: readonly Offset[]): DemoPieceCell[] {
   return offsets.map((offset) => ({ row: offset.y, column: offset.x }))
 }
 
+/** The piece geometry at one angle, as planning cells around the rotation point. */
+export function orientationCells(
+  offsets: readonly Offset[],
+  angle: RotationAngle,
+  rotationMode: RotationMode,
+): DemoPieceCell[] {
+  return demoOffsetCells(getOccupiedOffsets(offsets, angle, rotationMode))
+}
+
 /** The visible board of a session snapshot, as rows of `0` and `1`. */
 export function demoBoardOf(board: BoardSnapshot): DemoBoard {
   return board.rows.map((row) =>
@@ -129,9 +108,7 @@ function reachableOrientations(
   let currentAngle = angle
 
   for (let turn = 0; turn <= turns; turn += 1) {
-    const cells = demoOffsetCells(
-      getOccupiedOffsets(offsets, currentAngle, rotationMode),
-    )
+    const cells = orientationCells(offsets, currentAngle, rotationMode)
     const key = orientationKey(cells)
     if (!seen.has(key)) {
       seen.add(key)

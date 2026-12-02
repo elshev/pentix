@@ -1,44 +1,23 @@
 /** Compact, replayable session action log plus the functions that replay it. */
 import { getPieceDefinition } from './catalog.js'
-import type { PentixGame } from './game.js'
+import type { PentixGame, PieceIdSelector } from './game.js'
 import { withSeededDemoMino } from './demo-seed.js'
 import {
+  SESSION_ACTIONS,
+  isDemoAction,
+  type SessionAction,
+} from './session-action.js'
+import {
   createPentixGameSession,
+  withSessionLevel,
   type AdvancePentixGameSessionResult,
   type PentixGameSession,
 } from './session.js'
 import { gameSessionEngine } from './session-engine.js'
 
-/**
- * The recorded session action alphabet. Each entry maps an operation to its
- * single-character code:
- *
- * - `T` – tick (a gravity step where the active piece may settle)
- * - `L` – move the active piece left
- * - `R` – move the active piece right
- * - `C` – rotate the active piece clockwise
- * - `A` – rotate the active piece anticlockwise (counterclockwise)
- * - `H` – hard drop the active piece to its lowest position
- *
- * Soft drop is intentionally not represented and must not appear in a log.
- */
-export const SESSION_ACTIONS = Object.freeze({
-  tick: 'T',
-  left: 'L',
-  right: 'R',
-  clockwise: 'C',
-  anticlockwise: 'A',
-  hardDrop: 'H',
-} as const)
-
-/** A single recorded session action code. */
-export type SessionAction =
-  (typeof SESSION_ACTIONS)[keyof typeof SESSION_ACTIONS]
-
-/** Every valid session action code, in no particular order. */
-export const SESSION_ACTION_CODES: readonly SessionAction[] = Object.freeze(
-  Object.values(SESSION_ACTIONS),
-)
+/** The recorded session action alphabet, owned by `session-action.ts`. */
+export { SESSION_ACTIONS, SESSION_ACTION_CODES } from './session-action.js'
+export type { SessionAction } from './session-action.js'
 
 /**
  * One played piece plus the compact sequence of single-character actions
@@ -81,19 +60,43 @@ function applyOpeningState(
   session: PentixGameSession,
 ): PentixGameSession {
   const leveled =
-    log.level === undefined
-      ? session
-      : Object.freeze({
-          ...session,
-          statistics: Object.freeze({
-            ...session.statistics,
-            level: log.level,
-          }),
-        })
+    log.level === undefined ? session : withSessionLevel(session, log.level)
 
   return log.seedColumn === undefined
     ? leveled
     : withSeededDemoMino(leveled, log.seedColumn)
+}
+
+/**
+ * Applies one recorded code through the shared engine. A code that changes only
+ * the session returns the game it received, so a caller can fold every code
+ * through one loop.
+ */
+export function applySessionAction(
+  session: PentixGameSession,
+  game: PentixGame,
+  code: string,
+  selectPieceId?: PieceIdSelector,
+): AdvancePentixGameSessionResult {
+  switch (code) {
+    case SESSION_ACTIONS.tick:
+      return gameSessionEngine.tick(session, game, selectPieceId)
+    case SESSION_ACTIONS.left:
+      return { game, session: gameSessionEngine.move(session, 'left') }
+    case SESSION_ACTIONS.right:
+      return { game, session: gameSessionEngine.move(session, 'right') }
+    case SESSION_ACTIONS.clockwise:
+      return { game, session: gameSessionEngine.rotate(session, 'clockwise') }
+    case SESSION_ACTIONS.anticlockwise:
+      return {
+        game,
+        session: gameSessionEngine.rotate(session, 'counterclockwise'),
+      }
+    case SESSION_ACTIONS.hardDrop:
+      return gameSessionEngine.drop(session, game, selectPieceId)
+    default:
+      throw new Error(`Unknown session action: ${code}.`)
+  }
 }
 
 /**
@@ -117,34 +120,9 @@ export function replayPentixGameSession(
 
   for (const pieceLog of log.pieces) {
     for (const action of pieceLog.actions) {
-      switch (action) {
-        case 'L':
-          session = gameSessionEngine.move(session, 'left')
-          break
-        case 'R':
-          session = gameSessionEngine.move(session, 'right')
-          break
-        case 'C':
-          session = gameSessionEngine.rotate(session, 'clockwise')
-          break
-        case 'A':
-          session = gameSessionEngine.rotate(session, 'counterclockwise')
-          break
-        case 'T': {
-          const result = gameSessionEngine.tick(session, currentGame)
-          session = result.session
-          currentGame = result.game
-          break
-        }
-        case 'H': {
-          const result = gameSessionEngine.drop(session, currentGame)
-          session = result.session
-          currentGame = result.game
-          break
-        }
-        default:
-          throw new Error(`Unknown session action: ${action}.`)
-      }
+      const result = applySessionAction(session, currentGame, action)
+      session = result.session
+      currentGame = result.game
     }
   }
 
@@ -168,11 +146,6 @@ export interface CompactSessionActionLog {
   readonly pieces: readonly string[]
 }
 
-/** The codes a compact demo action string may hold: every code except `T`. */
-const COMPACT_DEMO_ACTIONS: ReadonlySet<string> = new Set(
-  SESSION_ACTION_CODES.filter((code) => code !== SESSION_ACTIONS.tick),
-)
-
 /**
  * Appends one applied code to a log under the piece that was active at the time.
  * Each played piece gets one entry, so a code for a later piece starts a new
@@ -185,50 +158,25 @@ export function appendPieceCode(
 ): readonly PieceActionLog[] {
   const pieceId = getPieceDefinition(session.activePiece.key).id
   const pieceIndex = session.nextPieceIndex - 1
-  const next = pieces.map((piece) => ({
-    pieceId: piece.pieceId,
-    actions: piece.actions,
-  }))
-  const lastPiece = next[next.length - 1]
+  const lastPiece = pieces[pieces.length - 1]
+  // A code for a later piece starts a new entry even when the next piece
+  // carries the same id.
+  const startsNewPiece = lastPiece === undefined || pieces.length <= pieceIndex
 
-  if (lastPiece === undefined || next.length <= pieceIndex) {
-    next.push({ pieceId, actions: code })
-  } else {
-    lastPiece.actions += code
-  }
-
-  return Object.freeze(
-    next.map((piece) =>
-      Object.freeze({ pieceId: piece.pieceId, actions: piece.actions }),
-    ),
+  const next: PieceActionLog[] = pieces.map((piece) =>
+    Object.freeze({
+      pieceId: piece.pieceId,
+      actions:
+        !startsNewPiece && piece === lastPiece
+          ? piece.actions + code
+          : piece.actions,
+    }),
   )
-}
-
-/** Applies one recorded code through the shared engine. */
-function applyRecordedAction(
-  session: PentixGameSession,
-  game: PentixGame,
-  code: string,
-): AdvancePentixGameSessionResult {
-  switch (code) {
-    case SESSION_ACTIONS.tick:
-      return gameSessionEngine.tick(session, game)
-    case SESSION_ACTIONS.left:
-      return { game, session: gameSessionEngine.move(session, 'left') }
-    case SESSION_ACTIONS.right:
-      return { game, session: gameSessionEngine.move(session, 'right') }
-    case SESSION_ACTIONS.clockwise:
-      return { game, session: gameSessionEngine.rotate(session, 'clockwise') }
-    case SESSION_ACTIONS.anticlockwise:
-      return {
-        game,
-        session: gameSessionEngine.rotate(session, 'counterclockwise'),
-      }
-    case SESSION_ACTIONS.hardDrop:
-      return gameSessionEngine.drop(session, game)
-    default:
-      throw new Error(`Unknown session action: ${code}.`)
+  if (startsNewPiece) {
+    next.push(Object.freeze({ pieceId, actions: code }))
   }
+
+  return Object.freeze(next)
 }
 
 /**
@@ -262,7 +210,7 @@ export function expandCompactDemoSessionLog(
   const step = (code: SessionAction): boolean => {
     const pieceIndex = session.nextPieceIndex
     pieces = appendPieceCode(pieces, session, code)
-    const result = applyRecordedAction(session, currentGame, code)
+    const result = applySessionAction(session, currentGame, code)
     session = result.session
     currentGame = result.game
     return session.nextPieceIndex !== pieceIndex
@@ -274,7 +222,7 @@ export function expandCompactDemoSessionLog(
 
     for (let index = 0; index < codes.length; index += 1) {
       const code = codes[index]
-      if (!COMPACT_DEMO_ACTIONS.has(code)) {
+      if (!isDemoAction(code)) {
         throw new Error(
           `PentixGameSession ${compact.sessionId} has an unknown compact demo action: ${code}.`,
         )

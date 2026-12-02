@@ -133,7 +133,7 @@ A session's `status` becomes `game-over` when a spawn is blocked.
 
 Demo engines from `packages/pentix-core/src/demo-engines/` drive the attract demo and every rail board. One engine is one module named `<engine-id>-demo-engine.ts` and exporting `id`, `name`, `description`, and `plan(board, piece, position)`. The engine sees only what it needs: the visible board as rows of `0`/`1`, the active piece's reachable orientations, and that rotation point. It returns a replayable action log over `L`, `R`, `C`, `A`, `H` and never contains `T`. The demo driver runs one clock at half the gravity interval. Each interval carries a gravity tick, and one action lands halfway between two ticks. A hard drop restarts that rhythm. The log's one post-drop side-step arrives half an interval later. The tick that locks the piece follows a full interval after the drop. That rhythm is how the classic engine reaches placements under an overhang that a straight drop cannot reach. That **last-tick move** is the piece's one code after `H`.
 
-The built-in catalog holds nine engines, in rail order: the classic `delphi5` and `random`, then these seven AI-authored engines:
+The built-in catalog holds ten engines, in rail order: the classic `delphi5` and `random`, then these eight AI-authored engines:
 
 - `claude-opus-5-5-extra` — Claude Opus 5.5 Extra
 - `claude-sonnet-5-5-extra` — Claude Sonnet 5.5 Extra
@@ -142,6 +142,7 @@ The built-in catalog holds nine engines, in rail order: the classic `delphi5` an
 - `glm-5-3-flash-extra` — GLM 5.3 Flash Extra
 - `minimax-m3-1-flash-extra` — MiniMax M3.1 Flash Extra
 - `qwen-4-max` — Qwen 4 Max
+- `chat-gpt-6-luna-extra-high` — Chat GPT 6 Luna Extra High
 
 The main board's attract demo opens on `delphi5`. An AI-authored engine follows the file-name grammar `<vendor>-<version>[-<variant>]-<mode>-demo-engine.ts`. In that grammar, `<vendor>` is the model family. `<version>` writes dots as dashes and keeps the model's `v`/`M` prefix. `<variant>` is an optional size or build token. `<mode>` is the reasoning mode that the source named (`extra`, `max`). Optional segments keep their stated position, and a segment the source does not provide is omitted. The bracketed reproduction note — thinking time, `Chat`, credit commentary — is not part of the id. It lives in the engine's `description`, which repeats the name in more detail. For example, `glm-5-3-flash-extra-demo-engine.ts` is GLM 5.3 Flash in Extra mode, and its description says it was produced after 15 minutes of thinking.
 

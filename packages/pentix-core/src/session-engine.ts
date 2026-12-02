@@ -6,27 +6,24 @@ import {
 } from './board.js'
 import {
   getPieceDefinition,
-  getPieceDefinitionById,
   type PieceKey,
 } from './catalog.js'
-import {
-  ensurePentixGamePieceAtIndex,
-  type PentixGame,
-  type PieceIdSelector,
-} from './game.js'
+import type { PentixGame, PieceIdSelector } from './game.js'
 import {
   normalizeAngle,
   Piece,
   type Offset,
   type RotationAngle,
 } from './piece.js'
-import type {
-  ActivePieceState,
-  AdvancePentixGameSessionResult,
-  BoardPosition,
-  GameSessionActionCounts,
-  GameSessionStatistics,
-  PentixGameSession,
+import {
+  advanceSpawn,
+  createSpawnActivePiece,
+  withSessionStatistics,
+  type AdvancePentixGameSessionResult,
+  type BoardPosition,
+  type GameSessionActionCounts,
+  type GameSessionStatistics,
+  type PentixGameSession,
 } from './session.js'
 import {
   canPlace,
@@ -44,7 +41,6 @@ const BLOCKS_PER_LEVEL = 30
 const LINE_CLEAR_BASE = 10
 const LINE_CLEAR_BONUS = 1000
 const DROP_SCORE_DIVISOR = 10
-
 
 function rotatedExtremes(offsets: readonly Offset[]): {
   minX: number
@@ -85,30 +81,17 @@ function withActivePiece(
   })
 }
 
-function withStatistics(
-  session: PentixGameSession,
-  statistics: GameSessionStatistics,
-): PentixGameSession {
-  return Object.freeze({
-    ...session,
-    statistics: Object.freeze({ ...statistics }),
-  })
-}
-
 type RecordedAction = keyof GameSessionActionCounts
 
 function recordAction(
   statistics: GameSessionStatistics,
   action: RecordedAction,
 ): GameSessionStatistics {
-  const { moves, rotates, drops } = statistics.actions
+  const actions: Record<RecordedAction, number> = { ...statistics.actions }
+  actions[action] += 1
   return Object.freeze({
     ...statistics,
-    actions: Object.freeze({
-      moves: moves + (action === 'moves' ? 1 : 0),
-      rotates: rotates + (action === 'rotates' ? 1 : 0),
-      drops: drops + (action === 'drops' ? 1 : 0),
-    }),
+    actions: Object.freeze(actions),
   })
 }
 
@@ -117,7 +100,7 @@ function withRecordedAction(
   session: PentixGameSession,
   action: RecordedAction,
 ): PentixGameSession {
-  return withStatistics(session, recordAction(session.statistics, action))
+  return withSessionStatistics(session, recordAction(session.statistics, action))
 }
 
 function recordLockedPiece(
@@ -127,28 +110,6 @@ function recordLockedPiece(
   const counts: Record<PieceKey, number> = { ...pieceCounts }
   counts[pieceKey] = (counts[pieceKey] ?? 0) + 1
   return Object.freeze(counts)
-}
-
-function createSpawnActive(key: PieceKey, width: number): ActivePieceState {
-  return Object.freeze({
-    key,
-    angle: 0 as RotationAngle,
-    origin: Object.freeze({
-      row: 1,
-      column: Math.floor(width / 2),
-    }),
-  })
-}
-
-function getGamePieceKey(game: PentixGame, pieceIndex: number): PieceKey {
-  const pieceId = game.pieceIds[pieceIndex]
-  if (pieceId === undefined) {
-    throw new RangeError(
-      `PentixGame ${game.id} does not have a piece at index ${pieceIndex}.`,
-    )
-  }
-
-  return getPieceDefinitionById(pieceId).key
 }
 
 function isBoardEmpty(board: BoardSnapshot): boolean {
@@ -208,7 +169,7 @@ function spawn(
   selectPieceId?: PieceIdSelector,
 ): AdvancePentixGameSessionResult {
   const spawnKey = session.nextPieceKey
-  const spawnActive = createSpawnActive(spawnKey, board.width)
+  const spawnActive = createSpawnActivePiece(spawnKey, board.width)
   const spawnPiece = new Piece(getPieceDefinition(spawnKey), 0)
 
   if (!canPlace(board, getOccupiedCells(spawnPiece, spawnActive.origin))) {
@@ -224,23 +185,20 @@ function spawn(
     }
   }
 
-  const nextPieceIndex = session.nextPieceIndex + 1
-  const nextGame = ensurePentixGamePieceAtIndex(
-    game,
-    nextPieceIndex,
-    selectPieceId,
-  )
-  const nextPieceKey = getGamePieceKey(nextGame, nextPieceIndex)
+  const advance = advanceSpawn(game, session, selectPieceId)
 
   return {
-    game: nextGame,
+    game: advance.game,
     session: Object.freeze({
       ...session,
       board,
       statistics,
-      activePiece: spawnActive,
-      nextPieceKey,
-      nextPieceIndex,
+      activePiece: createSpawnActivePiece(
+        advance.activePieceKey,
+        board.width,
+      ),
+      nextPieceKey: advance.nextPieceKey,
+      nextPieceIndex: advance.nextPieceIndex,
     }),
   }
 }
@@ -409,14 +367,18 @@ export class GameSessionEngine {
     }
 
     const piece = getActivePiece(session)
-    const down = {
-      row: session.activePiece.origin.row + 1,
-      column: session.activePiece.origin.column,
+    // The landing row is the lowest row the piece can fall to. A hard drop with
+    // no space below settles the piece immediately and awards no fall-distance
+    // score.
+    const column = session.activePiece.origin.column
+    let row = session.activePiece.origin.row
+    while (
+      canPlace(session.board, getOccupiedCells(piece, { row: row + 1, column }))
+    ) {
+      row += 1
     }
 
-    // A hard drop with no space below settles the piece immediately and
-    // awards no fall-distance score.
-    if (!canPlace(session.board, getOccupiedCells(piece, down))) {
+    if (row === session.activePiece.origin.row) {
       const result = settle(session, game, selectPieceId)
       return {
         game: result.game,
@@ -431,24 +393,11 @@ export class GameSessionEngine {
         DROP_SCORE_DIVISOR,
     )
 
-    let row = session.activePiece.origin.row
-    while (
-      canPlace(
-        session.board,
-        getOccupiedCells(piece, {
-          row: row + 1,
-          column: session.activePiece.origin.column,
-        }),
-      )
-    ) {
-      row += 1
-    }
-
     const moved = withActivePiece(session, session.activePiece.angle, {
       row,
-      column: session.activePiece.origin.column,
+      column,
     })
-    const scored = withStatistics(moved, {
+    const scored = withSessionStatistics(moved, {
       ...moved.statistics,
       score: moved.statistics.score + dropScore,
     })

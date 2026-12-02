@@ -1,8 +1,12 @@
-﻿import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { readdirSync } from 'node:fs'
 import test from 'node:test'
 
 import {
+  AUTH_TOKEN_LENGTH,
+  AUTH_TOKEN_PATTERN,
+  AUTH_TOKEN_PREFIX,
+  AUTH_TOKEN_RANDOM_BYTES,
   advancePentixGameSession,
   createBoardSnapshot,
   createMemoryLogger,
@@ -43,6 +47,7 @@ import {
   actionsToward,
   adaptAuthoredPlan,
   builtInDemoEngines,
+  chatGpt6LunaExtraHighDemoEngine,
   compareUtcDates,
   formatUtcDateInZone,
   isUtcDate,
@@ -112,6 +117,7 @@ const expectedDemoEngineIds = [
   'glm-5-3-flash-extra',
   'minimax-m3-1-flash-extra',
   'qwen-4-max',
+  'chat-gpt-6-luna-extra-high',
 ]
 
 function offsetsToPairs(offsets) {
@@ -122,6 +128,12 @@ function createSelector(pieceIds) {
   let selectionIndex = 0
   return () => pieceIds[selectionIndex++]
 }
+
+/** The piece key of a settled filler cell in a hand-built board. */
+const FILLER_PIECE_KEY = '4Square'
+
+/** The action counts of a session that has applied no action yet. */
+const zeroActions = Object.freeze({ moves: 0, rotates: 0, drops: 0 })
 
 /** Zeroed per-piece counts keyed by every catalog piece. */
 const zeroPieceCounts = Object.freeze(
@@ -135,10 +147,99 @@ function statisticsFixture(overrides = {}) {
     level: 1,
     clearedLines: 0,
     blocks: 0,
-    actions: Object.freeze({ moves: 0, rotates: 0, drops: 0 }),
+    actions: zeroActions,
     pieceCounts: zeroPieceCounts,
     ...overrides,
   })
+}
+
+/** A game whose piece sequence draws from `pieceIds` in order, or a selector. */
+function createGame(selectPieceId, id = 'game-1') {
+  return createPentixGame({
+    id,
+    selectPieceId: Array.isArray(selectPieceId)
+      ? createSelector(selectPieceId)
+      : selectPieceId,
+  })
+}
+
+/** A session of `game` with the test ids. */
+function createSession(game, id = 'session-1', userId = 'user-1') {
+  return createPentixGameSession({ id, userId, game })
+}
+
+/**
+ * A board of the default size, or of the given `0`/`1` rows. A settled cell
+ * carries the filler piece key, so a lock keeps it.
+ */
+function boardFixture(rows) {
+  const height = rows === undefined ? DEFAULT_BOARD_SIZE.height : rows.length
+  const width = rows === undefined ? DEFAULT_BOARD_SIZE.width : rows[0].length
+  const board = new Board(width, height)
+
+  if (rows !== undefined) {
+    rows.forEach((row, rowIndex) => {
+      row.forEach((value, column) => {
+        if (value === 1) {
+          board.setCell(rowIndex, column, FILLER_PIECE_KEY)
+        }
+      })
+    })
+  }
+
+  return board
+}
+
+/**
+ * A complete session for hand-built state. Every field that a test does not
+ * name takes the value of a fresh session.
+ */
+function sessionFixture({
+  board = boardFixture(),
+  statistics = statisticsFixture(),
+  status = 'active',
+  activePiece = { key: '1Line', angle: 0, origin: { row: 21, column: 6 } },
+  gameId = 'game-1',
+  nextPieceKey = '5T',
+  nextPieceIndex = 1,
+} = {}) {
+  return Object.freeze({
+    id: 'session-1',
+    userId: 'user-1',
+    gameId,
+    status,
+    board: createBoardSnapshot(board),
+    statistics,
+    activePiece: Object.freeze({
+      key: activePiece.key,
+      angle: activePiece.angle,
+      origin: Object.freeze({ ...activePiece.origin }),
+    }),
+    nextPieceKey,
+    nextPieceIndex,
+  })
+}
+
+/** Every occupied cell of a board snapshot. */
+function occupiedCells(board) {
+  return board.rows.flat().filter((cell) => cell.isOccupied)
+}
+
+/** True when no cell of the board snapshot is occupied. */
+function isBoardEmpty(board) {
+  return occupiedCells(board).length === 0
+}
+
+/** Applies ticks until the active piece rests on the cell below it. */
+function restingSession(game, session, limit = 40) {
+  let state = { game, session }
+  for (let ticks = 0; ticks < limit; ticks += 1) {
+    if (!canDemoPieceMoveDown(state.session)) {
+      break
+    }
+    state = gameSessionEngine.tick(state.session, state.game)
+  }
+  return state
 }
 
 test('piece catalog matches the Delphi source definitions', () => {
@@ -245,15 +346,12 @@ test('occupied offsets can be computed without a Piece instance', () => {
 })
 
 test('game initializer creates an independent serializable default game', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
+  const game = createGame(createSelector([3, 14]))
 
   assert.equal(game.id, 'game-1')
   assert.equal(game.name, '')
   assert.deepEqual([game.board.width, game.board.height], [12, 22])
-  assert.equal(game.board.rows.flat().some((cell) => cell.isOccupied), false)
+  assert.equal(isBoardEmpty(game.board), true)
   assert.deepEqual(game.pieceIds, [3, 14])
   assert.ok(
     game.pieceIds.every((pieceId) =>
@@ -273,24 +371,14 @@ test('game initializer accepts a custom name and validates piece IDs', () => {
   assert.equal(game.name, 'Evening game')
   assert.throws(
     () =>
-      createPentixGame({
-        id: 'game-3',
-        selectPieceId: () => 99,
-      }),
+      createGame(() => 99, 'game-3'),
     /Unknown Pentix piece id/,
   )
 })
 
 test('game session initializer starts from its parent game', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
-  const session = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
+  const game = createGame(createSelector([3, 14]))
+  const session = createSession(game)
 
   assert.equal(session.id, 'session-1')
   assert.equal(session.userId, 'user-1')
@@ -299,7 +387,7 @@ test('game session initializer starts from its parent game', () => {
   assert.equal('sessionId' in session, false)
   assert.notEqual(session.board, game.board)
   assert.deepEqual([session.board.width, session.board.height], [12, 22])
-  assert.equal(session.board.rows.flat().some((cell) => cell.isOccupied), false)
+  assert.equal(isBoardEmpty(session.board), true)
   assert.deepEqual(session.statistics, statisticsFixture())
   assert.deepEqual(session.activePiece.origin, { row: 1, column: 6 })
   assert.equal(session.activePiece.angle, 0)
@@ -311,15 +399,8 @@ test('game session initializer starts from its parent game', () => {
 
 
 test('next-piece advancement extends the game and preserves session fields', () => {
-  let game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
-  let session = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
+  let game = createGame(createSelector([3, 14]))
+  let session = createSession(game)
 
   const firstAdvance = advancePentixGameSession(
     session,
@@ -351,20 +432,9 @@ test('next-piece advancement extends the game and preserves session fields', () 
 })
 
 test('sessions using one game share sequence values without sharing state', () => {
-  const game = createPentixGame({
-    id: 'shared-game',
-    selectPieceId: createSelector([3, 14]),
-  })
-  const firstSession = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
-  const secondSession = createPentixGameSession({
-    id: 'session-2',
-    userId: 'user-1',
-    game,
-  })
+  const game = createGame(createSelector([3, 14]), 'shared-game')
+  const firstSession = createSession(game)
+  const secondSession = createSession(game, 'session-2')
 
   assert.notEqual(firstSession.board, secondSession.board)
   assert.equal(firstSession.activePiece.key, secondSession.activePiece.key)
@@ -428,11 +498,16 @@ test('user initializer rejects empty ids and names', () => {
   )
 })
 
+test('the auth token form comes from the prefix and the random byte count', () => {
+  assert.equal(AUTH_TOKEN_PREFIX, 'ptx_')
+  assert.equal(AUTH_TOKEN_RANDOM_BYTES, 32)
+  assert.equal(AUTH_TOKEN_LENGTH, 47)
+  assert.equal(AUTH_TOKEN_PATTERN.source, '^ptx_[A-Za-z0-9_-]{43}$')
+  assert.equal(AUTH_TOKEN_PATTERN.flags, 'u')
+})
+
 test('game session creation requires a non-empty userId', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
+  const game = createGame(createSelector([3, 14]))
 
   assert.throws(
     () =>
@@ -446,15 +521,8 @@ test('game session creation requires a non-empty userId', () => {
 })
 
 test('movement shifts the active piece and respects walls', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
-  const session = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
+  const game = createGame(createSelector([3, 14]))
+  const session = createSession(game)
 
   const movedRight = gameSessionEngine.move(session, 'right')
   assert.equal(movedRight.activePiece.origin.column, 7)
@@ -472,15 +540,8 @@ test('movement shifts the active piece and respects walls', () => {
 })
 
 test('rotation advances the angle in open space', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
-  const session = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
+  const game = createGame(createSelector([3, 14]))
+  const session = createSession(game)
 
   const clockwise = gameSessionEngine.rotate(session, 'clockwise')
   assert.equal(clockwise.activePiece.angle, 270)
@@ -489,55 +550,34 @@ test('rotation advances the angle in open space', () => {
 })
 
 test('a tick moves the active piece down one row', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
-  const session = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
+  const game = createGame(createSelector([3, 14]))
+  const session = createSession(game)
 
   const ticked = gameSessionEngine.tick(session, game)
   assert.equal(ticked.session.activePiece.origin.row, 2)
   assert.equal(
-    ticked.session.board.rows.flat().some((cell) => cell.isOccupied),
-    false,
+    isBoardEmpty(ticked.session.board),
+    true,
   )
 })
 
 test('a drop scores and moves to the bottom without locking', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14, 6]),
-  })
-  const session = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
+  const game = createGame(createSelector([3, 14, 6]))
+  const session = createSession(game)
 
   const dropped = gameSessionEngine.drop(session, game)
   assert.equal(dropped.session.status, 'active')
   assert.equal(dropped.session.activePiece.origin.row, 21)
   assert.equal(
-    dropped.session.board.rows.flat().some((cell) => cell.isOccupied),
-    false,
+    isBoardEmpty(dropped.session.board),
+    true,
   )
   assert.equal(dropped.session.statistics.score, 6)
 })
 
 test('a tick after a drop locks, scores, and spawns the next piece', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14, 6]),
-  })
-  const session = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
+  const game = createGame(createSelector([3, 14, 6]))
+  const session = createSession(game)
 
   const dropped = gameSessionEngine.drop(session, game)
   const settled = gameSessionEngine.tick(dropped.session, dropped.game, () => 6)
@@ -551,34 +591,25 @@ test('a tick after a drop locks, scores, and spawns the next piece', () => {
   assert.equal(settled.session.nextPieceKey, '4T')
   assert.equal(settled.session.nextPieceIndex, 2)
   assert.equal(
-    settled.session.board.rows.flat().filter((cell) => cell.isOccupied).length,
+    occupiedCells(settled.session.board).length,
     3,
   )
 })
 
 test('settling clears a full line and awards line and empty-field bonuses', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14, 6]),
-  })
-  const board = new Board(12, 22)
+  const game = createGame(createSelector([3, 14, 6]))
+  const board = boardFixture()
   for (let column = 0; column < 12; column++) {
     if (column !== 6) {
-      board.setCell(21, column, '4Square')
+      board.setCell(21, column, FILLER_PIECE_KEY)
     }
   }
-  const session = Object.freeze({
-    id: 'session-1',
-    userId: 'user-1',
+  const session = sessionFixture({
+    board,
     gameId: game.id,
     status: 'active',
-    board: createBoardSnapshot(board),
     statistics: statisticsFixture(),
-    activePiece: Object.freeze({
-      key: '1Line',
-      angle: 0,
-      origin: Object.freeze({ row: 21, column: 6 }),
-    }),
+    activePiece: { key: '1Line', angle: 0, origin: { row: 21, column: 6 } },
     nextPieceKey: '5T',
     nextPieceIndex: 1,
   })
@@ -590,32 +621,23 @@ test('settling clears a full line and awards line and empty-field bonuses', () =
   assert.equal(settled.session.statistics.clearedLines, 1)
   assert.equal(settled.session.statistics.blocks, 1)
   assert.equal(
-    settled.session.board.rows.flat().every((cell) => !cell.isOccupied),
+    isBoardEmpty(settled.session.board),
     true,
   )
 })
 
 test('a blocked spawn sets game-over', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14, 6]),
-  })
-  const board = new Board(12, 22)
+  const game = createGame(createSelector([3, 14, 6]))
+  const board = boardFixture()
   for (let column = 4; column <= 8; column++) {
-    board.setCell(1, column, '4Square')
+    board.setCell(1, column, FILLER_PIECE_KEY)
   }
-  const session = Object.freeze({
-    id: 'session-1',
-    userId: 'user-1',
+  const session = sessionFixture({
+    board,
     gameId: game.id,
     status: 'active',
-    board: createBoardSnapshot(board),
     statistics: statisticsFixture(),
-    activePiece: Object.freeze({
-      key: '1Line',
-      angle: 0,
-      origin: Object.freeze({ row: 21, column: 6 }),
-    }),
+    activePiece: { key: '1Line', angle: 0, origin: { row: 21, column: 6 } },
     nextPieceKey: '5T',
     nextPieceIndex: 1,
   })
@@ -628,24 +650,15 @@ test('a blocked spawn sets game-over', () => {
 })
 
 test('a piece cannot move into a buried cell', () => {
-  const board = new Board(12, 22)
-  board.setCell(1, 6, '4Square')
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([1, 3]),
-  })
-  const session = Object.freeze({
-    id: 'session-1',
-    userId: 'user-1',
+  const board = boardFixture()
+  board.setCell(1, 6, FILLER_PIECE_KEY)
+  const game = createGame(createSelector([1, 3]))
+  const session = sessionFixture({
+    board,
     gameId: game.id,
     status: 'active',
-    board: createBoardSnapshot(board),
     statistics: statisticsFixture(),
-    activePiece: Object.freeze({
-      key: '2Line',
-      angle: 0,
-      origin: Object.freeze({ row: 1, column: 5 }),
-    }),
+    activePiece: { key: '2Line', angle: 0, origin: { row: 1, column: 5 } },
     nextPieceKey: '3Corner',
     nextPieceIndex: 1,
   })
@@ -654,23 +667,14 @@ test('a piece cannot move into a buried cell', () => {
 })
 
 test('rotation kicks away from the right wall', () => {
-  const board = new Board(12, 22)
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([1, 3]),
-  })
-  const session = Object.freeze({
-    id: 'session-1',
-    userId: 'user-1',
+  const board = boardFixture()
+  const game = createGame(createSelector([1, 3]))
+  const session = sessionFixture({
+    board,
     gameId: game.id,
     status: 'active',
-    board: createBoardSnapshot(board),
     statistics: statisticsFixture(),
-    activePiece: Object.freeze({
-      key: '2Line',
-      angle: 0,
-      origin: Object.freeze({ row: 1, column: 11 }),
-    }),
+    activePiece: { key: '2Line', angle: 0, origin: { row: 1, column: 11 } },
     nextPieceKey: '3Corner',
     nextPieceIndex: 1,
   })
@@ -681,24 +685,15 @@ test('rotation kicks away from the right wall', () => {
 })
 
 test('a blocked rotation leaves the session unchanged', () => {
-  const board = new Board(12, 22)
-  board.setCell(1, 6, '4Square')
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([1, 3]),
-  })
-  const session = Object.freeze({
-    id: 'session-1',
-    userId: 'user-1',
+  const board = boardFixture()
+  board.setCell(1, 6, FILLER_PIECE_KEY)
+  const game = createGame(createSelector([1, 3]))
+  const session = sessionFixture({
+    board,
     gameId: game.id,
     status: 'active',
-    board: createBoardSnapshot(board),
     statistics: statisticsFixture(),
-    activePiece: Object.freeze({
-      key: '2Line',
-      angle: 0,
-      origin: Object.freeze({ row: 1, column: 5 }),
-    }),
+    activePiece: { key: '2Line', angle: 0, origin: { row: 1, column: 5 } },
     nextPieceKey: '3Corner',
     nextPieceIndex: 1,
   })
@@ -707,20 +702,9 @@ test('a blocked rotation leaves the session unchanged', () => {
 })
 
 test('successful moves, rotations, and drops are counted as actions', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14, 6]),
-  })
-  let session = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
-  assert.deepEqual(session.statistics.actions, {
-    moves: 0,
-    rotates: 0,
-    drops: 0,
-  })
+  const game = createGame(createSelector([3, 14, 6]))
+  let session = createSession(game)
+  assert.deepEqual(session.statistics.actions, zeroActions)
 
   session = gameSessionEngine.move(session, 'left')
   session = gameSessionEngine.move(session, 'right')
@@ -738,24 +722,15 @@ test('successful moves, rotations, and drops are counted as actions', () => {
 })
 
 test('blocked moves and rotations are not counted as actions', () => {
-  const board = new Board(12, 22)
-  board.setCell(1, 6, '4Square')
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([1, 3]),
-  })
-  const session = Object.freeze({
-    id: 'session-1',
-    userId: 'user-1',
+  const board = boardFixture()
+  board.setCell(1, 6, FILLER_PIECE_KEY)
+  const game = createGame(createSelector([1, 3]))
+  const session = sessionFixture({
+    board,
     gameId: game.id,
     status: 'active',
-    board: createBoardSnapshot(board),
     statistics: statisticsFixture(),
-    activePiece: Object.freeze({
-      key: '2Line',
-      angle: 0,
-      origin: Object.freeze({ row: 1, column: 5 }),
-    }),
+    activePiece: { key: '2Line', angle: 0, origin: { row: 1, column: 5 } },
     nextPieceKey: '3Corner',
     nextPieceIndex: 1,
   })
@@ -767,42 +742,20 @@ test('blocked moves and rotations are not counted as actions', () => {
 })
 
 test('gravity ticks do not count as actions', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14, 6]),
-  })
-  const session = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
+  const game = createGame(createSelector([3, 14, 6]))
+  const session = createSession(game)
 
   const ticked = gameSessionEngine.tick(session, game).session
 
   assert.equal(ticked.activePiece.origin.row, 2)
-  assert.deepEqual(ticked.statistics.actions, {
-    moves: 0,
-    rotates: 0,
-    drops: 0,
-  })
+  assert.deepEqual(ticked.statistics.actions, zeroActions)
 })
 
 test('a fresh session starts with zeroed action and per-piece statistics', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14, 6]),
-  })
-  const session = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
+  const game = createGame(createSelector([3, 14, 6]))
+  const session = createSession(game)
 
-  assert.deepEqual(session.statistics.actions, {
-    moves: 0,
-    rotates: 0,
-    drops: 0,
-  })
+  assert.deepEqual(session.statistics.actions, zeroActions)
   assert.deepEqual(
     Object.keys(session.statistics.pieceCounts).sort(),
     PIECE_CATALOG.map((piece) => piece.key).sort(),
@@ -813,15 +766,8 @@ test('a fresh session starts with zeroed action and per-piece statistics', () =>
 })
 
 test('a settle increments only the locked piece count', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([0, 1, 3]),
-  })
-  const session = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
+  const game = createGame(createSelector([0, 1, 3]))
+  const session = createSession(game)
   const lockedKey = session.activePiece.key
 
   const dropped = gameSessionEngine.drop(session, game)
@@ -838,23 +784,14 @@ test('a settle increments only the locked piece count', () => {
 })
 
 test('level advances after thirty locked pieces', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14, 6]),
-  })
-  const board = new Board(12, 22)
-  const session = Object.freeze({
-    id: 'session-1',
-    userId: 'user-1',
+  const game = createGame(createSelector([3, 14, 6]))
+  const board = boardFixture()
+  const session = sessionFixture({
+    board,
     gameId: game.id,
     status: 'active',
-    board: createBoardSnapshot(board),
     statistics: statisticsFixture({ blocks: 29 }),
-    activePiece: Object.freeze({
-      key: '1Line',
-      angle: 0,
-      origin: Object.freeze({ row: 21, column: 5 }),
-    }),
+    activePiece: { key: '1Line', angle: 0, origin: { row: 21, column: 5 } },
     nextPieceKey: '5T',
     nextPieceIndex: 1,
   })
@@ -865,23 +802,14 @@ test('level advances after thirty locked pieces', () => {
 })
 
 test('finished sessions ignore gameplay commands', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
-  const board = new Board(12, 22)
-  const session = Object.freeze({
-    id: 'session-1',
-    userId: 'user-1',
+  const game = createGame(createSelector([3, 14]))
+  const board = boardFixture()
+  const session = sessionFixture({
+    board,
     gameId: game.id,
     status: 'game-over',
-    board: createBoardSnapshot(board),
     statistics: statisticsFixture(),
-    activePiece: Object.freeze({
-      key: '3Corner',
-      angle: 0,
-      origin: Object.freeze({ row: 1, column: 6 }),
-    }),
+    activePiece: { key: '3Corner', angle: 0, origin: { row: 1, column: 6 } },
     nextPieceKey: '5T',
     nextPieceIndex: 1,
   })
@@ -893,10 +821,7 @@ test('finished sessions ignore gameplay commands', () => {
 })
 
 test('createPentixGame exposes the full catalog as its available piece set', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
+  const game = createGame(createSelector([3, 14]))
 
   assert.deepEqual(
     [...game.availablePieceIds],
@@ -940,11 +865,8 @@ test('the arbitrary game builder is not part of the public API', async () => {
   assert.equal(typeof publicApi.createTetrisGame, 'function')
 })
 test('replay reconstructs moves and rotations like live play', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
-  let live = createPentixGameSession({ id: 'session-1', userId: 'user-1', game })
+  const game = createGame(createSelector([3, 14]))
+  let live = createSession(game)
   live = gameSessionEngine.move(live, 'right')
   live = gameSessionEngine.move(live, 'right')
   live = gameSessionEngine.rotate(live, 'clockwise')
@@ -958,11 +880,7 @@ test('replay reconstructs moves and rotations like live play', () => {
 
   assert.deepEqual(replayPentixGameSession(log, game), live)
 
-  let anticlockwise = createPentixGameSession({
-    id: 'session-2',
-    userId: 'user-1',
-    game,
-  })
+  let anticlockwise = createSession(game, 'session-2')
   anticlockwise = gameSessionEngine.move(anticlockwise, 'left')
   anticlockwise = gameSessionEngine.rotate(anticlockwise, 'counterclockwise')
 
@@ -977,11 +895,8 @@ test('replay reconstructs moves and rotations like live play', () => {
 })
 
 test('replay folds a gravity tick like live play', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
-  const live = createPentixGameSession({ id: 'session-1', userId: 'user-1', game })
+  const game = createGame(createSelector([3, 14]))
+  const live = createSession(game)
   const ticked = gameSessionEngine.tick(live, game)
 
   const log = {
@@ -995,10 +910,7 @@ test('replay folds a gravity tick like live play', () => {
 })
 
 test('replay applies the opening level and the demo seed', () => {
-  const game = createPentixGame({
-    id: 'game-demo',
-    selectPieceId: createSelector([3, 14]),
-  })
+  const game = createGame(createSelector([3, 14]), 'game-demo')
   let live = createDemoSession({
     id: 'session-demo',
     userId: 'engine-user-1',
@@ -1021,10 +933,7 @@ test('replay applies the opening level and the demo seed', () => {
 })
 
 test('a log without demo fields replays at the default level and seedless', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
+  const game = createGame(createSelector([3, 14]))
   const log = {
     sessionId: 'session-1',
     userId: 'user-1',
@@ -1036,17 +945,14 @@ test('a log without demo fields replays at the default level and seedless', () =
 
   assert.equal(replayed.statistics.level, 1)
   assert.equal(
-    replayed.board.rows.flat().some((cell) => cell.isOccupied),
-    false,
+    isBoardEmpty(replayed.board),
+    true,
   )
 })
 
 test('replay folds a hard drop like live play', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14]),
-  })
-  const live = createPentixGameSession({ id: 'session-1', userId: 'user-1', game })
+  const game = createGame(createSelector([3, 14]))
+  const live = createSession(game)
   const dropped = gameSessionEngine.drop(live, game)
 
   const log = {
@@ -1060,15 +966,8 @@ test('replay folds a hard drop like live play', () => {
 })
 
 test('replay reproduces the recorded action and per-piece statistics', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([3, 14, 6]),
-  })
-  let live = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
+  const game = createGame(createSelector([3, 14, 6]))
+  let live = createSession(game)
   live = gameSessionEngine.move(live, 'right')
   live = gameSessionEngine.rotate(live, 'clockwise')
   live = gameSessionEngine.drop(live, game).session
@@ -1093,23 +992,14 @@ test('replay reproduces the recorded action and per-piece statistics', () => {
 })
 
 test('a hard drop with no space below settles immediately without drop score', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([5, 6]),
-  })
-  const board = new Board(12, 22)
-  const session = Object.freeze({
-    id: 'session-1',
-    userId: 'user-1',
+  const game = createGame(createSelector([5, 6]))
+  const board = boardFixture()
+  const session = sessionFixture({
+    board,
     gameId: game.id,
     status: 'active',
-    board: createBoardSnapshot(board),
     statistics: statisticsFixture({ level: 2 }),
-    activePiece: Object.freeze({
-      key: '4Square',
-      angle: 0,
-      origin: Object.freeze({ row: 20, column: 5 }),
-    }),
+    activePiece: { key: '4Square', angle: 0, origin: { row: 20, column: 5 } },
     nextPieceKey: '4T',
     nextPieceIndex: 1,
   })
@@ -1125,11 +1015,8 @@ test('a hard drop with no space below settles immediately without drop score', (
 })
 
 test('a hard drop with space below still awards fall-distance score', () => {
-  const game = createPentixGame({
-    id: 'game-1',
-    selectPieceId: createSelector([5, 6]),
-  })
-  const live = createPentixGameSession({ id: 'session-1', userId: 'user-1', game })
+  const game = createGame(createSelector([5, 6]))
+  const live = createSession(game)
 
   const result = gameSessionEngine.drop(live, game)
 
@@ -1139,12 +1026,8 @@ test('a hard drop with space below still awards fall-distance score', () => {
 })
 
 test('demo planner randomly picks among equally best destinations', () => {
-  const game = createPentixGame({ id: 'game-1', selectPieceId: () => 0 })
-  const session = createPentixGameSession({
-    id: 'session-1',
-    userId: 'user-1',
-    game,
-  })
+  const game = createGame(() => 0 )
+  const session = createSession(game)
 
   const destination = planDemoDestination(session)
 
@@ -1157,8 +1040,8 @@ test('demo planner randomly picks among equally best destinations', () => {
 
 test('demo planner completes a line when one placement would clear it', () => {
   const board = new Board(3, 3)
-  board.setCell(2, 0, '4Square')
-  board.setCell(2, 1, '4Square')
+  board.setCell(2, 0, FILLER_PIECE_KEY)
+  board.setCell(2, 1, FILLER_PIECE_KEY)
 
   const session = {
     board: createBoardSnapshot(board),
@@ -1167,7 +1050,7 @@ test('demo planner completes a line when one placement would clear it', () => {
 
   const destination = planDemoDestination(session)
 
-  // Dropping into column 2 fills the bottom row; the `fullLines²` term makes
+  // Dropping into column 2 fills the bottom row; the `fullLines?` term makes
   // that placement beat the shallower columns 0 and 1. The row completes either
   // way, so the planner prefers the straight drop over the side-step into it.
   assert.deepEqual(destination, {
@@ -1181,7 +1064,7 @@ test('demo planner returns null when the active piece cannot be placed', () => {
   const board = new Board(3, 3)
   for (let row = 0; row < 3; row += 1) {
     for (let column = 0; column < 3; column += 1) {
-      board.setCell(row, column, '4Square')
+      board.setCell(row, column, FILLER_PIECE_KEY)
     }
   }
 
@@ -1195,13 +1078,13 @@ test('demo planner returns null when the active piece cannot be placed', () => {
 
 test('demo planner prefers the equal-scoring placement with more contacts', () => {
   const board = new Board(4, 3)
-  board.setCell(0, 0, '4Square')
-  board.setCell(0, 3, '4Square')
-  board.setCell(1, 0, '4Square')
-  board.setCell(2, 0, '4Square')
-  board.setCell(2, 1, '4Square')
-  board.setCell(2, 2, '4Square')
-  board.setCell(2, 3, '4Square')
+  board.setCell(0, 0, FILLER_PIECE_KEY)
+  board.setCell(0, 3, FILLER_PIECE_KEY)
+  board.setCell(1, 0, FILLER_PIECE_KEY)
+  board.setCell(2, 0, FILLER_PIECE_KEY)
+  board.setCell(2, 1, FILLER_PIECE_KEY)
+  board.setCell(2, 2, FILLER_PIECE_KEY)
+  board.setCell(2, 3, FILLER_PIECE_KEY)
 
   const session = {
     board: createBoardSnapshot(board),
@@ -1214,7 +1097,7 @@ test('demo planner prefers the equal-scoring placement with more contacts', () =
   // score. Column 1 lands beside the settled mino at (1,0) for two contacts,
   // while a drop in column 2 can side-step right on the last tick into the
   // column-3 pocket, touching the floor, the side wall, and the mino at (0,3)
-  // for three contacts — so the planner steers to column 2 and side-steps right
+  // for three contacts � so the planner steers to column 2 and side-steps right
   // after its hard drop.
   assert.deepEqual(destination, {
     angle: 0,
@@ -1225,9 +1108,9 @@ test('demo planner prefers the equal-scoring placement with more contacts', () =
 
 test('demo planner counts contacts per mino and prefers settled-mino contacts', () => {
   const board = new Board(5, 3)
-  board.setCell(1, 0, '4Square')
-  board.setCell(2, 0, '4Square')
-  board.setCell(1, 4, '4Square')
+  board.setCell(1, 0, FILLER_PIECE_KEY)
+  board.setCell(2, 0, FILLER_PIECE_KEY)
+  board.setCell(1, 4, FILLER_PIECE_KEY)
 
   const session = {
     board: createBoardSnapshot(board),
@@ -1250,9 +1133,9 @@ test('demo planner counts contacts per mino and prefers settled-mino contacts', 
 test('demo planner prefers non-wall placements when contacts tie', () => {
   const board = new Board(6, 3)
   for (let column = 0; column < 6; column += 1) {
-    board.setCell(2, column, '4Square')
+    board.setCell(2, column, FILLER_PIECE_KEY)
   }
-  board.setCell(1, 3, '4Square')
+  board.setCell(1, 3, FILLER_PIECE_KEY)
 
   const session = {
     board: createBoardSnapshot(board),
@@ -1271,15 +1154,15 @@ test('demo planner prefers non-wall placements when contacts tie', () => {
 
 // --- Demo last-tick move -----------------------------------------------------
 
-/** A session-like fixture: a fresh board plus the piece at a given placement. */
+/** A session-like fixture: a board of the given size plus the piece placement. */
 function demoSession({ width, height, filled = [], key, angle = 0, row, column }) {
-  const board = new Board(width, height)
+  const rows = Array.from({ length: height }, () => Array(width).fill(0))
   for (const [filledRow, filledColumn] of filled) {
-    board.setCell(filledRow, filledColumn, '4Square')
+    rows[filledRow][filledColumn] = 1
   }
 
   return {
-    board: createBoardSnapshot(board),
+    board: createBoardSnapshot(boardFixture(rows)),
     activePiece: { key, angle, origin: { row, column } },
   }
 }
@@ -1451,8 +1334,8 @@ test('the last-tick planner ignores a side-step that scores worse', () => {
 })
 
 test('the destination planner steers to the column the side-step starts from', () => {
-  const board = new Board(12, 22)
-  board.setCell(20, 11, '4Square')
+  const board = boardFixture()
+  board.setCell(20, 11, FILLER_PIECE_KEY)
   const session = {
     board: createBoardSnapshot(board),
     activePiece: { key: '1Line', angle: 0, origin: { row: 1, column: 6 } },
@@ -1460,7 +1343,7 @@ test('the destination planner steers to the column the side-step starts from', (
 
   // The best placement is on the floor under the settled mino, which is only
   // reachable by dropping in the column beside it and side-stepping right on the
-  // last tick — so the destination is that neighbour column, not the far corner,
+  // last tick � so the destination is that neighbour column, not the far corner,
   // and it reports the side-step for the log to append after its drop.
   assert.deepEqual(planDemoDestination(session), {
     angle: 0,
@@ -1482,7 +1365,7 @@ test('the destination planner prefers the placement that needs no side-step', ()
 
   // Both floor corners score identically with or without a side-step, so the
   // planner must never pick the middle column (which would only reach a corner
-  // by side-stepping) — it steers straight at a corner instead.
+  // by side-stepping) � it steers straight at a corner instead.
   assert.equal(destination.angle, 0)
   assert.ok(destination.column === 0 || destination.column === 2)
 })
@@ -1617,15 +1500,12 @@ test('the engine input orientation order matches repeated clockwise rotations', 
       .join(';')
 
   for (const piece of PIECE_CATALOG) {
-    const game = createPentixGame({
-      id: `game-orient-${piece.id}`,
-      selectPieceId: () => piece.id,
-    })
-    let session = createPentixGameSession({
-      id: `session-orient-${piece.id}`,
-      userId: 'user-orient',
+    const game = createGame(() => piece.id, `game-orient-${piece.id}`)
+    let session = createSession(
       game,
-    })
+      `session-orient-${piece.id}`,
+      'user-orient',
+    )
     const input = createDemoEngineInput(session)
 
     for (let index = 0; index < input.piece.length; index += 1) {
@@ -1730,6 +1610,10 @@ test('the demo engine registry resolves the built-in engines', () => {
   )
   assert.equal(delphi5DemoEngine.name, 'Delphi 5')
   assert.equal(randomDemoEngine.name, 'Random')
+  assert.equal(
+    chatGpt6LunaExtraHighDemoEngine.name,
+    'Chat GPT 6 Luna Extra High',
+  )
 })
 
 test('the demo engine registry summarizes engines for the UI', () => {
@@ -1866,6 +1750,23 @@ test('every registered engine plans a legal log without mutating its input', () 
   }
 })
 
+test('the Chat GPT 6 Luna Extra High engine plans a drop from an open board', () => {
+  const input = demoInput({
+    width: 12,
+    height: 22,
+    filled: [],
+    key: '4T',
+    row: 1,
+    column: 5,
+  })
+
+  const log = planWith(chatGpt6LunaExtraHighDemoEngine, input)
+
+  assert.ok(log.length > 0)
+  assert.equal(log.includes('H'), true)
+  assert.equal(actionAlphabetOnly(log), true)
+})
+
 test('a newly registered engine plans from the minimal input', () => {
   const registry = new DemoEngineRegistry()
   const engine = {
@@ -1892,15 +1793,8 @@ test('a newly registered engine plans from the minimal input', () => {
 })
 
 test('the engine input is the visible board, the piece cells, and the rotation point', () => {
-  const game = createPentixGame({
-    id: 'game-input',
-    selectPieceId: createSelector([0, 1]),
-  })
-  const session = createPentixGameSession({
-    id: 'session-input',
-    userId: 'user-input',
-    game,
-  })
+  const game = createGame(createSelector([0, 1]), 'game-input')
+  const session = createSession(game, 'session-input', 'user-input')
 
   const input = createDemoEngineInput(session)
 
@@ -1914,16 +1808,9 @@ test('the engine input is the visible board, the piece cells, and the rotation p
 
 test('the engine input lists exactly the reachable orientations', () => {
   const inputFor = (pieceId) => {
-    const game = createPentixGame({
-      id: `game-${pieceId}`,
-      selectPieceId: createSelector([pieceId, pieceId]),
-    })
+    const game = createGame([pieceId, pieceId], `game-${pieceId}`)
     return createDemoEngineInput(
-      createPentixGameSession({
-        id: `session-${pieceId}`,
-        userId: 'user-input',
-        game,
-      }),
+      createSession(game, `session-${pieceId}`, 'user-input'),
     )
   }
 
@@ -2014,34 +1901,18 @@ function boardWithBottomRightMono(width = 12, height = 22) {
 
 /** A real session for `pieceId` whose board is `boardRows`, plus its game. */
 function sessionWithBoard(pieceId, boardRows) {
-  const game = createPentixGame({
-    id: `game-board-${pieceId}`,
-    selectPieceId: () => pieceId,
-  })
-  const session = createPentixGameSession({
-    id: `session-board-${pieceId}`,
-    userId: 'user-board',
+  const game = createGame(() => pieceId, `game-board-${pieceId}`)
+  const session = createSession(
     game,
-  })
+    `session-board-${pieceId}`,
+    'user-board',
+  )
 
   return {
     game,
     session: {
       ...session,
-      board: {
-        width: boardRows[0].length,
-        height: boardRows.length,
-        rows: boardRows.map((row, rowIndex) =>
-          row.map((value, column) => ({
-            row: rowIndex,
-            column,
-            isOccupied: value === 1,
-            // A settled cell needs its piece key, otherwise locking the piece
-            // would drop it when the board is rebuilt.
-            pieceKey: value === 1 ? '4Square' : undefined,
-          })),
-        ),
-      },
+      board: createBoardSnapshot(boardFixture(boardRows)),
     },
   }
 }
@@ -2251,15 +2122,8 @@ test('the delphi5 engine rotates 4T and 4S as planned next to a corner mono', ()
 })
 
 test('replaying a delphi5 log as Action then Tick lands at the planned column', () => {
-  const game = createPentixGame({
-    id: 'game-demo',
-    selectPieceId: createSelector([0, 1]),
-  })
-  const session = createPentixGameSession({
-    id: 'session-demo',
-    userId: 'user-demo',
-    game,
-  })
+  const game = createGame(createSelector([0, 1]), 'game-demo')
+  const session = createSession(game, 'session-demo', 'user-demo')
   const input = createDemoEngineInput(session)
   const log = withFixedRandom(0, () =>
     delphi5DemoEngine.plan(input.board, input.piece, input.position),
@@ -2384,7 +2248,7 @@ function demoPlaybackEngine(id, plan) {
 }
 
 function demoPlaybackSession(seedColumn = 0) {
-  const game = createPentixGame({ id: 'demo-game', selectPieceId: () => 0 })
+  const game = createGame(() => 0 , 'demo-game')
   const session = createDemoSession({
     id: 'demo-session',
     userId: 'demo',
@@ -2407,7 +2271,7 @@ function playbackWithLog(game, session, engine, actions) {
 
 test('a demo session opens seeded at the demo starting level', () => {
   const { session } = demoPlaybackSession(7)
-  const occupied = session.board.rows.flat().filter((cell) => cell.isOccupied)
+  const occupied = occupiedCells(session.board)
 
   assert.equal(session.statistics.level, DEFAULT_DEMO_STARTING_LEVEL)
   assert.equal(DEFAULT_DEMO_STARTING_LEVEL, 9)
@@ -2420,23 +2284,19 @@ test('a demo session opens seeded at the demo starting level', () => {
 })
 
 test('seeding changes only the board', () => {
-  const game = createPentixGame({ id: 'demo-game', selectPieceId: () => 0 })
-  const plain = createPentixGameSession({
-    id: 'plain',
-    userId: 'demo',
-    game,
-  })
+  const game = createGame(() => 0 , 'demo-game')
+  const plain = createSession(game, 'plain', 'demo')
   const seeded = withSeededDemoMino(plain, 3)
 
   assert.deepEqual(seeded.statistics, plain.statistics)
   assert.equal(seeded.statistics.level, 1)
   assert.equal(
-    seeded.board.rows.flat().filter((cell) => cell.isOccupied).length,
+    occupiedCells(seeded.board).length,
     1,
   )
   assert.equal(
-    plain.board.rows.flat().some((cell) => cell.isOccupied),
-    false,
+    isBoardEmpty(plain.board),
+    true,
   )
 })
 
@@ -2485,13 +2345,7 @@ test('a settling drop leaves the spawned piece unsteered', () => {
   const { game, session } = demoPlaybackSession()
   const engine = demoPlaybackEngine('stub', () => 'HR')
 
-  let resting = { game, session }
-  for (let ticks = 0; ticks < 40; ticks += 1) {
-    if (!canDemoPieceMoveDown(resting.session)) {
-      break
-    }
-    resting = gameSessionEngine.tick(resting.session, resting.game)
-  }
+  const resting = restingSession(game, session)
 
   const playback = playbackWithLog(resting.game, resting.session, engine, 'HR')
   const dropped = advanceDemoPlayback(playback)
@@ -2614,13 +2468,7 @@ test('a discarded settling code is not recorded', () => {
   const { game, session } = demoPlaybackSession()
   const engine = demoPlaybackEngine('stub', () => 'HR')
 
-  let resting = { game, session }
-  for (let ticks = 0; ticks < 40; ticks += 1) {
-    if (!canDemoPieceMoveDown(resting.session)) {
-      break
-    }
-    resting = gameSessionEngine.tick(resting.session, resting.game)
-  }
+  const resting = restingSession(game, session)
 
   const playback = playbackWithLog(resting.game, resting.session, engine, 'HR')
   const dropped = advanceDemoPlayback(playback)
@@ -2635,7 +2483,7 @@ test('a discarded settling code is not recorded', () => {
 
 /** Plays one seeded demo game with a stub engine and the given plan. */
 function playedDemo(plan, seedColumn = 0) {
-  const game = createPentixGame({ id: 'compact-game', selectPieceId: () => 3 })
+  const game = createGame(() => 3 , 'compact-game')
   const session = createDemoSession({
     id: 'compact-session',
     userId: 'demo',
@@ -2667,7 +2515,7 @@ function compactOf(played) {
 
 /** A compact log with the given action strings on a fresh game. */
 function expandCodes(pieces, seedColumn = 0) {
-  const game = createPentixGame({ id: 'compact-game', selectPieceId: () => 3 })
+  const game = createGame(() => 3 , 'compact-game')
 
   return expandCompactDemoSessionLog(
     {
@@ -2699,9 +2547,9 @@ test('a compact action string gains one tick after each code', () => {
 
 test('a compact log keeps its opening level and seed column', () => {
   const expanded = expandCodes([], 5)
-  const game = createPentixGame({ id: 'compact-game', selectPieceId: () => 3 })
+  const game = createGame(() => 3 , 'compact-game')
   const session = replayPentixGameSession(expanded, game)
-  const occupied = session.board.rows.flat().filter((cell) => cell.isOccupied)
+  const occupied = occupiedCells(session.board)
 
   assert.equal(expanded.level, DEFAULT_DEMO_STARTING_LEVEL)
   assert.equal(expanded.seedColumn, 5)
@@ -2777,9 +2625,9 @@ test('a full delphi5 game expands to its own live log', () => {
 
 // --- Compact codecs ----------------------------------------------------------
 
-/** A `12 × 22` board with the given settled cells, each with a piece key. */
+/** A `12 ? 22` board with the given settled cells, each with a piece key. */
 function settledBoard(cells) {
-  const board = new Board(12, 22)
+  const board = boardFixture()
   for (const [row, column, pieceKey] of cells) {
     board.setCell(row, column, pieceKey)
   }
@@ -2801,7 +2649,7 @@ test('a board line round-trips occupancy', () => {
   const decoded = decodeBoardLine(12, 22, line)
   assert.equal(decoded.width, 12)
   assert.equal(decoded.height, 22)
-  assert.equal(decoded.rows.flat().filter((cell) => cell.isOccupied).length, 2)
+  assert.equal(occupiedCells(decoded).length, 2)
   assert.equal(decoded.rows[0][0].isOccupied, true)
   assert.equal(decoded.rows[21][11].isOccupied, true)
   assert.equal(decoded.rows[0][0].pieceKey, undefined)
@@ -2820,7 +2668,7 @@ test('a cell value round-trips a piece colour', () => {
   const settled = decoded.rows[0][0]
   assert.equal(settled.isOccupied, true)
   assert.equal(settled.pieceKey, '4T')
-  assert.equal(decoded.rows.flat().filter((cell) => cell.isOccupied).length, 1)
+  assert.equal(occupiedCells(decoded).length, 1)
   assert.equal(decoded.rows[1][0].isOccupied, false)
   assert.equal(decoded.rows[1][0].pieceKey, undefined)
 })

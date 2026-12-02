@@ -83,10 +83,7 @@ export class Board {
   }
 
   clearCell(row: number, column: number): BoardCell {
-    this.assertInBounds(row, column)
-    const nextCell = createBoardCell(row, column)
-    this.cells[row][column] = nextCell
-    return nextCell
+    return this.setCell(row, column)
   }
 
   toRows(): readonly (readonly BoardCell[])[] {
