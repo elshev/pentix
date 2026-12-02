@@ -8,18 +8,13 @@ import {
   createPentixGameSession,
   createUser,
   demoEngineRegistry,
-  gameSessionEngine,
-  getPieceDefinition,
   replayPentixGameSession,
   utcInstantNow,
   type ILogger,
-  type MoveDirection,
   type DemoEngine,
   type PentixGame,
   type PentixGameSession,
   type PieceIdSelector,
-  type RotateDirection,
-  type SessionAction,
   type SessionActionLog,
   type User,
 } from '../../../packages/pentix-core/dist/index.js'
@@ -383,23 +378,6 @@ export class PentixGameLifecycle {
     return result.session
   }
 
-  private resolveSession(sessionId: string): {
-    session: PentixGameSession
-    game: PentixGame
-  } {
-    const session = this.sessions.get(sessionId)
-    if (session === undefined) {
-      throw new HttpError(HttpStatus.notFound404, `PentixGameSession ${sessionId} was not found.`)
-    }
-
-    const game = this.games.get(session.gameId)
-    if (game === undefined) {
-      throw new HttpError(HttpStatus.notFound404, `PentixGame ${session.gameId} was not found.`)
-    }
-
-    return { session, game }
-  }
-
   private createEmptyLog(session: PentixGameSession): SessionActionLog {
     return Object.freeze({
       sessionId: session.id,
@@ -407,62 +385,6 @@ export class PentixGameLifecycle {
       gameId: session.gameId,
       pieces: Object.freeze([]),
     })
-  }
-
-  private appendAction(
-    log: SessionActionLog,
-    session: PentixGameSession,
-    action: SessionAction,
-  ): SessionActionLog {
-    const pieceId = getPieceDefinition(session.activePiece.key).id
-    const pieces = log.pieces.map((piece) => ({
-      pieceId: piece.pieceId,
-      actions: piece.actions,
-    }))
-
-    const lastPiece = pieces[pieces.length - 1]
-    // One entry per played piece, so an entry index aligns with the active
-    // piece index even when two pieces in a row carry the same id.
-    if (lastPiece === undefined || pieces.length <= session.nextPieceIndex - 1) {
-      pieces.push({ pieceId, actions: action })
-    } else {
-      lastPiece.actions += action
-    }
-
-    return Object.freeze({
-      sessionId: log.sessionId,
-      userId: log.userId,
-      gameId: log.gameId,
-      pieces: Object.freeze(
-        pieces.map((piece) =>
-          Object.freeze({ pieceId: piece.pieceId, actions: piece.actions }),
-        ),
-      ),
-    })
-  }
-
-  private async persistAction(
-    preOpSession: PentixGameSession,
-    action: SessionAction,
-    updatedSession: PentixGameSession,
-    updatedGame?: PentixGame,
-  ): Promise<PentixGameSession> {
-    const log =
-      this.sessionLogs.get(preOpSession.id) ??
-      this.createEmptyLog(preOpSession)
-    const nextLog = this.appendAction(log, preOpSession, action)
-
-    await this.storage.sessions.save(nextLog)
-    this.sessionLogs.set(preOpSession.id, nextLog)
-    this.sessions.set(updatedSession.id, updatedSession)
-
-    if (updatedGame !== undefined) {
-      await this.storage.games.save(updatedGame)
-      this.games.set(updatedGame.id, updatedGame)
-    }
-
-    await this.recordFinished(preOpSession, updatedSession)
-    return updatedSession
   }
 
   /**
@@ -494,40 +416,6 @@ export class PentixGameLifecycle {
       userId: user.id,
       score: after.statistics.score,
     })
-  }
-
-  async move(
-    sessionId: string,
-    direction: MoveDirection,
-  ): Promise<PentixGameSession> {
-    const { session } = this.resolveSession(sessionId)
-    const updated = gameSessionEngine.move(session, direction)
-    return this.persistAction(session, direction === 'left' ? 'L' : 'R', updated)
-  }
-
-  async rotate(
-    sessionId: string,
-    direction: RotateDirection,
-  ): Promise<PentixGameSession> {
-    const { session } = this.resolveSession(sessionId)
-    const updated = gameSessionEngine.rotate(session, direction)
-    return this.persistAction(
-      session,
-      direction === 'clockwise' ? 'C' : 'A',
-      updated,
-    )
-  }
-
-  async tick(sessionId: string): Promise<PentixGameSession> {
-    const { session, game } = this.resolveSession(sessionId)
-    const result = gameSessionEngine.tick(session, game, this.selectPieceId)
-    return this.persistAction(session, 'T', result.session, result.game)
-  }
-
-  async drop(sessionId: string): Promise<PentixGameSession> {
-    const { session, game } = this.resolveSession(sessionId)
-    const result = gameSessionEngine.drop(session, game, this.selectPieceId)
-    return this.persistAction(session, 'H', result.session, result.game)
   }
 }
 
@@ -606,6 +494,7 @@ export async function createPentixServer(
           highScores,
           lifecycle,
           createId: context.createId ?? uuidv7,
+          logger,
         },
         request,
         user,

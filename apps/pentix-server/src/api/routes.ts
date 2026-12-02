@@ -9,6 +9,7 @@ import type { ClientLogService } from '../client-logs.js'
 import type { PentixAppEnv } from '../app-env.js'
 import { DEFAULT_DEMO_RUN_GAME_COUNT, type DemoRunService } from '../demo-runs.js'
 import { buildGameReplay } from '../game-replays.js'
+import { buildGameHighScores } from '../game-high-scores.js'
 import { buildHighScoreDetail } from '../high-score-details.js'
 import type { HighScoreService } from '../high-scores.js'
 import type {
@@ -37,16 +38,16 @@ import {
   ErrorResponseSchema,
   GameReplayParamsSchema,
   GameReplaySchema,
+  GameHighScoreListSchema,
+  GameHighScoreParamsSchema,
   HighScoreDetailParamsSchema,
   HighScoreDetailSchema,
   HighScoreListSchema,
   HighScoreQuerySchema,
   LoginRequestSchema,
-  MoveRequestSchema,
   PentixGameSchema,
   PentixGameSessionSchema,
   RegisterRequestSchema,
-  RotateRequestSchema,
   SessionImportRequestSchema,
   SessionImportSchema,
   StartDemoRunRequestSchema,
@@ -328,112 +329,6 @@ const nextPieceRoute = createRoute({
   },
 })
 
-const moveRoute = createRoute({
-  method: 'post',
-  path: versionedPath('/game-sessions/{id}/move'),
-  tags: ['Gameplay'],
-  summary: 'Shift the active piece one column',
-  request: {
-    params: idParams('Game session id'),
-    body: {
-      content: { 'application/json': { schema: MoveRequestSchema } },
-    },
-  },
-  responses: {
-    200: {
-      description: 'The updated session.',
-      content: { 'application/json': { schema: PentixGameSessionSchema } },
-    },
-    400: {
-      description: 'The id or direction is invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    404: {
-      description: 'The session was not found.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    415: {
-      description: 'A body was sent without a JSON content type.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-  },
-})
-
-const rotateRoute = createRoute({
-  method: 'post',
-  path: versionedPath('/game-sessions/{id}/rotate'),
-  tags: ['Gameplay'],
-  summary: 'Rotate the active piece',
-  request: {
-    params: idParams('Game session id'),
-    body: {
-      content: { 'application/json': { schema: RotateRequestSchema } },
-    },
-  },
-  responses: {
-    200: {
-      description: 'The updated session.',
-      content: { 'application/json': { schema: PentixGameSessionSchema } },
-    },
-    400: {
-      description: 'The id or direction is invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    404: {
-      description: 'The session was not found.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    415: {
-      description: 'A body was sent without a JSON content type.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-  },
-})
-
-const tickRoute = createRoute({
-  method: 'post',
-  path: versionedPath('/game-sessions/{id}/tick'),
-  tags: ['Gameplay'],
-  summary: 'Step gravity once',
-  request: { params: idParams('Game session id') },
-  responses: {
-    200: {
-      description: 'The updated session.',
-      content: { 'application/json': { schema: PentixGameSessionSchema } },
-    },
-    400: {
-      description: 'The id is not a UUIDv7 value.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    404: {
-      description: 'The session was not found.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-  },
-})
-
-const dropRoute = createRoute({
-  method: 'post',
-  path: versionedPath('/game-sessions/{id}/drop'),
-  tags: ['Gameplay'],
-  summary: 'Hard-drop the active piece',
-  request: { params: idParams('Game session id') },
-  responses: {
-    200: {
-      description: 'The updated session.',
-      content: { 'application/json': { schema: PentixGameSessionSchema } },
-    },
-    400: {
-      description: 'The id is not a UUIDv7 value.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    404: {
-      description: 'The session was not found.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-  },
-})
-
 const startDemoRunRoute = createRoute({
   method: 'post',
   path: versionedPath('/demo-runs'),
@@ -528,6 +423,32 @@ const getHighScoreDetailRoute = createRoute({
   },
 })
 
+const getGameHighScoresRoute = createRoute({
+  method: 'get',
+  path: versionedPath('/high-scores/{sessionId}/game'),
+  tags: ['High scores'],
+  summary: 'List the best finished sessions of one game, one row per user',
+  request: {
+    params: GameHighScoreParamsSchema,
+    query: HighScoreQuerySchema,
+  },
+  responses: {
+    200: {
+      description:
+        'The best finished sessions of the game, with one row per user.',
+      content: { 'application/json': { schema: GameHighScoreListSchema } },
+    },
+    400: {
+      description: 'The session id or the type filter is invalid.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+    404: {
+      description: 'The session, its log, or its game was not found.',
+      content: { 'application/json': { schema: ErrorResponseSchema } },
+    },
+  },
+})
+
 const importFinishedSessionRoute = createRoute({
   method: 'post',
   path: versionedPath('/session-imports'),
@@ -603,14 +524,11 @@ export const PENTIX_ROUTE_CONFIGS = [
   listUsersRoute,
   getUserRoute,
   nextPieceRoute,
-  moveRoute,
-  rotateRoute,
-  tickRoute,
-  dropRoute,
   startDemoRunRoute,
   getDemoRunRoute,
   listHighScoresRoute,
   getHighScoreDetailRoute,
+  getGameHighScoresRoute,
   importFinishedSessionRoute,
   submitClientLogsRoute,
 ] as const
@@ -741,44 +659,6 @@ export function buildPentixRoutes(
     )
   }
 
-  const move: RouteHandler<typeof moveRoute> = async (c) => {
-    const { id } = c.req.valid('param')
-    const { direction } = c.req.valid('json')
-    return writeJson(
-      c,
-      HttpStatus.ok200,
-      toCompactSession(await lifecycle.move(id, direction)),
-    )
-  }
-
-  const rotate: RouteHandler<typeof rotateRoute> = async (c) => {
-    const { id } = c.req.valid('param')
-    const { direction } = c.req.valid('json')
-    return writeJson(
-      c,
-      HttpStatus.ok200,
-      toCompactSession(await lifecycle.rotate(id, direction)),
-    )
-  }
-
-  const tick: RouteHandler<typeof tickRoute> = async (c) => {
-    const { id } = c.req.valid('param')
-    return writeJson(
-      c,
-      HttpStatus.ok200,
-      toCompactSession(await lifecycle.tick(id)),
-    )
-  }
-
-  const drop: RouteHandler<typeof dropRoute> = async (c) => {
-    const { id } = c.req.valid('param')
-    return writeJson(
-      c,
-      HttpStatus.ok200,
-      toCompactSession(await lifecycle.drop(id)),
-    )
-  }
-
   const startDemoRun: RouteHandler<typeof startDemoRunRoute> = (c) => {
     const body = c.req.valid('json')
     const gameCount = body?.gameCount ?? DEFAULT_DEMO_RUN_GAME_COUNT
@@ -831,6 +711,24 @@ export function buildPentixRoutes(
     return writeJson(c, HttpStatus.ok200, detail)
   }
 
+  const getGameHighScores: RouteHandler<typeof getGameHighScoresRoute> = (c) => {
+    const { sessionId } = c.req.valid('param')
+    const { type } = c.req.valid('query')
+    const list = buildGameHighScores(lifecycle, highScores, sessionId, type)
+    if (list === undefined) {
+      throw new HttpError(
+        HttpStatus.notFound404,
+        `High score session ${sessionId} was not found.`,
+      )
+    }
+
+    return writeJson(c, HttpStatus.ok200, {
+      gameId: list.gameId,
+      type: list.type,
+      scores: list.scores.map((row) => toCompactHighScore(row)),
+    })
+  }
+
   const submitClientLogs: RouteHandler<
     typeof submitClientLogsRoute,
     PentixAppEnv
@@ -865,14 +763,11 @@ export function buildPentixRoutes(
     { route: listUsersRoute, handler: listUsers },
     { route: getUserRoute, handler: getUser },
     { route: nextPieceRoute, handler: nextPiece },
-    { route: moveRoute, handler: move },
-    { route: rotateRoute, handler: rotate },
-    { route: tickRoute, handler: tick },
-    { route: dropRoute, handler: drop },
     { route: startDemoRunRoute, handler: startDemoRun },
     { route: getDemoRunRoute, handler: getDemoRun },
     { route: listHighScoresRoute, handler: listHighScores },
     { route: getHighScoreDetailRoute, handler: getHighScoreDetail },
+    { route: getGameHighScoresRoute, handler: getGameHighScores },
     { route: importFinishedSessionRoute, handler: importFinishedSession },
     { route: submitClientLogsRoute, handler: submitClientLogs },
   ] as const

@@ -82,16 +82,14 @@ function toActions(
 }
 
 /**
- * Returns the finished sessions of one game in table order, capped at `count`.
- * A date comes from the high-score row when one exists, and from the UUIDv7
- * timestamp of the session id otherwise. A session with neither date is
- * skipped.
+ * Returns every finished session of one game in table order. A date comes from
+ * the high-score row when one exists, and from the UUIDv7 timestamp of the
+ * session id otherwise. A session with neither date is skipped.
  */
-export function rankGameSessions(
+export function rankAllGameSessions(
   lifecycle: PentixGameLifecycle,
   highScores: HighScoreService,
   gameId: string,
-  count: number,
 ): readonly RankedGameSession[] {
   const ranked: RankedGameSession[] = []
   for (const record of lifecycle.listGameSessions(gameId)) {
@@ -110,7 +108,24 @@ export function rankGameSessions(
   }
 
   ranked.sort(compareRankedSessions)
-  return Object.freeze(ranked.slice(0, count))
+  return Object.freeze(ranked)
+}
+
+/**
+ * Returns the finished sessions of one game in table order, capped at `count`.
+ * A date comes from the high-score row when one exists, and from the UUIDv7
+ * timestamp of the session id otherwise. A session with neither date is
+ * skipped.
+ */
+export function rankGameSessions(
+  lifecycle: PentixGameLifecycle,
+  highScores: HighScoreService,
+  gameId: string,
+  bestSessionCount: number,
+): readonly RankedGameSession[] {
+  return Object.freeze(
+    rankAllGameSessions(lifecycle, highScores, gameId).slice(0, bestSessionCount),
+  )
 }
 
 /** Reduces one ranked session to the score statistics of a detail body. */

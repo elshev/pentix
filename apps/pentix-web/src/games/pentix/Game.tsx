@@ -17,10 +17,12 @@ import { Controls } from './Controls.tsx'
 import { Hud } from './Hud.tsx'
 import { RightPanel, type RightPanelId } from './RightPanel.tsx'
 import { Settings } from './Settings.tsx'
+import { GameHighScoreDialog } from './GameHighScoreDialog.tsx'
 import { showsCurrentPlayerRow } from './highScoreRows.ts'
 import { useDemoController } from './useDemoController.ts'
 import { useDemoRestart } from './useDemoRestart.ts'
 import { useGameEventLog } from './useGameEventLog.ts'
+import { useGameHighScores } from './useGameHighScores.ts'
 import { useGameLoop } from './useGameLoop.ts'
 import { useGameOverCooldown } from './useGameOverCooldown.ts'
 import { useHighScores } from './useHighScores.ts'
@@ -129,6 +131,15 @@ export function Game({
   const [showAiScores, setShowAiScores] = useState(false)
   const scores = useHighScores()
 
+  // The game dialog reads the best results of the game that owns one stored row.
+  // Its AI checkbox shares the panel value, so the two surfaces never disagree.
+  const [gameScoresRow, setGameScoresRow] = useState<HighScoreRow | undefined>(
+    undefined,
+  )
+  const [gameScoresTrigger, setGameScoresTrigger] =
+    useState<HTMLButtonElement | null>(null)
+  const gameScores = useGameHighScores()
+
   // The running player joins the table as one row, and the current score places
   // it. A finished game drops the row, because the import then stores the
   // session under its own server id. The name is the signed-in user, or the
@@ -164,6 +175,22 @@ export function Game({
     if (rightPanel === 'high-scores') {
       scores.read(next)
     }
+    if (gameScoresRow !== undefined) {
+      gameScores.read(gameScoresRow.sessionId, next)
+    }
+  }
+
+  function openGameScores(
+    row: HighScoreRow,
+    trigger: HTMLButtonElement,
+  ): void {
+    setGameScoresTrigger(trigger)
+    setGameScoresRow(row)
+    gameScores.read(row.sessionId, showAiScores)
+  }
+
+  function closeGameScores(): void {
+    setGameScoresRow(undefined)
   }
 
   function toggleStats() {
@@ -314,8 +341,18 @@ export function Game({
           currentRow={currentPlayerRow}
           showAiScores={showAiScores}
           onShowAiScoresChange={changeShowAiScores}
+          onOpenGameScores={openGameScores}
         />
       </div>
+      {gameScoresRow === undefined ? null : (
+        <GameHighScoreDialog
+          scores={gameScores}
+          returnFocusTo={gameScoresTrigger}
+          showAiScores={showAiScores}
+          onShowAiScoresChange={changeShowAiScores}
+          onClose={closeGameScores}
+        />
+      )}
     </section>
   )
 }

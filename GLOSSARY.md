@@ -49,6 +49,18 @@ Avoid: player row, own row, highlight row.
 **Latest score row** (`latestHumanSessionId`) — The human row of one answer with the greatest `achievedAt`, and the smaller session id when two rows share a date. `latestHumanSessionId` in `apps/pentix-web/src/api/highScores.ts` returns its session id, or `undefined` when the answer holds no human row. The table marks that row with `scores__row--latest` and the title `Latest score`, so the run that ended last stands out from the stored rows.
 Avoid: last row, best row, newest row.
 
+**Game high scores** (`GET /v1/high-scores/{sessionId}/game`) — The best finished sessions of one game, ranked by score descending, then `achievedAt`, then the session id. The read keeps one row per user, which is that user's best result, and caps the list at `GAME_HIGH_SCORE_ROW_COUNT` (`20`). The response carries `gameId`, `type`, and five-position entries. `buildGameHighScores` in `apps/pentix-server/src/game-high-scores.ts` builds it.
+Avoid: game leaderboard, game table, per-game scores.
+
+**Game high-score dialog** (`GameHighScoreDialog`) — The modal dialog that lists one game's `Game high scores`. A `Scores` button on a stored row opens it. It carries the `Game high scores` heading, a `Close` button, the shared `AI` checkbox, and the same rank, name, score, and date columns as the panel. It holds no current-player row. `useGameHighScores` in `apps/pentix-web/src/games/pentix/` owns its read and keeps the `gameId`.
+Avoid: popup, dropdown, game panel.
+
+**Loading overlay** (`LoadingOverlay`, `beginLoading`) — The app-wide layer over the page while at least one load runs. `beginLoading(message)` raises the load count and answers the stop function, and the last stop hides the layer. The layer carries `role` `status` and `aria-live` `polite`, blocks pointer input, and pauses no game timer. The store lives in `apps/pentix-web/src/loading/loadingStore.ts`.
+Avoid: spinner, splash screen, progress bar.
+
+**Loading spinner** (`loading-overlay__spinner`) — The rotating ring inside the `Loading overlay`. It carries `aria-hidden` with the value `true`, because the overlay message carries the status. The ring stops when the layer hides, and it pauses no game timer.
+Avoid: spinner icon, loader, throbber.
+
 **Game replay** (`GameReplay`) — One stored game with the best finished sessions of that game and their per-piece action strings. `GET /v1/games/{gameId}/replays` returns it. `game.board` is one row-major `0`/`1` line, `game.pieceIds` is base64 with one byte per id, and entry `j` of `bestSessions[i].actions` applies to `game.pieceIds[j]`. The list orders by score descending, then `achievedAt`, then the session id, and `bestSessionCount` caps it.
 Avoid: replay file, playback page.
 

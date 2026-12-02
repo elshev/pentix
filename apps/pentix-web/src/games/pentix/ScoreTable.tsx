@@ -1,0 +1,68 @@
+/** The score table shell, shared by the panel and the game dialog. */
+import type { Ref } from 'react'
+
+import {
+  latestHumanSessionId,
+  type HighScoreRow,
+} from '../../api/highScores.ts'
+import { withCurrentPlayerRow } from './highScoreRows.ts'
+import { ScoreRow } from './ScoreRow.tsx'
+
+interface ScoreTableProps {
+  readonly rows: readonly HighScoreRow[]
+  /** The running player session as a row, or `undefined` outside one. */
+  readonly currentRow?: HighScoreRow
+  readonly label: string
+  /** When present, the table carries the `Game` column and its action. */
+  readonly onOpenGameScores?: (
+    row: HighScoreRow,
+    trigger: HTMLButtonElement,
+  ) => void
+  readonly currentRowRef?: Ref<HTMLTableRowElement>
+}
+
+export function ScoreTable({
+  rows,
+  currentRow,
+  label,
+  onOpenGameScores,
+  currentRowRef,
+}: ScoreTableProps) {
+  const placedRows = withCurrentPlayerRow(rows, currentRow)
+  const latestSessionId = latestHumanSessionId(rows)
+
+  return (
+    <table className="scores__table" aria-label={label}>
+      <thead>
+        <tr>
+          <th scope="col" className="scores__rank">
+            Rank
+          </th>
+          <th scope="col">Name</th>
+          <th scope="col" className="scores__score">
+            Score
+          </th>
+          <th scope="col">Date</th>
+          {onOpenGameScores === undefined ? null : (
+            <th scope="col" className="scores__game">
+              Game
+            </th>
+          )}
+        </tr>
+      </thead>
+      <tbody>
+        {placedRows.map(({ row, isCurrent }, index) => (
+          <ScoreRow
+            key={row.sessionId}
+            row={row}
+            rank={index + 1}
+            isCurrent={isCurrent}
+            isLatest={!isCurrent && row.sessionId === latestSessionId}
+            rowRef={isCurrent ? currentRowRef : undefined}
+            onOpenGameScores={onOpenGameScores}
+          />
+        ))}
+      </tbody>
+    </table>
+  )
+}

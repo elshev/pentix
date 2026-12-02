@@ -6,7 +6,7 @@ Define the OpenAPI 3.1 document and the browser Swagger UI that expose and exerc
 ## Requirements
 ### Requirement: PentixServer publishes a machine-readable OpenAPI document
 
-`PentixServer` SHALL serve `GET /openapi.json` with `200 OK` and an OpenAPI `3.1.0` JSON document. The document SHALL describe every API endpoint the server exposes — `POST /v1/games`, `GET /v1/games/{gameId}/replays`, `POST /v1/game-sessions`, `POST /v1/game-sessions/{id}/next-piece`, `POST /v1/game-sessions/{id}/move`, `POST /v1/game-sessions/{id}/rotate`, `POST /v1/game-sessions/{id}/tick`, `POST /v1/game-sessions/{id}/drop`, `POST /v1/session-imports`, `POST /v1/users`, `GET /v1/users`, `GET /v1/users/{id}`, `POST /v1/demo-runs`, `GET /v1/demo-runs/{id}`, `GET /v1/high-scores`, `GET /v1/high-scores/{sessionId}`, and `POST /v1/client-logs` — without restating their business rules. The two documentation endpoints SHALL be excluded from the document, so the console lists API operations only.
+`PentixServer` SHALL serve `GET /openapi.json` with `200 OK` and an OpenAPI `3.1.0` JSON document. The document SHALL describe every API endpoint the server exposes — `POST /v1/games`, `GET /v1/games/{gameId}/replays`, `POST /v1/game-sessions`, `POST /v1/game-sessions/{id}/next-piece`, `POST /v1/session-imports`, `POST /v1/users`, `GET /v1/users`, `GET /v1/users/{id}`, `POST /v1/demo-runs`, `GET /v1/demo-runs/{id}`, `GET /v1/high-scores`, `GET /v1/high-scores/{sessionId}`, `GET /v1/high-scores/{sessionId}/game`, and `POST /v1/client-logs` — without restating their business rules. The two documentation endpoints SHALL be excluded from the document, so the console lists API operations only.
 
 Each operation in the document SHALL carry its HTTP method, path, and a summary. It SHALL carry a tag that groups the operation with the capability that owns it. It SHALL carry its path parameters and its request body schema when it accepts one. It SHALL carry the response schemas for the status codes it returns. The document SHALL be generated from the same zod schemas that the routes use to validate requests. It SHALL NOT be a separately maintained file. The document's `servers` entry SHALL be the origin of the request that fetched it. A client that executes operations from the document then targets the running host and port.
 
@@ -27,17 +27,19 @@ Every operation path in the document SHALL carry the `/v1` prefix. The document 
 - **WHEN** a client fetches the document
 - **THEN** its `info.version` field is `1.0.0`
 
-#### Scenario: The document documents the three score reads
+#### Scenario: The document documents the four score reads
 
 - **GIVEN** a running `PentixServer`
 - **WHEN** a client reads the document
-- **THEN** it lists `GET /v1/high-scores`, `GET /v1/high-scores/{sessionId}`, and `GET /v1/games/{gameId}/replays`
-- **AND** the two high-score operations carry the `High scores` tag
+- **THEN** it lists `GET /v1/high-scores`, `GET /v1/high-scores/{sessionId}`, `GET /v1/high-scores/{sessionId}/game`, and `GET /v1/games/{gameId}/replays`
+- **AND** the three high-score operations carry the `High scores` tag
 - **AND** the replay operation carries the `Games` tag
 - **AND** the list operation documents the required `type` query parameter with its `ai`, `human`, and `both` values
 - **AND** the list entry schema documents the five positions in order, with the user type last
 - **AND** the detail operation documents the optional `bestSessionCount` query parameter and the `200`, `400`, and `404` response schemas
 - **AND** the detail schema carries no `game` field and no `actions` field
+- **AND** the game operation documents its `sessionId` path parameter, the required `type` query parameter, and its `200`, `400`, and `404` response schemas
+- **AND** the game schema carries `gameId`, `type`, and `scores`, and it reuses the list entry schema
 - **AND** the replay operation documents its path parameter, the `bestSessionCount` parameter, and the `200`, `400`, and `404` schemas
 - **AND** the replay `game` schema documents `board` as a `0`/`1` line and `pieceIds` as a base64 string
 - **AND** each replay session schema documents an `actions` array of per-piece action strings

@@ -31,6 +31,21 @@ export function highScoreEndpoint(
 }
 
 /**
+ * Returns the game high-score endpoint for one origin, one session id, and one
+ * table set. An empty origin means the page origin, so the path stays relative.
+ */
+export function gameHighScoreEndpoint(
+  origin: string,
+  sessionId: string,
+  type: HighScoreListType,
+): string {
+  return originEndpoint(
+    origin,
+    `${HIGH_SCORE_PATH}/${encodeURIComponent(sessionId)}/game?type=${type}`,
+  )
+}
+
+/**
  * Reads `VITE_PENTIX_SERVER_ORIGIN`. An absent or empty value means the page
  * origin. The name is read at call time, so a test can run without Vite.
  */

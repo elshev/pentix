@@ -3,8 +3,6 @@
  * becomes visible or when the checkbox changes; an older answer never replaces
  * a newer one.
  */
-import { useRef, useState } from 'react'
-
 import {
   configuredServerOrigin,
   highScoreEndpoint,
@@ -12,9 +10,14 @@ import {
 } from '../../api/endpoint.ts'
 import { fetchHighScores, type HighScoreRow } from '../../api/highScores.ts'
 import { clientLogger } from '../../logging/clientLogger.ts'
+import {
+  EMPTY_SCORE_ROWS,
+  type ScoreReadState,
+} from './highScoreRows.ts'
+import { useScoreRead } from './useScoreRead.ts'
 
 /** The state of the newest read. */
-export type HighScoreReadState = 'idle' | 'loading' | 'ready' | 'failed'
+export type HighScoreReadState = ScoreReadState
 
 /** The rows of the last good read, the newest state, and the read starter. */
 export interface HighScoreRead {
@@ -34,35 +37,21 @@ export function highScoreListType(showAiScores: boolean): HighScoreListType {
  * read succeeds, so a failure never empties the table.
  */
 export function useHighScores(): HighScoreRead {
-  const [state, setState] = useState<HighScoreReadState>('idle')
-  const [rows, setRows] = useState<readonly HighScoreRow[]>([])
-  const newestReadId = useRef(0)
+  const scoreRead = useScoreRead<readonly HighScoreRow[]>()
 
   function read(showAiScores: boolean): void {
     const type = highScoreListType(showAiScores)
     const endpoint = highScoreEndpoint(configuredServerOrigin(), type)
-    newestReadId.current += 1
-    const readId = newestReadId.current
-    setState('loading')
-
-    void fetchHighScores(fetch, endpoint, type)
-      .then((answer) => {
-        if (newestReadId.current !== readId) {
-          return
-        }
-
-        setRows(answer)
-        setState('ready')
-      })
-      .catch(() => {
-        if (newestReadId.current !== readId) {
-          return
-        }
-
-        setState('failed')
-        clientLogger.warn('High scores load failed', { endpoint })
-      })
+    scoreRead.read({
+      fetchAnswer: () => fetchHighScores(fetch, endpoint, type),
+      onFailure: () =>
+        clientLogger.warn('High scores load failed', { endpoint }),
+    })
   }
 
-  return { state, rows, read }
+  return {
+    state: scoreRead.state,
+    rows: scoreRead.answer ?? EMPTY_SCORE_ROWS,
+    read,
+  }
 }

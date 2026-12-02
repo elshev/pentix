@@ -97,9 +97,7 @@ NOT hold a JSON number array.
 ### Requirement: The compact session body replaces the board snapshot
 
 Every game-session operation SHALL return a compact session body. The operations
-are `POST /v1/game-sessions`, `POST /v1/game-sessions/{id}/next-piece`,
-`POST /v1/game-sessions/{id}/move`, `POST /v1/game-sessions/{id}/rotate`,
-`POST /v1/game-sessions/{id}/tick`, and `POST /v1/game-sessions/{id}/drop`.
+are `POST /v1/game-sessions` and `POST /v1/game-sessions/{id}/next-piece`.
 Each body SHALL hold `id`, `userId`, `gameId`, `status`, `width`, `height`,
 `cells`, `statistics`, `activePiece`, `nextPieceKey`, and `nextPieceIndex`.
 `cells` SHALL hold the base64 cell value of the session board, so a settled cell
@@ -122,13 +120,14 @@ hold a `board` field and SHALL NOT hold a JSON number array.
 - **THEN** each locked cell reports the key of the piece that locked there
 - **AND** the empty cells stay empty
 
-#### Scenario: A mutation response keeps the session state
+#### Scenario: A next-piece response keeps the session state
 
-- **GIVEN** a session with an active piece
-- **WHEN** a client sends `POST /v1/game-sessions/{id}/move` with `right`
-- **THEN** `statistics.actions.moves` rises by one
-- **AND** `activePiece.origin.column` rises by one
-- **AND** `nextPieceIndex` does not change
+- **GIVEN** a session with an active piece and a preview piece
+- **WHEN** a client sends `POST /v1/game-sessions/{id}/next-piece`
+- **THEN** the response status is `200`
+- **AND** the body holds those eleven fields
+- **AND** the previous preview is the active piece
+- **AND** `nextPieceIndex` rises by one
 
 ### Requirement: Shared compact codecs encode a timestamp
 

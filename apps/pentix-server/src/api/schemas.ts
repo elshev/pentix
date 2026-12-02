@@ -4,6 +4,7 @@ import { z } from '@hono/zod-openapi'
 import {
   CORRELATION_ID_HEADER,
   CORRELATION_ID_MAX_LENGTH,
+  GAME_HIGH_SCORE_ROW_COUNT,
   LOG_LEVELS,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -176,6 +177,30 @@ export const HighScoreListSchema = z
     scores: z.array(HighScoreEntrySchema).readonly(),
   })
   .openapi('HighScoreList')
+
+/** The path parameter of one game high-score read. */
+export const GameHighScoreParamsSchema = z
+  .object({
+    sessionId: z
+      .string()
+      .regex(UUID_V7_PATTERN, 'Session id must be a UUIDv7 value.')
+      .openapi({
+        param: { name: 'sessionId', in: 'path' },
+        example: UUID_V7_EXAMPLE,
+      }),
+  })
+  .openapi('GameHighScoreParams')
+
+export const GameHighScoreListSchema = z
+  .object({
+    gameId: UuidV7Schema,
+    type: HighScoreListTypeSchema,
+    scores: z
+      .array(HighScoreEntrySchema)
+      .max(GAME_HIGH_SCORE_ROW_COUNT)
+      .readonly(),
+  })
+  .openapi('GameHighScoreList')
 
 /** The recorded action codes of one played piece, without a soft-drop code. */
 const IMPORTED_SESSION_ACTION_PATTERN = /^[TLRCAH]+$/u
@@ -648,28 +673,6 @@ export const CreateGameSessionRequestSchema = z
     { error: 'Game session request body must be a JSON object.' },
   )
   .openapi('CreateGameSessionRequest')
-
-export const MoveRequestSchema = z
-  .object(
-    {
-      direction: z.enum(['left', 'right'], {
-        error: 'Move direction must be one of: left, right.',
-      }),
-    },
-    { error: 'Game session request body must be a JSON object.' },
-  )
-  .openapi('MoveRequest')
-
-export const RotateRequestSchema = z
-  .object(
-    {
-      direction: z.enum(['clockwise', 'counterclockwise'], {
-        error: 'Rotate direction must be one of: clockwise, counterclockwise.',
-      }),
-    },
-    { error: 'Game session request body must be a JSON object.' },
-  )
-  .openapi('RotateRequest')
 
 const DEMO_RUN_GAME_COUNT_MESSAGE =
   'Demo run gameCount must be an integer from 1 to 256.'

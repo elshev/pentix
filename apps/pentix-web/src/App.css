@@ -700,6 +700,143 @@
   text-align: right;
 }
 
+/* The row action: one compact button that opens the game of that row. */
+.scores__game {
+  width: 4.4rem;
+}
+
+.scores__row-button {
+  padding: 0.05rem 0.3rem;
+  border-radius: 6px;
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  background: rgba(17, 25, 40, 0.8);
+  color: inherit;
+  font: inherit;
+  font-size: 0.92em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.scores__row-button:hover {
+  border-color: rgba(125, 211, 252, 0.8);
+  color: #eef2ff;
+}
+
+.scores__row-button:focus-visible {
+  outline: 2px solid #f7c75f;
+  outline-offset: 1px;
+}
+
+/* The game popup sits over the page, above the high-score panel. The table
+   scrolls inside a bounded box, so twenty rows never grow the page. */
+.game-scores {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(5, 9, 18, 0.72);
+  backdrop-filter: blur(2px);
+}
+
+.game-scores__card {
+  display: grid;
+  gap: 0.6rem;
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1rem;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #0b1220;
+  box-shadow: 0 24px 80px rgba(4, 10, 24, 0.55);
+}
+
+.game-scores__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
+.game-scores__title {
+  margin: 0;
+  font-size: 1.2rem;
+  letter-spacing: 0.04em;
+}
+
+.game-scores__close {
+  padding: 0.25rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.game-scores__close:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.game-scores__scroll {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.game-scores__scroll .scores__scroll {
+  max-height: none;
+}
+
+/* The loading layer covers the page and the dialog. It takes no focus and does
+   not pause a game timer. */
+.loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: rgba(5, 9, 18, 0.55);
+  backdrop-filter: blur(1px);
+}
+
+.loading-overlay__card {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.8rem 1.2rem;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: #101a2d;
+  box-shadow: 0 18px 50px rgba(4, 10, 24, 0.5);
+}
+
+.loading-overlay__spinner {
+  width: 1.2rem;
+  height: 1.2rem;
+  border-radius: 50%;
+  border: 3px solid rgba(247, 199, 95, 0.25);
+  border-top-color: #f7c75f;
+  animation: loading-overlay-spin 0.8s linear infinite;
+}
+
+.loading-overlay__message {
+  margin: 0;
+  font-size: 1rem;
+}
+
+@keyframes loading-overlay-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-overlay__spinner {
+    animation: none;
+  }
+}
+
 @media (max-width: 1089px) {
   :root {
     --demo-cell-size: 10px;

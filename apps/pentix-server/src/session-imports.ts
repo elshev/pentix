@@ -4,9 +4,11 @@
  * of the request, so the body carries no name and a guest writes nothing.
  */
 import {
+  createNoopLogger,
   createPentixGame,
   ensurePentixGamePieceAtIndex,
   replayPentixGameSession,
+  type ILogger,
   type PentixGame,
   type PentixGameSession,
   type SessionActionLog,
@@ -46,6 +48,8 @@ export interface SessionImportDependencies {
   readonly highScores: HighScoreService
   readonly lifecycle: SessionImportLifecycle
   readonly createId: () => string
+  /** The server logger. Defaults to a logger that writes nothing. */
+  readonly logger?: ILogger
 }
 
 /**
@@ -120,6 +124,12 @@ export async function importFinishedSession(
     score: session.statistics.score,
   })
   dependencies.lifecycle.retainSession(session, log, game)
+  const logger = dependencies.logger ?? createNoopLogger()
+  logger.info('Session finished', {
+    sessionId,
+    userId: user.id,
+    score: session.statistics.score,
+  })
 
   return Object.freeze({
     sessionId,
