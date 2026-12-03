@@ -8,6 +8,7 @@ import {
 import {
   getPieceDefinitionById,
   PIECE_CATALOG,
+  drawablePieceIdsForExtraLevel,
   type PieceKey,
 } from './catalog.js'
 import {
@@ -141,6 +142,7 @@ export function advanceSpawn(
   game: PentixGame,
   session: PentixGameSession,
   selectPieceId?: PieceIdSelector,
+  allowedPieceIds?: readonly number[],
 ): SpawnAdvance {
   const activePieceKey = getGamePieceKey(game, session.nextPieceIndex)
   const nextPieceIndex = session.nextPieceIndex + 1
@@ -148,6 +150,7 @@ export function advanceSpawn(
     game,
     nextPieceIndex,
     selectPieceId,
+    allowedPieceIds,
   )
 
   return {
@@ -174,6 +177,47 @@ export const MIN_GAME_LEVEL = 0
 
 /** The highest level a session can reach. */
 export const MAX_GAME_LEVEL = 9
+
+/** The locked-piece counts that start each extra level, in order. */
+export const EXTRA_LEVEL_BLOCK_COUNTS = Object.freeze([500, 1000, 1500])
+
+/** The highest extra level a session can reach. */
+export const MAX_EXTRA_LEVEL = 3
+
+/**
+ * The extra level of a locked-piece count: one step for each threshold the count
+ * reaches, and no step above `MAX_EXTRA_LEVEL`. The extra level follows from the
+ * count alone, so a session stores no copy of it.
+ */
+export function extraLevelForBlockCount(blockCount: number): number {
+  let extraLevel = 0
+  for (const threshold of EXTRA_LEVEL_BLOCK_COUNTS) {
+    if (blockCount < threshold || extraLevel === MAX_EXTRA_LEVEL) {
+      break
+    }
+    extraLevel += 1
+  }
+
+  return extraLevel
+}
+
+/**
+ * The piece ids that a session still draws at `blockCount` locked pieces: every
+ * catalog piece above the extra level. The engine reads this rule at each draw.
+ */
+export function allowedPieceIdsForBlockCount(
+  blockCount: number,
+): readonly number[] {
+  return drawablePieceIdsForExtraLevel(extraLevelForBlockCount(blockCount))
+}
+
+/**
+ * The level text of the client: `9` at extra level `0`, and `9.1`, `9.2`, or
+ * `9.3` above it.
+ */
+export function formatLevelLabel(level: number, extraLevel: number): string {
+  return extraLevel === 0 ? `${level}` : `${level}.${extraLevel}`
+}
 
 /** Returns `session` at the opening `level`, with every other statistic kept. */
 export function withSessionLevel(
@@ -237,7 +281,10 @@ export function advancePentixGameSession(
     )
   }
 
-  const advance = advanceSpawn(game, session, selectPieceId)
+  const allowedPieceIds = allowedPieceIdsForBlockCount(
+    session.statistics.blocks,
+  )
+  const advance = advanceSpawn(game, session, selectPieceId, allowedPieceIds)
 
   return Object.freeze({
     game: advance.game,

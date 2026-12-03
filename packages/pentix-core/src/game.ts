@@ -71,11 +71,23 @@ function normalizeAvailablePieceIds(
 function createPieceSelector(
   availablePieceIds: readonly number[],
   selectPieceId?: PieceIdSelector,
+  allowedPieceIds?: readonly number[],
 ): PieceIdSelector {
+  // An extra level narrows the draw without editing the game's own set, because
+  // the game row of the storage keeps that set for the whole game.
+  const drawablePieceIds =
+    allowedPieceIds === undefined
+      ? availablePieceIds
+      : availablePieceIds.filter((pieceId) => allowedPieceIds.includes(pieceId))
+
+  if (drawablePieceIds.length < 2) {
+    throw new Error('A PentixGame must have at least two drawable pieces.')
+  }
+
   if (selectPieceId === undefined) {
     return () => {
-      const index = Math.floor(Math.random() * availablePieceIds.length)
-      return availablePieceIds[index]
+      const index = Math.floor(Math.random() * drawablePieceIds.length)
+      return drawablePieceIds[index]
     }
   }
 
@@ -87,7 +99,9 @@ function createPieceSelector(
       )
     }
 
-    return pieceId
+    // A caller that names a piece which the extra level forbids receives the
+    // first piece that the level still offers, so the answer stays fixed.
+    return drawablePieceIds.includes(pieceId) ? pieceId : drawablePieceIds[0]
   }
 }
 
@@ -134,6 +148,7 @@ export function ensurePentixGamePieceAtIndex(
   game: PentixGame,
   pieceIndex: number,
   selectPieceId?: PieceIdSelector,
+  allowedPieceIds?: readonly number[],
 ): PentixGame {
   if (!Number.isInteger(pieceIndex) || pieceIndex < 0) {
     throw new RangeError('PentixGame piece index must be a non-negative integer.')
@@ -143,7 +158,11 @@ export function ensurePentixGamePieceAtIndex(
     return game
   }
 
-  const nextPieceId = createPieceSelector(game.availablePieceIds, selectPieceId)
+  const nextPieceId = createPieceSelector(
+    game.availablePieceIds,
+    selectPieceId,
+    allowedPieceIds,
+  )
   const pieceIds = [...game.pieceIds]
   while (pieceIds.length <= pieceIndex) {
     pieceIds.push(nextPieceId())

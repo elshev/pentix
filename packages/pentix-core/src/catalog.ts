@@ -114,3 +114,18 @@ export function getPieceDefinitionById(id: number): PieceDefinition {
 
   return piece
 }
+
+/**
+ * The catalog piece ids that an extra level still draws from: every piece with
+ * more minos than the level. Extra level `1` drops the one-mino pieces, and extra
+ * level `3` drops every piece of three minos or fewer.
+ */
+export function drawablePieceIdsForExtraLevel(
+  extraLevel: number,
+): readonly number[] {
+  return Object.freeze(
+    PIECE_CATALOG.filter((piece) => piece.offsets.length > extraLevel).map(
+      (piece) => piece.id,
+    ),
+  )
+}

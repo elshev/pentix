@@ -1,5 +1,5 @@
 /** Pentix game screen wiring the board, HUD, controls, settings, and game loop. */
-import { utcDateFromMillis, utcMillisNow } from '#pentix/core'
+import { extraLevelForBlockCount, utcDateFromMillis, utcMillisNow } from '#pentix/core'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
 import type { HighScoreRow } from '../../api/highScores.ts'
@@ -97,6 +97,7 @@ export function Game({
     playerLog,
   } = state
   const level = session.statistics.level
+  const extraLevel = extraLevelForBlockCount(session.statistics.blocks)
   const name = mainBoardName(state)
   // A demo board can trade places with the main board only while the attract
   // demo (or its finished board) owns the main board.
@@ -303,7 +304,12 @@ export function Game({
             )}
           </div>
           <div className="game__bottom">
-            <Controls phase={phase} level={level} dispatch={dispatch} />
+            <Controls
+              phase={phase}
+              level={level}
+              extraLevel={extraLevel}
+              dispatch={dispatch}
+            />
             <Settings settings={settings} dispatch={dispatch} />
           </div>
           <p className="status-line" aria-live="polite">

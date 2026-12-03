@@ -125,7 +125,7 @@ The shared engine ports the Delphi playfield rules from [Tetris.pas](C:/ai/penti
 - `move` and `rotate` (with near-wall kicks) only change the active piece when the target placement is valid.
 - `tick` steps gravity. A resting piece locks, clears full lines, scores, and spawns the next piece.
 - `drop` moves the piece to its lowest position without locking. The next `tick` locks it (the Delphi `toMoveAfterDropDown` grace).
-- Scoring: a lock scores `points × level`, a drop scores `points × (height − row) × level ÷ 10`, a cleared line scores `lineIndex × (10 + (height − row)) × level`, plus a `1000`-point empty-field bonus. Level rises every 30 locked pieces up to level 9.
+- Scoring: a lock scores `points × level`, a drop scores `points × (height − row) × level ÷ 10`, a cleared line scores `lineIndex × (10 + (height − row)) × level`, plus a `1000`-point empty-field bonus. Level rises every 30 locked pieces up to level 9. The extra level rises with the locked-piece count through `extraLevelForBlockCount`: `1` from `500`, `2` from `1000`, and `3` from `1500`. At extra level `N` the engine draws no piece with `N` or fewer minos. It keeps the level 9 score and tick, and the client shows it through `formatLevelLabel` as `9.1`, `9.2`, or `9.3`.
 
 A session's `status` becomes `game-over` when a spawn is blocked.
 
