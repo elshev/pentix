@@ -9,7 +9,8 @@
  */
 import type { LogContext } from '#pentix/core'
 
-import { clientLogEndpoint, configuredClientLogOrigin } from './endpoint.ts'
+import { configuredServerOrigin } from '../api/endpoint.ts'
+import { clientLogEndpoint } from './endpoint.ts'
 import { createBrowserLogger, type BrowserLogger } from './logger.ts'
 import {
   configuredSentryDsn,
@@ -19,7 +20,7 @@ import {
 } from './sentry.ts'
 
 /** The one client log endpoint of the page. */
-const endpoint = clientLogEndpoint(configuredClientLogOrigin())
+const endpoint = clientLogEndpoint(configuredServerOrigin())
 
 export const clientLogger: BrowserLogger = createBrowserLogger({
   endpoint,

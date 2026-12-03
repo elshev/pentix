@@ -40,6 +40,7 @@ Allowed status values:
 | 2026-11-15 | [improve-demo-level-management](../../openspec/changes/archive/2026-11-15-improve-demo-level-management/design.md) | Level controls clamp to `0`–`9`, default level `9`, Delphi tick interval, demo retune | Accepted |
 | 2026-11-15 | [move-statistics-to-engine](../../openspec/changes/archive/2026-11-15-move-statistics-to-engine/design.md) | Action and per-piece counters in `GameSessionStatistics` instead of the browser reducer | Accepted |
 | 2026-11-15 | [statistic-display](../../openspec/changes/archive/2026-11-15-statistic-display/design.md) | Client-side statistic collection and locked-piece attribution | Superseded by [move-statistics-to-engine](../../openspec/changes/archive/2026-11-15-move-statistics-to-engine/design.md) |
+| 2026-11-15 | [delay-after-game-over](../../openspec/changes/archive/2026-11-15-delay-after-game-over/design.md) | Game-over cooldown in reducer state (`gameOverReady`). | Superseded by [fix-demo-cycle-timing](../../openspec/changes/archive/2026-11-17-fix-demo-cycle-timing/design.md) |
 | 2026-11-16 | [add-demo-boards](../../openspec/changes/archive/2026-11-16-add-demo-boards/design.md) | Demo board set in the reducer, one factory, shared piece sequence, registry-driven rail | Partly superseded by [switch-main-demo](../../openspec/changes/archive/2026-11-16-switch-main-demo/design.md) and [add-ai-demo-engines](../../openspec/changes/archive/2026-11-17-add-ai-demo-engines/design.md) |
 | 2026-11-16 | [cleanup-spec-drift](../../openspec/changes/archive/2026-11-16-cleanup-spec-drift/design.md) | Spec text corrections, level ownership, one merged level requirement | Accepted |
 | 2026-11-16 | [reorganize-ui](../../openspec/changes/archive/2026-11-16-reorganize-ui/design.md) | 20% larger minos, one centered column, statistics above the board | Accepted |
@@ -69,6 +70,9 @@ Allowed status values:
 | 2026-11-30 | [import-finished-session](../../openspec/changes/archive/2026-11-30-import-finished-session/design.md) | One replay-verified import at `game-over`, reducer-owned player log, imported human logs carry `level`, and the import fills the human table | Accepted |
 | 2026-12-01 | [polish-high-score-panel](../../openspec/changes/archive/2026-12-01-polish-high-score-panel/design.md) | Current-player row placed by score, one text color per row origin, toggle font matched to the table, opaque sticky header, and one plain-text server startup banner | Accepted |
 | 2026-12-01 | [highlight-latest-score](../../openspec/changes/archive/2026-12-01-highlight-latest-score/design.md) | Newest human row marked by `achievedAt`, class `scores__row--latest`, amber tint and accent bar, AI rows never marked | Accepted |
+| 2026-12-02 | [add-game-high-scores](../../openspec/changes/archive/2026-12-02-add-game-high-scores/design.md) | Game high-score dialog, game-scoped read with a 20-row per-user cap, app-wide loading overlay, removal of the four `/v1` piece-action endpoints. | Accepted |
+| 2026-12-03 | [refactor-pentix-server](../../openspec/changes/archive/2026-12-03-refactor-pentix-server/design.md) | One owner per shared server rule: route parts, a route map keyed by the route config, the API version in `pentix-core`, one score order, and one fixture set for the suite | Accepted |
+| 2026-12-03 | [refactor-pentix-client](../../openspec/changes/archive/2026-12-03-refactor-pentix-client/design.md) | One owner per shared client rule: the request helper, the endpoint owner, the environment read, the client id, the phase predicates, the level bounds, the piece geometry, the score surface, and one fixture set for the suite | Accepted |
 
 
 
@@ -85,7 +89,4 @@ A standing decision outlives its change, so `docs/foundation.md` states it in pr
 | The glossary is `GLOSSARY.md` at the repository root | [GLOSSARY.md](../../GLOSSARY.md) | Accepted |
 | Ported agent skills are vendored in the repository, not installed by an upstream installer | [agent-skills.md](../agent-skills.md#update-model) | Accepted |
 
-| 2026-11-15 | [delay-after-game-over](../../openspec/changes/archive/2026-11-15-delay-after-game-over/design.md) | Game-over cooldown in reducer state (`gameOverReady`). | Superseded by [fix-demo-cycle-timing](../../openspec/changes/archive/2026-11-17-fix-demo-cycle-timing/design.md) |
-| 2026-12-02 | [add-game-high-scores](../../openspec/changes/archive/2026-12-02-add-game-high-scores/design.md) | Game high-score dialog, game-scoped read with a 20-row per-user cap, app-wide loading overlay, removal of the four `/v1` piece-action endpoints. | Accepted |
-| 2026-12-03 | [refactor-pentix-server](../../openspec/changes/archive/2026-12-03-refactor-pentix-server/design.md) | One owner per shared server rule: route parts, a route map keyed by the route config, the API version in `pentix-core`, one score order, and one fixture set for the suite | Accepted |
 

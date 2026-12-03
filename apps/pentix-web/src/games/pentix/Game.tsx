@@ -6,11 +6,15 @@ import type { HighScoreRow } from '../../api/highScores.ts'
 import {
   createGameReducer,
   createInitialState,
+  GAME_OVER_COOLDOWN_MS,
   isDemoCycleOver,
   mainBoardName,
   PLAYER_NAME,
+  type GameAction,
   type GameDependencies,
 } from '../../engine/gameReducer.ts'
+import { isDemoPhase, PHASE_LABELS } from '../../engine/phases.ts'
+import { createClientId } from '../../ids.ts'
 import { clientLogger } from '../../logging/clientLogger.ts'
 import { BoardView } from './BoardView.tsx'
 import { Controls } from './Controls.tsx'
@@ -18,16 +22,25 @@ import { Hud } from './Hud.tsx'
 import { RightPanel, type RightPanelId } from './RightPanel.tsx'
 import { Settings } from './Settings.tsx'
 import { GameHighScoreDialog } from './GameHighScoreDialog.tsx'
+import { GameOverOverlay } from './GameOverOverlay.tsx'
 import { showsCurrentPlayerRow } from './highScoreRows.ts'
 import { useDemoController } from './useDemoController.ts'
-import { useDemoRestart } from './useDemoRestart.ts'
 import { useGameEventLog } from './useGameEventLog.ts'
 import { useGameHighScores } from './useGameHighScores.ts'
 import { useGameLoop } from './useGameLoop.ts'
-import { useGameOverCooldown } from './useGameOverCooldown.ts'
 import { useHighScores } from './useHighScores.ts'
 import { useKeyboardControls } from './useKeyboardControls.ts'
+import { useOneShotTimer } from './useOneShotTimer.ts'
 import { useSessionImport } from './useSessionImport.ts'
+
+/** The one action each timer fires. A module value keeps the timer stable. */
+const GAME_OVER_COOLDOWN_ACTION: GameAction = Object.freeze({
+  type: 'gameOverCooldownElapsed',
+})
+
+const DEMO_RESTART_ACTION: GameAction = Object.freeze({
+  type: 'demoRestart',
+})
 
 interface OverlayProps {
   readonly title: string
@@ -58,20 +71,16 @@ export interface GameProps {
   readonly onAuthRejected: () => void
 }
 
-function defaultCreateId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-  return `${utcMillisNow().toString(36)}-${Math.random().toString(36).slice(2)}`
-}
-
 export function Game({
   playerName,
   token,
   onLoginRequired,
   onAuthRejected,
 }: GameProps) {
-  const dependencies = useMemo<GameDependencies>(() => ({ createId: defaultCreateId }), [])
+  const dependencies = useMemo<GameDependencies>(
+    () => ({ createId: createClientId }),
+    [],
+  )
   const reducer = useMemo(() => createGameReducer(dependencies), [dependencies])
   const [state, dispatch] = useReducer(reducer, dependencies, (deps) =>
     createInitialState(deps),
@@ -91,7 +100,7 @@ export function Game({
   const name = mainBoardName(state)
   // A demo board can trade places with the main board only while the attract
   // demo (or its finished board) owns the main board.
-  const canSwapBoards = phase === 'demo' || phase === 'demo-over'
+  const canSwapBoards = isDemoPhase(phase)
 
   // The pieces statistics popup pauses whatever is running: a player game is put
   // into the paused phase (the paused overlay is suppressed while the popup is
@@ -236,19 +245,22 @@ export function Game({
     },
     onAuthRejected,
   )
-  useGameOverCooldown(phase === 'game-over' && !gameOverReady, dispatch)
+  useOneShotTimer(
+    phase === 'game-over' && !gameOverReady,
+    GAME_OVER_COOLDOWN_MS,
+    GAME_OVER_COOLDOWN_ACTION,
+    dispatch,
+  )
   // The attract cycle restarts only once every board has ended, so a finished
   // main demo waits for the rail instead of starting a new demo beside it.
-  useDemoRestart(isDemoCycleOver(state), dispatch)
+  useOneShotTimer(
+    isDemoCycleOver(state),
+    GAME_OVER_COOLDOWN_MS,
+    DEMO_RESTART_ACTION,
+    dispatch,
+  )
 
-  const label =
-    phase === 'playing'
-      ? 'Playing'
-      : phase === 'paused'
-        ? 'Paused'
-        : phase === 'game-over'
-          ? 'Game over'
-          : 'Demo'
+  const label = PHASE_LABELS[phase]
 
   return (
     <section className="game">
@@ -274,43 +286,12 @@ export function Game({
               </div>
             )}
             {phase === 'game-over' && (
-              <div className="overlay overlay--soft">
-                <div className="overlay__card">
-                  <p className="overlay__title">Game over</p>
-                  <div className="overlay__actions">
-                    <button
-                      type="button"
-                      className="overlay__button"
-                      title="Play again (Enter)"
-                      disabled={!gameOverReady}
-                      onClick={() => dispatch({ type: 'restart' })}
-                    >
-                      Play again
-                    </button>
-                    <button
-                      type="button"
-                      className="overlay__button overlay__button--secondary"
-                      title="Demo (Space)"
-                      disabled={!gameOverReady}
-                      onClick={() => dispatch({ type: 'demo' })}
-                    >
-                      Demo
-                    </button>
-                  </div>
-                  {token === undefined && (
-                    <div className="overlay__signin">
-                      <p className="overlay__hint">Sign in to save your score</p>
-                      <button
-                        type="button"
-                        className="overlay__button overlay__button--secondary"
-                        onClick={onLoginRequired}
-                      >
-                        Log in
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
+              <GameOverOverlay
+                ready={gameOverReady}
+                dispatch={dispatch}
+                isGuest={token === undefined}
+                onLoginRequired={onLoginRequired}
+              />
             )}
             {phase === 'demo' && (
               <p className="demo-badge">Demo — press Space to play</p>

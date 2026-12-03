@@ -16,6 +16,7 @@ import {
   type RotationAngle,
 } from './piece.js'
 import {
+  MAX_GAME_LEVEL,
   advanceSpawn,
   createSpawnActivePiece,
   withSessionStatistics,
@@ -36,7 +37,6 @@ import {
 export type MoveDirection = 'left' | 'right'
 export type RotateDirection = 'clockwise' | 'counterclockwise'
 
-const MAX_LEVEL = 9
 const BLOCKS_PER_LEVEL = 30
 const LINE_CLEAR_BASE = 10
 const LINE_CLEAR_BONUS = 1000
@@ -234,7 +234,7 @@ function settle(
 
   const blocks = session.statistics.blocks + 1
   let nextLevel = level
-  if (blocks % BLOCKS_PER_LEVEL === 0 && nextLevel < MAX_LEVEL) {
+  if (blocks % BLOCKS_PER_LEVEL === 0 && nextLevel < MAX_GAME_LEVEL) {
     nextLevel += 1
   }
 

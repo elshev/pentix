@@ -3,6 +3,18 @@ import type { GameAction, GamePhase } from './gameReducer.ts'
 
 const DIGIT_PATTERN = /^[0-9]$/
 
+/** The two values that a space key reports. */
+const SPACE_KEYS: ReadonlySet<string> = new Set([' ', 'Spacebar'])
+
+/** One game action per letter key, in either case. */
+const LETTER_ACTION_BY_KEY: Readonly<Record<string, GameAction>> = Object.freeze({
+  z: { type: 'rotate' },
+  q: { type: 'toggleRotateDirection' },
+  n: { type: 'toggleNextPiece' },
+  p: { type: 'togglePause' },
+  r: { type: 'restart' },
+})
+
 /** The elements that own their own text and a caret. */
 const TEXT_ENTRY_TAGS: ReadonlySet<string> = new Set([
   'INPUT',
@@ -42,13 +54,14 @@ export function mapKeyToAction(
   // finished one, re-enters the demo after a game over, and hard-drops while
   // playing. A finished demo otherwise waits for the whole board set to end, so
   // Space is the way to skip straight to the next cycle.
-  if (key === ' ' || key === 'Spacebar') {
+  if (SPACE_KEYS.has(key)) {
     if (phase === 'demo') {
       return { type: 'start' }
     }
     if (phase === 'demo-over' || phase === 'game-over') {
       return { type: 'demo' }
     }
+    return { type: 'drop' }
   }
 
   // Digits pick the starting level before a game. While playing, numeric keys
@@ -70,36 +83,24 @@ export function mapKeyToAction(
     }
   }
 
+  const letterAction = LETTER_ACTION_BY_KEY[key.toLowerCase()]
+  if (letterAction !== undefined) {
+    return letterAction
+  }
+
   switch (key) {
     case 'ArrowLeft':
       return { type: 'move', direction: 'left' }
     case 'ArrowRight':
       return { type: 'move', direction: 'right' }
     case 'ArrowUp':
-    case 'z':
-    case 'Z':
       return { type: 'rotate' }
-    case ' ':
-    case 'Spacebar':
-      return { type: 'drop' }
-    case 'q':
-    case 'Q':
-      return { type: 'toggleRotateDirection' }
-    case 'n':
-    case 'N':
-      return { type: 'toggleNextPiece' }
     case '+':
     case '=':
       return { type: 'increaseLevel' }
     case '-':
     case '_':
       return { type: 'decreaseLevel' }
-    case 'p':
-    case 'P':
-      return { type: 'togglePause' }
-    case 'r':
-    case 'R':
-      return { type: 'restart' }
     default:
       return undefined
   }

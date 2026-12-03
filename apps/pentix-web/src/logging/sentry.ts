@@ -10,6 +10,8 @@ import { BrowserMicroSentryClient } from '@micro-sentry/browser'
 
 import type { LogContext, LogLevel, LogRecord } from '#pentix/core'
 
+import { readEnv } from '../config/env.ts'
+
 /** The tag that names the application in the Sentry project. */
 const APP_TAG = 'pentix-web'
 
@@ -69,27 +71,18 @@ export interface MicroSentryReporterOptions {
 }
 
 /**
- * Reads `VITE_PENTIX_SENTRY_DSN`. The name is read at call time, so a test
- * runs without Vite.
+ * Reads the Sentry DSN. An empty value disables every reporter call.
  */
 export function configuredSentryDsn(): string {
-  const env = import.meta.env as unknown as
-    | { readonly VITE_PENTIX_SENTRY_DSN?: string }
-    | undefined
-
-  return env?.VITE_PENTIX_SENTRY_DSN?.trim() ?? ''
+  return readEnv('VITE_PENTIX_SENTRY_DSN')
 }
 
 /**
- * Reads `VITE_PENTIX_SENTRY_ENVIRONMENT`. An absent value means the default
- * environment of the Sentry project.
+ * Reads the Sentry environment. An absent value means the default environment
+ * of the Sentry project.
  */
 export function configuredSentryEnvironment(): string {
-  const env = import.meta.env as unknown as
-    | { readonly VITE_PENTIX_SENTRY_ENVIRONMENT?: string }
-    | undefined
-
-  return env?.VITE_PENTIX_SENTRY_ENVIRONMENT?.trim() ?? ''
+  return readEnv('VITE_PENTIX_SENTRY_ENVIRONMENT')
 }
 
 /** The current document URL. A test without a document gets an empty value. */
@@ -186,14 +179,19 @@ export function createMicroSentryReporter(
     })
   }
 
-  function reportError(error: unknown, context?: LogContext): void {
+  /** Runs one call over the client. An absent client and a failure both stop it. */
+  function withClient(action: (active: SentryEventClient) => void): void {
     if (client === undefined) {
       return
     }
 
-    runSafely(() => {
-      client.setExtras({ ...context })
-      client.report(toReportableError(error))
+    runSafely(() => action(client))
+  }
+
+  function reportError(error: unknown, context?: LogContext): void {
+    withClient((active) => {
+      active.setExtras({ ...context })
+      active.report(toReportableError(error))
     })
   }
 
@@ -202,23 +200,15 @@ export function createMicroSentryReporter(
     level: LogLevel,
     context?: LogContext,
   ): void {
-    if (client === undefined) {
-      return
-    }
-
-    runSafely(() => {
-      client.setExtras({ ...context })
-      client.captureMessage(message, SEVERITY_BY_LEVEL[level])
+    withClient((active) => {
+      active.setExtras({ ...context })
+      active.captureMessage(message, SEVERITY_BY_LEVEL[level])
     })
   }
 
   function addBreadcrumb(record: LogRecord): void {
-    if (client === undefined) {
-      return
-    }
-
-    runSafely(() => {
-      client.addBreadcrumb({
+    withClient((active) => {
+      active.addBreadcrumb({
         category: LOG_BREADCRUMB_CATEGORY,
         message: record.message,
         level: SEVERITY_BY_LEVEL[record.level],
@@ -228,12 +218,8 @@ export function createMicroSentryReporter(
   }
 
   function setPhase(phase: string): void {
-    if (client === undefined) {
-      return
-    }
-
-    runSafely(() => {
-      client.setTag('phase', phase)
+    withClient((active) => {
+      active.setTag('phase', phase)
     })
   }
 

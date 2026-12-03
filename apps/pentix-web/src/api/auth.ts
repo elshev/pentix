@@ -4,12 +4,19 @@
  * Every call answers a value, so a caller shows the server message instead of a
  * thrown error.
  */
+import type { UserType } from '#pentix/core'
+
+import {
+  UNAVAILABLE_MESSAGE,
+  bearerAuthorization,
+  postJsonRequest,
+} from './request.ts'
 
 /** One retained user as the authentication answers carry it. */
 export interface AuthUser {
   readonly id: string
   readonly name: string
-  readonly type: 'human' | 'ai'
+  readonly type: UserType
   readonly engineId?: string
 }
 
@@ -34,14 +41,16 @@ export type AuthResult<T> =
 /** One `fetch` call as the authentication code needs it. A test passes a stub. */
 export type AuthFetch = typeof fetch
 
-const AUTH_UNAVAILABLE_MESSAGE =
-  'PentixServer could not be reached. Try again.'
+/** Answers the one failed call that never reached the server. */
+function unreachable(): AuthResult<never> {
+  return { ok: false, status: 0, message: UNAVAILABLE_MESSAGE }
+}
 
 /** Reads the `{ message }` envelope of one failed answer. */
 async function readFailure(
   response: Response,
 ): Promise<AuthResult<never>> {
-  let message = AUTH_UNAVAILABLE_MESSAGE
+  let message = UNAVAILABLE_MESSAGE
 
   try {
     const body = (await response.json()) as { readonly message?: unknown }
@@ -68,13 +77,9 @@ export async function submitCredentials(
   let response: Response
 
   try {
-    response = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name, password }),
-    })
+    response = await fetchImpl(endpoint, postJsonRequest({ name, password }))
   } catch {
-    return { ok: false, status: 0, message: AUTH_UNAVAILABLE_MESSAGE }
+    return unreachable()
   }
 
   if (!response.ok) {
@@ -94,10 +99,10 @@ export async function readAuthSession(
 
   try {
     response = await fetchImpl(endpoint, {
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: bearerAuthorization(token) },
     })
   } catch {
-    return { ok: false, status: 0, message: AUTH_UNAVAILABLE_MESSAGE }
+    return unreachable()
   }
 
   if (!response.ok) {
@@ -116,7 +121,7 @@ export async function revokeAuthSession(
   try {
     const response = await fetchImpl(endpoint, {
       method: 'POST',
-      headers: { authorization: `Bearer ${token}` },
+      headers: { authorization: bearerAuthorization(token) },
     })
 
     return response.ok

@@ -1,17 +1,36 @@
 /**
  * One score read: the newest-answer guard, the loading state, the optional
- * overlay, and the last good answer. The panel and the game dialog build their
- * own request on top of it.
+ * overlay, the last good answer, and the request of one read. The panel and the
+ * game dialog build their own endpoint on top of it.
  */
+import type { LogContext } from '#pentix/core'
 import { useEffect, useRef, useState } from 'react'
 
 import { beginLoading } from '../../loading/loadingStore.ts'
-import type { ScoreReadState } from './highScoreRows.ts'
+import { clientLogger } from '../../logging/clientLogger.ts'
 
-/** One read as a caller starts it. */
+/** The state of the newest score read, shared by the panel and the dialog. */
+export type ScoreReadState = 'idle' | 'loading' | 'ready' | 'failed'
+
+/**
+ * The one request shape of a score read: the answer, and the warning of a
+ * failure. The panel and the game dialog build their own endpoint on top of it.
+ */
 export interface ScoreReadRequest<T> {
   readonly fetchAnswer: () => Promise<T>
   readonly onFailure: () => void
+}
+
+/** Builds the request of one score answer. */
+export function scoreAnswerRequest<T>(
+  fetchAnswer: () => Promise<T>,
+  failureMessage: string,
+  context: LogContext,
+): ScoreReadRequest<T> {
+  return {
+    fetchAnswer,
+    onFailure: () => clientLogger.warn(failureMessage, context),
+  }
 }
 
 /** The newest state, the last good answer, and the read controls. */

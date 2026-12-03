@@ -1,7 +1,13 @@
 /** On-screen buttons that dispatch game actions, including the level selector. */
 import type { Dispatch } from 'react'
 
-import type { GameAction, GamePhase } from '../../engine/gameReducer.ts'
+import {
+  MAX_LEVEL,
+  MIN_LEVEL,
+  type GameAction,
+  type GamePhase,
+} from '../../engine/gameReducer.ts'
+import { isPlayerPhase } from '../../engine/phases.ts'
 
 interface ControlsProps {
   readonly phase: GamePhase
@@ -10,7 +16,10 @@ interface ControlsProps {
   readonly dispatch: Dispatch<GameAction>
 }
 
-const LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const
+const LEVELS = Array.from(
+  { length: MAX_LEVEL - MIN_LEVEL + 1 },
+  (_, index) => MIN_LEVEL + index,
+)
 
 export function Controls({ phase, level, dispatch }: ControlsProps) {
   const playDisabled = phase !== 'playing'
@@ -18,7 +27,7 @@ export function Controls({ phase, level, dispatch }: ControlsProps) {
   // During a player game the engine owns the level, so only raising it is
   // allowed. In the demo a level retunes the live session and on the game-over
   // screen it starts that level.
-  const levelLocked = phase === 'playing' || phase === 'paused'
+  const levelLocked = isPlayerPhase(phase)
 
   return (
     <div className="controls" aria-label="Game controls">

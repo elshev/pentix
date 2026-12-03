@@ -26,7 +26,7 @@ import {
   demoSeedColumnOf,
   withSeededDemoMino,
 } from './demo-seed.js'
-import type { PentixGame, PieceIdSelector } from './game.js'
+import { mergePentixGame, type PentixGame, type PieceIdSelector } from './game.js'
 import { gameSessionEngine } from './session-engine.js'
 import {
   createPentixGameSession,
@@ -132,14 +132,6 @@ function defaultClock(): number {
     : utcMillisNow()
 }
 
-/**
- * Keeps the longer piece list: every session operation returns the game it used
- * or extended, and a playback must keep drawing from one list.
- */
-function mergeGame(shared: PentixGame, next: PentixGame): PentixGame {
-  return next.pieceIds.length > shared.pieceIds.length ? next : shared
-}
-
 /** Records one applied code in the playback log. */
 function recordCode(
   playback: DemoPlayback,
@@ -240,7 +232,7 @@ export function advanceDemoPlayback(playback: DemoPlayback): DemoPlayback {
     )
     return Object.freeze({
       ...recorded,
-      game: mergeGame(playback.game, result.game),
+      game: mergePentixGame(playback.game, result.game),
       session: result.session,
       slot: 'action',
       done: result.session.status !== 'active',
@@ -267,7 +259,7 @@ export function advanceDemoPlayback(playback: DemoPlayback): DemoPlayback {
   const recorded = recordCode(planned, planned.session, code)
   return Object.freeze({
     ...recorded,
-    game: mergeGame(planned.game, applied.game),
+    game: mergePentixGame(planned.game, applied.game),
     session: applied.session,
     actionIndex: planned.actionIndex + 1,
     slot: code === DEMO_ACTION_CODES.hardDrop ? 'action' : 'tick',

@@ -1,10 +1,12 @@
 /** The modal game high-score dialog: one game, at most twenty rows. */
 import { useEffect, useRef } from 'react'
 
+import { ScoreFilter } from './ScoreFilter.tsx'
+import { ScoreStateLine } from './ScoreStateLine.tsx'
 import {
+  GAME_STATE_TEXTS,
   scoreStateLine,
-  type ScoreStateTexts,
-} from './highScoreRows.ts'
+} from './scoreStateTexts.ts'
 import { ScoreTable } from './ScoreTable.tsx'
 import type { GameHighScoreRead } from './useGameHighScores.ts'
 
@@ -17,13 +19,6 @@ interface GameHighScoreDialogProps {
   readonly onShowAiScoresChange: (next: boolean) => void
   readonly onClose: () => void
 }
-
-/** The three messages of the dialog table. */
-const GAME_STATE_TEXTS: ScoreStateTexts = Object.freeze({
-  loading: 'Loading game high scores…',
-  empty: 'No scores yet.',
-  failed: 'Game high scores are unavailable.',
-})
 
 /**
  * The game dialog. It keeps the board mounted, moves focus in on open, and
@@ -89,19 +84,11 @@ export function GameHighScoreDialog({
             Close
           </button>
         </div>
-        <label className="scores__filter">
-          <input
-            type="checkbox"
-            checked={showAiScores}
-            onChange={(event) => onShowAiScoresChange(event.target.checked)}
-          />
-          AI
-        </label>
-        {line === undefined ? null : (
-          <p className="scores__state" aria-live="polite">
-            {line}
-          </p>
-        )}
+        <ScoreFilter
+          showAiScores={showAiScores}
+          onChange={onShowAiScoresChange}
+        />
+        <ScoreStateLine text={line} />
         <div className="game-scores__scroll">
           <div className="scores__scroll">
             <ScoreTable rows={rows} label="Game high scores" />

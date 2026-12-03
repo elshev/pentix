@@ -34,6 +34,9 @@ Avoid: state, phase.
 **High score** (`HighScoreEntry`) — One finished session reduced to the values of a high-score table: `sessionId`, `userId`, `name`, `type`, `score`, and `achievedAt`. The `type` is `ai` or `human`, and each table keeps the best `1000` rows of its type.
 Avoid: best score, leaderboard row.
 
+**Score surface** — The parts that the high-score panel and the game high-score dialog share. The `ScoreFilter` component holds the `AI` checkbox. `ScoreStateLine` holds the state line, and `scoreStateTexts.ts` holds its texts and `scoreStateLine`. `scoreAnswerRequest` in `apps/pentix-web/src/games/pentix/useScoreRead.ts` builds the request of one read. The message `Loading game high scores…` has one owner there, so the overlay and the dialog line cannot drift.
+Avoid: score widget, table chrome, read wrapper.
+
 **High-score detail** (`HighScoreDetail`) — One high-score row with its session `statistics`, its `gameId`, and the score statistics of the best finished sessions of that game. `GET /v1/high-scores/{sessionId}` returns it. Each best-session entry carries `sessionId`, `userId`, `name`, `type`, `score`, `clearedLines`, `blocks`, and `achievedAt`, and it carries no action strings. The list orders by score descending, then `achievedAt`, then the session id. Read the `Game replay` term for the stored game and the actions.
 Avoid: score card, score page, row expansion.
 
@@ -125,7 +128,7 @@ Avoid: frame, turn, step.
 **Lock** — The event that settles the active piece on the board. A tick locks a piece that cannot move down.
 Avoid: place, freeze, commit.
 
-**Level** — The difficulty of a session. A higher level means shorter ticks. The session holds it as `statistics.level`. The demo starts at `DEFAULT_DEMO_STARTING_LEVEL`, which is `9`. The level rises by one every 30 locked pieces and stops at 9.
+**Level** — The difficulty of a session. A higher level means shorter ticks. The session holds it as `statistics.level`. The demo starts at `DEFAULT_DEMO_STARTING_LEVEL`, which is `9`. The level rises by one every 30 locked pieces and stops at `MAX_GAME_LEVEL`, which is `9`, and the lowest level is `MIN_GAME_LEVEL`, which is `0`.
 Avoid: speed, difficulty, `GameLevel`.
 
 **Active piece** (`ActivePieceState`) — The piece that falls now. It carries `key`, `angle`, and `origin`.

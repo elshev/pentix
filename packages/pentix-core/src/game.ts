@@ -154,3 +154,15 @@ export function ensurePentixGamePieceAtIndex(
     pieceIds: Object.freeze(pieceIds),
   })
 }
+
+/**
+ * Keeps the longer piece list: every session operation returns the game it used
+ * or extended, and a caller that holds one game must keep drawing from one list.
+ */
+export function mergePentixGame(
+  shared: PentixGame,
+  next: PentixGame,
+): PentixGame {
+  return next.pieceIds.length > shared.pieceIds.length ? next : shared
+}
+

@@ -4,6 +4,7 @@
  */
 import type { HighScoreRow } from '../../api/highScores.ts'
 import type { GamePhase } from '../../engine/gameReducer.ts'
+import { isPlayerPhase } from '../../engine/phases.ts'
 
 /** One row of the rendered table, with its origin marker. */
 export interface RenderedScoreRow {
@@ -12,37 +13,8 @@ export interface RenderedScoreRow {
   readonly isCurrent: boolean
 }
 
-/** The state of the newest score read, shared by the panel and the dialog. */
-export type ScoreReadState = 'idle' | 'loading' | 'ready' | 'failed'
-
 /** The empty row list of a score read before its first answer. */
 export const EMPTY_SCORE_ROWS: readonly HighScoreRow[] = Object.freeze([])
-
-/** The three message lines one score surface shows. */
-export interface ScoreStateTexts {
-  readonly loading: string
-  readonly empty: string
-  readonly failed: string
-}
-
-/** Returns the one state line of a score table, or `undefined` for quiet. */
-export function scoreStateLine(
-  state: ScoreReadState,
-  rowCount: number,
-  texts: ScoreStateTexts,
-): string | undefined {
-  if (state === 'loading' && rowCount === 0) {
-    return texts.loading
-  }
-  if (state === 'failed') {
-    return texts.failed
-  }
-  if (state === 'ready' && rowCount === 0) {
-    return texts.empty
-  }
-
-  return undefined
-}
 
 /**
  * Returns the origin class of one row, so each origin shows its own color. The
@@ -75,7 +47,7 @@ export function scoreRowName(row: HighScoreRow, isCurrent: boolean): string {
  * stored row would sit beside the current row as a second row of one result.
  */
 export function showsCurrentPlayerRow(phase: GamePhase): boolean {
-  return phase === 'playing' || phase === 'paused'
+  return isPlayerPhase(phase)
 }
 
 function answerRow(row: HighScoreRow): RenderedScoreRow {

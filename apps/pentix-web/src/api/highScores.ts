@@ -5,13 +5,12 @@
 import {
   decodeTimestamp,
   GAME_HIGH_SCORE_ROW_COUNT,
+  isUserType,
   utcDateFromMillis,
+  type UserType,
 } from '#pentix/core'
 
 import type { HighScoreListType } from './endpoint.ts'
-
-/** The user type that one list entry names. */
-export type HighScoreType = 'human' | 'ai'
 
 /** One high-score entry as the panel uses it. */
 export interface HighScoreRow {
@@ -20,16 +19,11 @@ export interface HighScoreRow {
   readonly score: number
   /** A UTC date string; a view formats it at render. */
   readonly achievedAt: string
-  readonly type: HighScoreType
+  readonly type: UserType
 }
 
 /** The entry positions the server sends. */
 const ENTRY_POSITION_COUNT = 5
-
-const HIGH_SCORE_TYPES: readonly HighScoreType[] = Object.freeze([
-  'human',
-  'ai',
-])
 
 /** The part of a response that the read uses. */
 export interface HighScoreResponse {
@@ -40,12 +34,11 @@ export interface HighScoreResponse {
 /** One `fetch` call as the read needs it. A test passes a stub. */
 export type HighScoreFetch = (endpoint: string) => Promise<HighScoreResponse>
 
-function isHighScoreType(value: unknown): value is HighScoreType {
-  return (
-    typeof value === 'string' &&
-    (HIGH_SCORE_TYPES as readonly string[]).includes(value)
-  )
+/** Builds one entry rejection, so the message prefix has one owner. */
+function entryError(index: number, message: string): Error {
+  return new Error(`High score entry ${index} ${message}`)
 }
+
 
 /**
  * Decodes one compact entry into a row. A position outside its form rejects the
@@ -53,24 +46,24 @@ function isHighScoreType(value: unknown): value is HighScoreType {
  */
 function decodeEntry(entry: unknown, index: number): HighScoreRow {
   if (!Array.isArray(entry) || entry.length !== ENTRY_POSITION_COUNT) {
-    throw new Error(`High score entry ${index} does not hold five positions.`)
+    throw entryError(index, 'does not hold five positions.')
   }
 
   const [sessionId, name, score, date, type] = entry as readonly unknown[]
   if (typeof sessionId !== 'string' || sessionId.length === 0) {
-    throw new Error(`High score entry ${index} holds no session id.`)
+    throw entryError(index, 'holds no session id.')
   }
   if (typeof name !== 'string') {
-    throw new Error(`High score entry ${index} holds no name.`)
+    throw entryError(index, 'holds no name.')
   }
   if (typeof score !== 'number' || !Number.isInteger(score) || score < 0) {
-    throw new Error(`High score entry ${index} holds no score.`)
+    throw entryError(index, 'holds no score.')
   }
   if (typeof date !== 'string') {
-    throw new Error(`High score entry ${index} holds no achievement date.`)
+    throw entryError(index, 'holds no achievement date.')
   }
-  if (!isHighScoreType(type)) {
-    throw new Error(`High score entry ${index} holds an unknown user type.`)
+  if (!isUserType(type)) {
+    throw entryError(index, 'holds an unknown user type.')
   }
 
   return Object.freeze({

@@ -1,11 +1,18 @@
 /** Game state reducer — phase, settings, the main session, and the demo boards. */
 import {
   appendPieceCode,
+  applySessionAction,
   createPentixGame,
   createPentixGameSession,
+  DEFAULT_DEMO_STARTING_LEVEL,
   demoEngineRegistry,
   gameSessionEngine,
   getDemoEngine,
+  MAX_GAME_LEVEL as MAX_LEVEL,
+  mergePentixGame,
+  MIN_GAME_LEVEL as MIN_LEVEL,
+  SESSION_ACTIONS,
+  withSessionLevel,
   withSeededDemoMino,
   type AdvancePentixGameSessionResult,
   type DemoAction,
@@ -19,7 +26,10 @@ import {
   type SessionAction,
 } from '#pentix/core'
 
-export type GamePhase = 'demo' | 'demo-over' | 'playing' | 'paused' | 'game-over'
+import { isActivePhase, isDemoPhase, isPlayerPhase } from './phases.ts'
+import type { GamePhase } from './phases.ts'
+
+export type { GamePhase }
 
 /** The board id the player controls. */
 export const MAIN_BOARD_ID = 'main'
@@ -54,8 +64,8 @@ function demoBoardEngineIds(): readonly DemoEngineId[] {
 }
 
 
-export const MIN_LEVEL = 0
-export const MAX_LEVEL = 9
+/** The level bounds of a session, re-exported so the views keep one import. */
+export { MAX_LEVEL, MIN_LEVEL }
 
 /**
  * Delay before the game-over overlay accepts input. Key presses still coming
@@ -73,7 +83,7 @@ export interface GameSettings {
 export const DEFAULT_SETTINGS: GameSettings = Object.freeze({
   rotateDirection: 'counterclockwise',
   showNextPiece: false,
-  startingLevel: 9,
+  startingLevel: DEFAULT_DEMO_STARTING_LEVEL,
 })
 
 /**
@@ -85,12 +95,6 @@ export interface DemoBoardState {
   readonly engineId: DemoEngineId
   readonly session: PentixGameSession
 }
-
-/** The steering steps an auto-played session takes toward its destination. */
-export type DemoStepAction =
-  | { type: 'move'; direction: MoveDirection }
-  | { type: 'rotate'; direction: RotateDirection }
-  | { type: 'drop' }
 
 export interface GameState {
   readonly phase: GamePhase
@@ -166,17 +170,14 @@ function clampLevel(level: number): number {
   return Math.min(MAX_LEVEL, Math.max(MIN_LEVEL, integer))
 }
 
+/** The session that a board starts with, at `level`. */
 function applyStartingLevel(
   session: PentixGameSession,
   level: number,
 ): PentixGameSession {
-  if (session.statistics.level === level) {
-    return session
-  }
-  return Object.freeze({
-    ...session,
-    statistics: Object.freeze({ ...session.statistics, level }),
-  })
+  return session.statistics.level === level
+    ? session
+    : withSessionLevel(session, level)
 }
 
 /**
@@ -201,7 +202,7 @@ function applyLevelToDemoBoards(
  */
 function changeLevel(state: GameState, level: number): GameState {
   const startingLevel = clampLevel(level)
-  const playerGame = state.phase === 'playing' || state.phase === 'paused'
+  const playerGame = isPlayerPhase(state.phase)
   if (playerGame && startingLevel <= state.session.statistics.level) {
     return state
   }
@@ -235,7 +236,7 @@ function changeLevel(state: GameState, level: number): GameState {
 
 /** The level the player sees: the session's while a game runs, else the configured one. */
 function currentLevel(state: GameState): number {
-  return state.phase === 'playing' || state.phase === 'paused'
+  return isPlayerPhase(state.phase)
     ? state.session.statistics.level
     : state.settings.startingLevel
 }
@@ -277,11 +278,6 @@ function createSessionForGame(
  */
 export { withSeededDemoMino } from '#pentix/core'
 
-/** True when the phase runs a demo (not a player) session on the main board. */
-function isDemoPhase(phase: GamePhase): boolean {
-  return phase === 'demo' || phase === 'demo-over'
-}
-
 /**
  * Creates one `PentixGame` and the whole board set that plays it, so the main
  * session and every demo board draw from the same piece list. The main session
@@ -311,18 +307,6 @@ function createBoardSet(
     session: seedMainSession ? withSeededDemoMino(session) : session,
     demoBoards: Object.freeze(demoBoards),
   }
-}
-
-/**
- * Keeps the longer piece list: every session operation returns the game it used
- * or extended, and all boards of a state must keep drawing from one list.
- */
-function mergeGame(shared: PentixGame, next: PentixGame): PentixGame {
-  return next.pieceIds.length > shared.pieceIds.length ? next : shared
-}
-
-function isActivePhase(phase: GamePhase): boolean {
-  return phase === 'playing' || phase === 'demo'
 }
 
 /** True while the game-over screen is still armed against stray input. */
@@ -414,7 +398,7 @@ function applyAdvance(
   state: GameState,
   result: AdvancePentixGameSessionResult,
 ): GameState {
-  const game = mergeGame(state.game, result.game)
+  const game = mergePentixGame(state.game, result.game)
   // A demo session that ends keeps its final board for the same delay a player
   // game over uses. `demoRestart` starts the next demo once that delay elapses.
   if (result.session.status === 'game-over' && state.phase === 'demo') {
@@ -475,51 +459,10 @@ function applyDemoBoardAdvance(
 ): GameState {
   return {
     ...state,
-    game: mergeGame(state.game, result.game),
+    game: mergePentixGame(state.game, result.game),
     demoBoards: state.demoBoards.map((entry) =>
       entry.id === boardId ? { ...entry, session: result.session } : entry,
     ),
-  }
-}
-
-/** Maps a demo action code to the shared engine's steering step. */
-function demoCodeToEngineStep(action: DemoAction): DemoStepAction {
-  switch (action) {
-    case 'L':
-      return { type: 'move', direction: 'left' }
-    case 'R':
-      return { type: 'move', direction: 'right' }
-    case 'C':
-      return { type: 'rotate', direction: 'clockwise' }
-    case 'A':
-      return { type: 'rotate', direction: 'counterclockwise' }
-    case 'H':
-      return { type: 'drop' }
-  }
-}
-
-/**
- * Applies one steering step to a session through the shared engine.
- */
-function applyEngineStep(
-  session: PentixGameSession,
-  game: PentixGame,
-  action: DemoStepAction,
-  selectPieceId?: PieceIdSelector,
-): AdvancePentixGameSessionResult {
-  switch (action.type) {
-    case 'move':
-      return {
-        game,
-        session: gameSessionEngine.move(session, action.direction),
-      }
-    case 'rotate':
-      return {
-        game,
-        session: gameSessionEngine.rotate(session, action.direction),
-      }
-    case 'drop':
-      return gameSessionEngine.drop(session, game, selectPieceId)
   }
 }
 
@@ -538,12 +481,22 @@ function applyDemoActionStep(
 ): AdvancePentixGameSessionResult {
   return action === null
     ? { game, session }
-    : applyEngineStep(
-        session,
-        game,
-        demoCodeToEngineStep(action),
-        selectPieceId,
-      )
+    : applySessionAction(session, game, action, selectPieceId)
+}
+
+/**
+ * Applies one player operation: the advance, then the log entry of the code.
+ * A phase without a player session leaves the log alone.
+ */
+function withPlayerAction(
+  state: GameState,
+  result: AdvancePentixGameSessionResult,
+  code: SessionAction,
+): GameState {
+  return {
+    ...applyAdvance(state, result),
+    playerLog: recordPlayerAction(state, state.session, result.session, code),
+  }
 }
 
 /**
@@ -551,7 +504,7 @@ function applyDemoActionStep(
  * the attract demo, otherwise the placeholder player name.
  */
 export function mainBoardName(state: GameState): string {
-  if (state.phase === 'demo' || state.phase === 'demo-over') {
+  if (isDemoPhase(state.phase)) {
     return getDemoEngine(state.mainEngineId).name
   }
   return PLAYER_NAME
@@ -681,7 +634,7 @@ export function createGameReducer(deps: GameDependencies) {
       case 'swapBoard': {
         // Only the attract demo can trade places with the rail: a player's own
         // session must stay on the main board.
-        if (state.phase !== 'demo' && state.phase !== 'demo-over') {
+        if (!isDemoPhase(state.phase)) {
           return state
         }
         const board = state.demoBoards.find(
@@ -740,7 +693,9 @@ export function createGameReducer(deps: GameDependencies) {
             state,
             state.session,
             session,
-            action.direction === 'left' ? 'L' : 'R',
+            action.direction === 'left'
+              ? SESSION_ACTIONS.left
+              : SESSION_ACTIONS.right,
           ),
         }
       }
@@ -763,7 +718,9 @@ export function createGameReducer(deps: GameDependencies) {
             state,
             state.session,
             session,
-            state.settings.rotateDirection === 'clockwise' ? 'C' : 'A',
+            state.settings.rotateDirection === 'clockwise'
+              ? SESSION_ACTIONS.clockwise
+              : SESSION_ACTIONS.anticlockwise,
           ),
         }
       }
@@ -792,7 +749,7 @@ export function createGameReducer(deps: GameDependencies) {
       case 'setStartingLevel': {
         // The engine owns the level during a player game, but the player may
         // still raise it (see `changeLevel`).
-        if (state.phase === 'playing' || state.phase === 'paused') {
+        if (isPlayerPhase(state.phase)) {
           return changeLevel(state, action.level)
         }
         // Leaving game over through the selector obeys the same cooldown as the
@@ -823,10 +780,7 @@ export function createGameReducer(deps: GameDependencies) {
           state.game,
           deps.selectPieceId,
         )
-        return {
-          ...applyAdvance(state, result),
-          playerLog: recordPlayerAction(state, state.session, result.session, 'T'),
-        }
+        return withPlayerAction(state, result, SESSION_ACTIONS.tick)
       }
 
       case 'drop': {
@@ -839,8 +793,7 @@ export function createGameReducer(deps: GameDependencies) {
           deps.selectPieceId,
         )
         return {
-          ...applyAdvance(state, result),
-          playerLog: recordPlayerAction(state, state.session, result.session, 'H'),
+          ...withPlayerAction(state, result, SESSION_ACTIONS.hardDrop),
           // Restart the gravity clock so the dropped piece gets a full tick
           // before it locks, giving the player time to adjust it.
           gravityEpoch: state.gravityEpoch + 1,

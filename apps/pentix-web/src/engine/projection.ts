@@ -12,7 +12,7 @@ export interface RenderCell {
   readonly isActive: boolean
 }
 
-export function getActivePiece(session: PentixGameSession): Piece {
+function getActivePiece(session: PentixGameSession): Piece {
   return new Piece(
     getPieceDefinition(session.activePiece.key),
     session.activePiece.angle,

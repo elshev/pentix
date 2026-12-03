@@ -15,23 +15,24 @@ import {
   toLogErrorRecord,
   utcDateFromInstant,
   utcInstantNow,
-  utcMillisNow,
   type ILogger,
   type LogContext,
   type LogLevel,
   type LogRecord,
 } from '#pentix/core'
 
+import { readBuildMode } from '../config/env.ts'
+import { createClientId } from '../ids.ts'
 import { CLIENT_LOG_PATH } from './endpoint.ts'
 
 /** The most records one batch carries. */
-export const DEFAULT_CLIENT_LOG_BATCH_SIZE = 20
+const DEFAULT_CLIENT_LOG_BATCH_SIZE = 20
 
 /** How long a record waits for its batch. */
-export const DEFAULT_CLIENT_LOG_FLUSH_INTERVAL_MS = 5000
+const DEFAULT_CLIENT_LOG_FLUSH_INTERVAL_MS = 5000
 
 /** The most records the buffer keeps. */
-export const DEFAULT_CLIENT_LOG_MAX_RECORD_COUNT = 100
+const DEFAULT_CLIENT_LOG_MAX_RECORD_COUNT = 100
 
 /** The console methods the logger calls. */
 export type BrowserConsole = Pick<Console, 'debug' | 'info' | 'warn' | 'error'>
@@ -149,20 +150,9 @@ function readLogCall(
   }
 }
 
-/** Builds one correlation id for the page life. */
-function createCorrelationId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
-
-  return `${utcMillisNow().toString(36)}-${Math.random().toString(36).slice(2)}`
-}
-
-/** Reads the build mode. A test without Vite gets `info`. */
+/** Builds the level of a page that names none: `debug` in a development build. */
 function defaultLevel(): LogLevel {
-  const env = import.meta.env as unknown as { readonly DEV?: boolean } | undefined
-
-  return env?.DEV === true ? 'debug' : 'info'
+  return readBuildMode() ? 'debug' : 'info'
 }
 
 /**
@@ -226,7 +216,7 @@ export function createBrowserLogger(
     options.maxRecordCount ?? DEFAULT_CLIENT_LOG_MAX_RECORD_COUNT,
   )
   const clock = options.clock ?? utcInstantNow
-  const correlationId = options.correlationId ?? createCorrelationId()
+  const correlationId = options.correlationId ?? createClientId()
   const onRecord = options.onRecord
   const onDeliveryFailure = options.onDeliveryFailure
   const send = options.send ?? fetchSend

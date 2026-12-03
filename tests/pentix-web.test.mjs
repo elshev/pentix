@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { PIECE_CATALOG, demoEngineRegistry, delphi5DemoEngine, encodeTimestamp, formatUtcDateInZone, getPieceDefinitionById, GAME_HIGH_SCORE_ROW_COUNT } from '#pentix/core'
+import {
+  DEFAULT_BOARD_SIZE,
+  PIECE_CATALOG,
+  USER_TYPES,
+  demoEngineRegistry,
+  delphi5DemoEngine,
+  encodeTimestamp,
+  formatUtcDateInZone,
+  getPieceDefinitionById,
+  GAME_HIGH_SCORE_ROW_COUNT,
+} from '#pentix/core'
 
 import { buildRenderGrid, getActiveCells } from '../apps/pentix-web/src/engine/projection.ts'
 import {
@@ -33,7 +43,6 @@ import {
 import { createBrowserLogger } from '../apps/pentix-web/src/logging/logger.ts'
 import {
   clientLogEndpoint,
-  configuredClientLogOrigin,
 } from '../apps/pentix-web/src/logging/endpoint.ts'
 import {
   authLoginEndpoint,
@@ -43,6 +52,7 @@ import {
   configuredServerOrigin,
   gameHighScoreEndpoint,
   highScoreEndpoint,
+  highScoreListType,
   sessionImportEndpoint,
 } from '../apps/pentix-web/src/api/endpoint.ts'
 import {
@@ -100,6 +110,38 @@ function createDeps(pieceIds = [0]) {
 
 function settings(overrides = {}) {
   return { ...DEFAULT_SETTINGS, ...overrides }
+}
+
+/** One game state of `phase`, built from one dependency set. */
+function gameState(phase = 'demo', pieceIds = [0]) {
+  return createInitialState(createDeps(pieceIds), phase)
+}
+
+/** One reducer over one dependency set. */
+function gameReducerFor(pieceIds = [0]) {
+  return createGameReducer(createDeps(pieceIds))
+}
+
+/** One reducer run over one state: every action in turn. */
+function play(reducer, state, ...actions) {
+  return actions.reduce((current, action) => reducer(current, action), state)
+}
+
+/** One response shape that a read or a call receives. */
+function jsonResponse(status, body) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body }
+}
+
+/** A fetch stub that records every call and answers one response. */
+function collectingFetch(answer) {
+  const calls = []
+  return {
+    calls,
+    fetch: async (endpoint, init) => {
+      calls.push({ endpoint, init })
+      return answer
+    },
+  }
 }
 
 const registeredEngineIds = demoEngineRegistry.list().map((engine) => engine.id)
@@ -163,14 +205,14 @@ test('buildRenderGrid colors occupied cells and overlays the active piece', () =
 test('getActiveCells maps the origin plus rotated offsets', () => {
   const session = {
     activePiece: { key: '1Line', angle: 0, origin: { row: 1, column: 6 } },
-    board: { width: 12, height: 22, rows: [] },
+    board: { ...DEFAULT_BOARD_SIZE, rows: [] },
   }
 
   assert.deepEqual(getActiveCells(session), [{ row: 1, column: 6 }])
 })
 
 test('default settings use anticlockwise rotation, hide next, start at level 9', () => {
-  const state = createInitialState(createDeps([0]))
+  const state = gameState()
 
   assert.equal(state.phase, 'demo')
   assert.equal(state.settings.rotateDirection, 'counterclockwise')
@@ -462,7 +504,7 @@ function replayDemoStep(reducer, state, action, overrides = {}) {
 }
 
 test('the initial phase is the demo', () => {
-  const state = createInitialState(createDeps([0]))
+  const state = gameState()
   assert.equal(state.phase, 'demo')
 })
 
@@ -540,7 +582,7 @@ test('a resting piece takes one legal action and then locks', () => {
   // A nearly full floor keeps the piece resting after it steps sideways, and
   // the empty column keeps the lock from clearing the row.
   const demo = demoStateWith(deps, {
-    board: boardWith(12, 22, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(
       (column) => [21, column],
     )),
     activePiece: { key: '1Line', angle: 0, origin: { row: 20, column: 5 } },
@@ -567,7 +609,7 @@ test('a blocked action still ticks and locks the resting piece', () => {
   // The piece rests on the floor (row 21 occupied below) and the cell to its
   // left is settled too, so the left move can never happen.
   const demo = demoStateWith(deps, {
-    board: boardWith(12, 22, [
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, [
       [21, 5],
       [20, 4],
     ]),
@@ -617,7 +659,7 @@ test('a demo step side-steps after the drop and locks in the pocket', () => {
   // piece drops in the neighbouring column, side-steps into the pocket on its
   // own step, and the tick a full interval after the drop locks it there.
   const demo = demoStateWith(deps, {
-    board: boardWith(12, 22, [[20, 7]]),
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, [[20, 7]]),
     activePiece: { key: '1Line', angle: 0, origin: { row: 1, column: 8 } },
   })
 
@@ -647,7 +689,7 @@ test('a hard drop leaves the piece resting before the next one appears', () => {
   const deps = createDeps([0])
   const reducer = createGameReducer(deps)
   const demo = demoStateWith(deps, {
-    board: boardWith(12, 22, [[20, 7]]),
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, [[20, 7]]),
     activePiece: { key: '1Line', angle: 0, origin: { row: 1, column: 8 } },
   })
 
@@ -683,7 +725,7 @@ test('a settling drop leaves the side-step to the next piece only', () => {
   const reducer = createGameReducer(deps)
   // The piece already rests on the floor, so the drop settles it immediately.
   const demo = demoStateWith(deps, {
-    board: boardWith(12, 22, []),
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, []),
     activePiece: { key: '1Line', angle: 0, origin: { row: 21, column: 5 } },
   })
 
@@ -717,7 +759,7 @@ test('a demo step that ends the demo game keeps the final board until every boar
   // Block the cell below the piece so it settles at the spawn point, and the
   // next spawn has nowhere to go: the demo game ends.
   const blocked = demoStateWith(deps, {
-    board: boardWith(12, 22, [[row + 1, column]]),
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, [[row + 1, column]]),
     activePiece: demo.session.activePiece,
   })
 
@@ -1101,7 +1143,7 @@ test('resolveDemoPlan asks the engine once per piece and keeps the log', () => {
   const session = {
     id: 'session-1',
     nextPieceIndex: 1,
-    board: emptyBoard(12, 22),
+    board: emptyBoard(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height),
     activePiece: { key: '1Line', angle: 0, origin: { row: 1, column: 0 } },
   }
   let planned = 0
@@ -1128,7 +1170,7 @@ test('resolveDemoPlan re-plans when a new piece spawns or the session changes', 
   const session = {
     id: 'session-1',
     nextPieceIndex: 1,
-    board: emptyBoard(12, 22),
+    board: emptyBoard(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height),
     activePiece: { key: '1Line', angle: 0, origin: { row: 1, column: 0 } },
   }
   let planned = 0
@@ -1190,7 +1232,7 @@ function filledCellCount(board) {
 }
 
 test('a fresh state starts one demo board per registered engine', () => {
-  const state = createInitialState(createDeps([0, 1]))
+  const state = gameState('demo', [0, 1])
   const registered = demoEngineRegistry.list()
   const expectedEngines = registered
     .slice(0, MAX_DEMO_BOARDS)
@@ -1504,7 +1546,7 @@ test('a finished demo board keeps its final board and ignores steps', () => {
   assert.equal(stepped.demoBoards[0].session.status, 'game-over')
 })
 
-test('demo-board steps run through the engine at the board�s own level', () => {
+test('demo-board steps run through the engine at the board\'s own level', () => {
   const deps = createDeps([0, 1])
   const reducer = createGameReducer(deps)
   const playing = createInitialState(deps, 'playing', settings({ startingLevel: 4 }))
@@ -1538,7 +1580,7 @@ test('player actions leave the demo boards unchanged', () => {
 })
 
 test('a fresh session starts with zeroed action and per-piece statistics', () => {
-  const state = createInitialState(createDeps([0]))
+  const state = gameState()
 
   assert.deepEqual(state.session.statistics.actions, {
     moves: 0,
@@ -1948,24 +1990,24 @@ test('the main board names the player or the demo engine', () => {
   assert.equal(mainBoardName(swapped), 'Random')
 })
 
-const DISPLAY_UTC_DATE = '2026-11-29T10:00:00.000Z'
+const UTC_DATE = '2026-11-29T10:00:00.000Z'
 
 test('a UTC date displays in the browser zone', () => {
   assert.equal(DEFAULT_LOCAL_DATE_FORMAT, 'yyyy-LL-dd HH:mm')
   assert.equal(
-    formatLocalDateTime(DISPLAY_UTC_DATE),
-    formatUtcDateInZone(DISPLAY_UTC_DATE, {
+    formatLocalDateTime(UTC_DATE),
+    formatUtcDateInZone(UTC_DATE, {
       timeZone: browserTimeZone(),
       locale: navigator.language,
       format: DEFAULT_LOCAL_DATE_FORMAT,
     }),
   )
-  assert.match(formatLocalDateTime(DISPLAY_UTC_DATE), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
+  assert.match(formatLocalDateTime(UTC_DATE), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/)
 })
 
 test('a named zone decides the displayed wall clock', () => {
   assert.equal(
-    formatUtcDateInZone(DISPLAY_UTC_DATE, {
+    formatUtcDateInZone(UTC_DATE, {
       timeZone: 'Asia/Tokyo',
       locale: 'en-GB',
       format: 'yyyy-LL-dd HH:mm',
@@ -1973,7 +2015,7 @@ test('a named zone decides the displayed wall clock', () => {
     '2026-11-29 19:00',
   )
   assert.equal(
-    formatUtcDateInZone(DISPLAY_UTC_DATE, {
+    formatUtcDateInZone(UTC_DATE, {
       timeZone: 'Europe/Saratov',
       locale: 'en-GB',
       format: 'yyyy-LL-dd HH:mm',
@@ -2104,7 +2146,7 @@ test('the client log endpoint follows the configured origin', () => {
     'http://127.0.0.1:3100/v1/client-logs',
   )
   assert.equal(clientLogEndpoint(''), '/v1/client-logs')
-  assert.equal(configuredClientLogOrigin(), '')
+  assert.equal(configuredServerOrigin(), '')
 })
 
 test('a failed browser flush keeps the page running and warns once', async () => {
@@ -2296,8 +2338,8 @@ function stateWithStatistics(state, statistics) {
 }
 
 test('a game start writes one record with the session level', () => {
-  const previous = createInitialState(createDeps(), 'demo')
-  const next = createInitialState(createDeps(), 'playing')
+  const previous = gameState('demo')
+  const next = gameState('playing')
 
   const event = describeGameEvent(previous, next)
 
@@ -2307,8 +2349,8 @@ test('a game start writes one record with the session level', () => {
 })
 
 test('a restart from game over writes Game restarted', () => {
-  const previous = createInitialState(createDeps(), 'game-over')
-  const next = createInitialState(createDeps(), 'playing')
+  const previous = gameState('game-over')
+  const next = gameState('playing')
 
   const event = describeGameEvent(previous, next)
 
@@ -2317,8 +2359,8 @@ test('a restart from game over writes Game restarted', () => {
 })
 
 test('a pause and a resume write their records', () => {
-  const playing = createInitialState(createDeps(), 'playing')
-  const paused = createInitialState(createDeps(), 'paused')
+  const playing = gameState('playing')
+  const paused = gameState('paused')
 
   assert.equal(describeGameEvent(playing, paused).message, 'Game paused')
   assert.equal(describeGameEvent(paused, playing).message, 'Game resumed')
@@ -2326,7 +2368,7 @@ test('a pause and a resume write their records', () => {
 
 test('a game over carries the result counts', () => {
   const previous = stateWithStatistics(
-    createInitialState(createDeps(), 'playing'),
+    gameState('playing'),
     { score: 120, level: 5, clearedLines: 3, blocks: 20 },
   )
   const next = { ...previous, phase: 'game-over' }
@@ -2343,11 +2385,11 @@ test('a game over carries the result counts', () => {
 })
 
 test('the demo phases write their records', () => {
-  const demo = createInitialState(createDeps(), 'demo')
-  const demoOver = createInitialState(createDeps(), 'demo-over')
+  const demo = gameState('demo')
+  const demoOver = gameState('demo-over')
 
   const started = describeGameEvent(
-    createInitialState(createDeps(), 'playing'),
+    gameState('playing'),
     demo,
   )
   assert.equal(started.message, 'Demo started')
@@ -2361,7 +2403,7 @@ test('the demo phases write their records', () => {
 })
 
 test('a settings change writes one record', () => {
-  const previous = createInitialState(createDeps(), 'demo')
+  const previous = gameState('demo')
 
   const rotation = describeGameEvent(previous, {
     ...previous,
@@ -2386,7 +2428,7 @@ test('a settings change writes one record', () => {
 })
 
 test('a session level change writes one debug record', () => {
-  const previous = createInitialState(createDeps(), 'playing')
+  const previous = gameState('playing')
   const next = stateWithStatistics(previous, { level: 4 })
 
   const event = describeGameEvent(previous, next)
@@ -2397,9 +2439,9 @@ test('a session level change writes one debug record', () => {
 })
 
 test('a phase change wins over a settings change', () => {
-  const previous = createInitialState(createDeps(), 'demo')
+  const previous = gameState('demo')
   const next = {
-    ...createInitialState(createDeps(), 'playing'),
+    ...gameState('playing'),
     settings: { ...previous.settings, rotateDirection: 'clockwise' },
   }
 
@@ -2409,7 +2451,7 @@ test('a phase change wins over a settings change', () => {
 })
 
 test('a quiet tick writes nothing', () => {
-  const previous = createInitialState(createDeps(), 'playing')
+  const previous = gameState('playing')
   const next = {
     ...previous,
     session: {
@@ -2790,30 +2832,27 @@ function highScoreWireEntry({
   sessionId = 'session-1',
   name = 'Ada',
   score = 1200,
-  achievedAt = '2026-11-29T10:00:00.000Z',
+  achievedAt = UTC_DATE,
   type = 'human',
 } = {}) {
   return [sessionId, name, score, encodeTimestamp(Date.parse(achievedAt)), type]
 }
 
-/** One response shape that `fetchHighScores` reads. */
-function highScoreResponse(status, body) {
-  return { status, json: async () => body }
-}
-
-/** One decoded row for the marker tests. */
-function highScoreRow({
+/** One decoded high-score row. */
+function highScoreRowFixture({
   sessionId = 'session-1',
-  achievedAt = '2026-11-29T10:00:00.000Z',
+  name = sessionId,
+  score = 100,
+  achievedAt = UTC_DATE,
   type = 'human',
 } = {}) {
-  return { sessionId, name: 'Ada', score: 100, achievedAt, type }
+  return { sessionId, name, score, achievedAt, type }
 }
 
 test('the newest human row carries the marker', () => {
   const rows = [
-    highScoreRow({ sessionId: 'old', achievedAt: '2026-11-29T10:00:00.000Z' }),
-    highScoreRow({ sessionId: 'new', achievedAt: '2026-11-30T09:00:00.000Z' }),
+    highScoreRowFixture({ sessionId: 'old', achievedAt: UTC_DATE }),
+    highScoreRowFixture({ sessionId: 'new', achievedAt: '2026-11-30T09:00:00.000Z' }),
   ]
 
   assert.equal(latestHumanSessionId(rows), 'new')
@@ -2821,8 +2860,8 @@ test('the newest human row carries the marker', () => {
 
 test('an AI row cannot win the marker', () => {
   const rows = [
-    highScoreRow({ sessionId: 'human-1' }),
-    highScoreRow({
+    highScoreRowFixture({ sessionId: 'human-1' }),
+    highScoreRowFixture({
       sessionId: 'ai-1',
       type: 'ai',
       achievedAt: '2026-12-01T10:00:00.000Z',
@@ -2834,8 +2873,8 @@ test('an AI row cannot win the marker', () => {
 
 test('one date orders the marker by session id', () => {
   const rows = [
-    highScoreRow({ sessionId: 'b' }),
-    highScoreRow({ sessionId: 'a' }),
+    highScoreRowFixture({ sessionId: 'b' }),
+    highScoreRowFixture({ sessionId: 'a' }),
   ]
 
   assert.equal(latestHumanSessionId(rows), 'a')
@@ -2843,16 +2882,16 @@ test('one date orders the marker by session id', () => {
 
 test('an answer without a human row marks nothing', () => {
   assert.equal(
-    latestHumanSessionId([highScoreRow({ sessionId: 'ai-1', type: 'ai' })]),
+    latestHumanSessionId([highScoreRowFixture({ sessionId: 'ai-1', type: 'ai' })]),
     undefined,
   )
 })
 
 test('a later answer moves the marker', () => {
-  const before = [highScoreRow({ sessionId: 'old' })]
+  const before = [highScoreRowFixture({ sessionId: 'old' })]
   const after = [
-    highScoreRow({ sessionId: 'old' }),
-    highScoreRow({
+    highScoreRowFixture({ sessionId: 'old' }),
+    highScoreRowFixture({
       sessionId: 'fresh',
       achievedAt: '2026-12-01T10:00:00.000Z',
     }),
@@ -2873,6 +2912,8 @@ test('the high-score endpoint names the requested table set', () => {
   )
   assert.equal(highScoreEndpoint('', 'human'), '/v1/high-scores?type=human')
   assert.equal(configuredServerOrigin(), '')
+  assert.equal(highScoreListType(false), 'human')
+  assert.equal(highScoreListType(true), 'both')
 })
 
 test('a compact human entry becomes one row', () => {
@@ -2885,7 +2926,7 @@ test('a compact human entry becomes one row', () => {
   assert.equal(rows[0].sessionId, 'session-1')
   assert.equal(rows[0].name, 'Ada')
   assert.equal(rows[0].score, 1200)
-  assert.equal(rows[0].achievedAt, '2026-11-29T10:00:00.000Z')
+  assert.equal(rows[0].achievedAt, UTC_DATE)
   assert.equal(rows[0].type, 'human')
 })
 
@@ -2901,6 +2942,18 @@ test('a compact AI entry keeps its type', () => {
   )
 
   assert.equal(rows[0].type, 'ai')
+})
+
+/** One entry per core user type, so a new core type cannot break the decode. */
+test('every core user type decodes in a list entry', () => {
+  for (const type of USER_TYPES) {
+    const rows = decodeHighScoreList(
+      { type: 'both', scores: [highScoreWireEntry({ type })] },
+      'both',
+    )
+
+    assert.equal(rows[0].type, type)
+  }
 })
 
 test('a short entry fails the whole read', () => {
@@ -2949,7 +3002,7 @@ test('a body of another table set fails the read', () => {
 test('a 200 answer gives the rows of its table set', async () => {
   const rows = await fetchHighScores(
     async () =>
-      highScoreResponse(200, {
+      jsonResponse(200, {
         type: 'human',
         scores: [highScoreWireEntry()],
       }),
@@ -2965,7 +3018,7 @@ test('a bad status fails the read', async () => {
   await assert.rejects(
     () =>
       fetchHighScores(
-        async () => highScoreResponse(400, { message: 'bad type' }),
+        async () => jsonResponse(400, { message: 'bad type' }),
         '/v1/high-scores?type=human',
         'human',
       ),
@@ -2977,7 +3030,7 @@ test('a malformed body fails the read', async () => {
   await assert.rejects(
     () =>
       fetchHighScores(
-        async () => highScoreResponse(200, { type: 'human', scores: 'none' }),
+        async () => jsonResponse(200, { type: 'human', scores: 'none' }),
         '/v1/high-scores?type=human',
         'human',
       ),
@@ -2999,7 +3052,7 @@ test('the game endpoint names the session and the table set', () => {
 test('a good game read answers its game and rows', async () => {
   const read = await fetchGameHighScores(
     async () =>
-      highScoreResponse(200, {
+      jsonResponse(200, {
         gameId: 'game-1',
         type: 'human',
         scores: [highScoreWireEntry()],
@@ -3018,7 +3071,7 @@ test('a game read of another table set fails', async () => {
     () =>
       fetchGameHighScores(
         async () =>
-          highScoreResponse(200, {
+          jsonResponse(200, {
             gameId: 'game-1',
             type: 'both',
             scores: [],
@@ -3034,7 +3087,7 @@ test('a game read without a game id fails', async () => {
   await assert.rejects(
     () =>
       fetchGameHighScores(
-        async () => highScoreResponse(200, { type: 'human', scores: [] }),
+        async () => jsonResponse(200, { type: 'human', scores: [] }),
         '/v1/high-scores/session-1/game?type=human',
         'human',
       ),
@@ -3051,7 +3104,7 @@ test('a game read above the row cap fails', async () => {
   await assert.rejects(
     () =>
       fetchGameHighScores(
-        async () => highScoreResponse(200, { gameId: 'g', type: 'human', scores }),
+        async () => jsonResponse(200, { gameId: 'g', type: 'human', scores }),
         '/v1/high-scores/session-1/game?type=human',
         'human',
       ),
@@ -3063,7 +3116,7 @@ test('a bad game read status fails', async () => {
   await assert.rejects(
     () =>
       fetchGameHighScores(
-        async () => highScoreResponse(404, { message: 'missing' }),
+        async () => jsonResponse(404, { message: 'missing' }),
         '/v1/high-scores/session-1/game?type=human',
         'human',
       ),
@@ -3076,7 +3129,7 @@ test('one bad game entry fails the whole read', async () => {
     () =>
       fetchGameHighScores(
         async () =>
-          highScoreResponse(200, {
+          jsonResponse(200, {
             gameId: 'g',
             type: 'human',
             scores: [highScoreWireEntry().slice(0, 4)],
@@ -3090,27 +3143,27 @@ test('one bad game entry fails the whole read', async () => {
 
 test('the row class keeps the origin and the latest marker', () => {
   assert.equal(
-    scoreRowClassName(highScoreRow({ type: 'human' }), false, false),
+    scoreRowClassName(highScoreRowFixture({ type: 'human' }), false, false),
     'scores__row--human',
   )
   assert.equal(
-    scoreRowClassName(highScoreRow({ type: 'ai' }), false, false),
+    scoreRowClassName(highScoreRowFixture({ type: 'ai' }), false, false),
     'scores__row--ai',
   )
   assert.equal(
-    scoreRowClassName(highScoreRow({ type: 'human' }), false, true),
+    scoreRowClassName(highScoreRowFixture({ type: 'human' }), false, true),
     'scores__row--human scores__row--latest',
   )
   assert.equal(
-    scoreRowClassName(highScoreRow({ type: 'ai' }), true, true),
+    scoreRowClassName(highScoreRowFixture({ type: 'ai' }), true, true),
     'scores__row--current',
   )
 })
 
 test('the row name carries the AI prefix and the player suffix', () => {
-  assert.equal(scoreRowName(highScoreRow({ type: 'human' }), false), 'Ada')
-  assert.equal(scoreRowName(highScoreRow({ type: 'ai' }), false), 'AI: Ada')
-  assert.equal(scoreRowName(highScoreRow({ type: 'human' }), true), 'Ada (you)')
+  assert.equal(scoreRowName(highScoreRowFixture({ name: 'Ada' }), false), 'Ada')
+  assert.equal(scoreRowName(highScoreRowFixture({ name: 'Ada', type: 'ai' }), false), 'AI: Ada')
+  assert.equal(scoreRowName(highScoreRowFixture({ name: 'Ada' }), true), 'Ada (you)')
 })
 
 test('one load shows its message and the last stop hides it', () => {
@@ -3149,21 +3202,11 @@ test('a repeated stop changes nothing', () => {
   assert.deepEqual(loadingSnapshot(), { isLoading: false, message: '' })
 })
 
-/** One decoded row as the table reads it. */
-function scoreRow(sessionId, score, type = 'human') {
-  return {
-    sessionId,
-    name: sessionId,
-    score,
-    achievedAt: '2026-11-29T10:00:00.000Z',
-    type,
-  }
-}
 
 test('the current-player row takes the rank its score earns', () => {
-  const rows = [scoreRow('a', 900), scoreRow('b', 700), scoreRow('c', 300)]
+  const rows = [highScoreRowFixture({ sessionId: 'a', score: 900 }), highScoreRowFixture({ sessionId: 'b', score: 700 }), highScoreRowFixture({ sessionId: 'c', score: 300 })]
 
-  const placed = withCurrentPlayerRow(rows, scoreRow('me', 500))
+  const placed = withCurrentPlayerRow(rows, highScoreRowFixture({ sessionId: 'me', score: 500 }))
 
   assert.equal(placed.length, 4)
   assert.deepEqual(
@@ -3177,9 +3220,9 @@ test('the current-player row takes the rank its score earns', () => {
 })
 
 test('a higher score puts the current-player row first', () => {
-  const rows = [scoreRow('a', 900), scoreRow('b', 700)]
+  const rows = [highScoreRowFixture({ sessionId: 'a', score: 900 }), highScoreRowFixture({ sessionId: 'b', score: 700 })]
 
-  const placed = withCurrentPlayerRow(rows, scoreRow('me', 1200))
+  const placed = withCurrentPlayerRow(rows, highScoreRowFixture({ sessionId: 'me', score: 1200 }))
 
   assert.deepEqual(
     placed.map((entry) => entry.row.sessionId),
@@ -3189,9 +3232,9 @@ test('a higher score puts the current-player row first', () => {
 })
 
 test('a tie leaves the current-player row below the equal scores', () => {
-  const rows = [scoreRow('a', 900), scoreRow('b', 700)]
+  const rows = [highScoreRowFixture({ sessionId: 'a', score: 900 }), highScoreRowFixture({ sessionId: 'b', score: 700 })]
 
-  const placed = withCurrentPlayerRow(rows, scoreRow('me', 900))
+  const placed = withCurrentPlayerRow(rows, highScoreRowFixture({ sessionId: 'me', score: 900 }))
 
   assert.deepEqual(
     placed.map((entry) => entry.row.sessionId),
@@ -3200,9 +3243,9 @@ test('a tie leaves the current-player row below the equal scores', () => {
 })
 
 test('a lower score puts the current-player row last', () => {
-  const rows = [scoreRow('a', 900), scoreRow('b', 700), scoreRow('c', 300)]
+  const rows = [highScoreRowFixture({ sessionId: 'a', score: 900 }), highScoreRowFixture({ sessionId: 'b', score: 700 }), highScoreRowFixture({ sessionId: 'c', score: 300 })]
 
-  const placed = withCurrentPlayerRow(rows, scoreRow('me', 100))
+  const placed = withCurrentPlayerRow(rows, highScoreRowFixture({ sessionId: 'me', score: 100 }))
 
   assert.deepEqual(
     placed.map((entry) => entry.row.sessionId),
@@ -3212,16 +3255,16 @@ test('a lower score puts the current-player row last', () => {
 })
 
 test('the current-player row alone fills an empty answer', () => {
-  const placed = withCurrentPlayerRow([], scoreRow('me', 100))
+  const placed = withCurrentPlayerRow([], highScoreRowFixture({ sessionId: 'me', score: 100 }))
 
   assert.equal(placed.length, 1)
   assert.equal(placed[0].isCurrent, true)
 })
 
 test('an answer row of the same session replaces the current row', () => {
-  const rows = [scoreRow('a', 900), scoreRow('me', 700)]
+  const rows = [highScoreRowFixture({ sessionId: 'a', score: 900 }), highScoreRowFixture({ sessionId: 'me', score: 700 })]
 
-  const placed = withCurrentPlayerRow(rows, scoreRow('me', 500))
+  const placed = withCurrentPlayerRow(rows, highScoreRowFixture({ sessionId: 'me', score: 500 }))
 
   assert.equal(placed.length, 2)
   assert.deepEqual(
@@ -3232,7 +3275,7 @@ test('an answer row of the same session replaces the current row', () => {
 })
 
 test('no current row leaves the answer rows alone', () => {
-  const rows = [scoreRow('a', 900), scoreRow('b', 700)]
+  const rows = [highScoreRowFixture({ sessionId: 'a', score: 900 }), highScoreRowFixture({ sessionId: 'b', score: 700 })]
 
   const placed = withCurrentPlayerRow(rows, undefined)
 
@@ -3260,24 +3303,26 @@ function importGame(pieceIds = [0, 0, 1]) {
   return {
     id: 'game-1',
     name: '',
-    board: { width: 12, height: 22, cells: [] },
+    board: { ...DEFAULT_BOARD_SIZE, cells: [] },
     availablePieceIds: [0, 1],
     pieceIds,
   }
 }
 
 function playerReducer() {
-  return createGameReducer(createDeps([0]))
+  return gameReducerFor([0])
 }
 
 test('the player log follows the played moves', () => {
   const deps = createDeps([3])
   const reducer = createGameReducer(deps)
-  let state = createInitialState(deps, 'playing')
-
-  state = reducer(state, { type: 'move', direction: 'left' })
-  state = reducer(state, { type: 'rotate' })
-  state = reducer(state, { type: 'drop' })
+  const state = play(
+    reducer,
+    createInitialState(deps, 'playing'),
+    { type: 'move', direction: 'left' },
+    { type: 'rotate' },
+    { type: 'drop' },
+  )
 
   assert.equal(state.playerLog.pieces.length, 1)
   assert.equal(state.playerLog.pieces[0].pieceId, 3)
@@ -3287,16 +3332,14 @@ test('the player log follows the played moves', () => {
 
 test('a gravity step is recorded as a tick', () => {
   const reducer = playerReducer()
-  let state = createInitialState(createDeps([0]), 'playing')
-
-  state = reducer(state, { type: 'tick' })
+  const state = play(reducer, gameState('playing', [0]), { type: 'tick' })
 
   assert.equal(state.playerLog.pieces[0].actions, 'T')
 })
 
 test('a blocked move adds no entry', () => {
   const reducer = playerReducer()
-  let state = createInitialState(createDeps([0]), 'playing')
+  let state = gameState('playing', [0])
   for (let step = 0; step < 12; step += 1) {
     state = reducer(state, { type: 'move', direction: 'left' })
   }
@@ -3307,7 +3350,7 @@ test('a blocked move adds no entry', () => {
 
 test('a restart clears the player log', () => {
   const reducer = playerReducer()
-  let state = createInitialState(createDeps([0]), 'playing')
+  let state = gameState('playing', [0])
   state = reducer(state, { type: 'drop' })
   assert.equal(state.playerLog.pieces.length, 1)
 
@@ -3318,11 +3361,13 @@ test('a restart clears the player log', () => {
 
 test('the demo records nothing in the player log', () => {
   const reducer = playerReducer()
-  let state = createInitialState(createDeps([0]), 'demo')
-
-  state = reducer(state, { type: 'tick' })
-  state = reducer(state, { type: 'drop' })
-  state = reducer(state, { type: 'demoTick', boardId: MAIN_BOARD_ID })
+  const state = play(
+    reducer,
+    gameState('demo', [0]),
+    { type: 'tick' },
+    { type: 'drop' },
+    { type: 'demoTick', boardId: MAIN_BOARD_ID },
+  )
 
   assert.equal(state.playerLog.pieces.length, 0)
 })
@@ -3354,20 +3399,16 @@ test('one import sends the body, the token, and reads its answer', async () => {
     openingLevel: 1,
     pieces: [{ pieceId: 0, actions: 'H' }],
   })
-  const calls = []
+  const { calls, fetch: fetchStub } = collectingFetch(
+    jsonResponse(201, {
+      sessionId: 'session-1',
+      score: 60,
+      clearedLines: 0,
+      blocks: 1,
+    }),
+  )
   const answer = await importSession(
-    async (endpoint, init) => {
-      calls.push({ endpoint, init })
-      return {
-        status: 201,
-        json: async () => ({
-          sessionId: 'session-1',
-          score: 60,
-          clearedLines: 0,
-          blocks: 1,
-        }),
-      }
-    },
+    fetchStub,
     '/v1/session-imports',
     body,
     'ptx_token',
@@ -3385,7 +3426,7 @@ test('a failed import rejects with its status', async () => {
   await assert.rejects(
     () =>
       importSession(
-        async () => ({ status: 500, json: async () => ({ message: 'no' }) }),
+        async () => jsonResponse(500, { message: 'no' }),
         '/v1/session-imports',
         { openingLevel: 1, pieceIds: [0, 1], pieces: ['H'] },
         'ptx_token',
@@ -3396,7 +3437,7 @@ test('a failed import rejects with its status', async () => {
   await assert.rejects(
     () =>
       importSession(
-        async () => ({ status: 401, json: async () => ({ message: 'no' }) }),
+        async () => jsonResponse(401, { message: 'no' }),
         '/v1/session-imports',
         { openingLevel: 1, pieceIds: [0, 1], pieces: ['H'] },
         'ptx_token',
@@ -3460,20 +3501,15 @@ test('a page without browser storage holds no token', () => {
 })
 
 test('register sends the credential body and answers the session', async () => {
-  const calls = []
+  const { calls, fetch: fetchStub } = collectingFetch(
+    jsonResponse(201, {
+      token: SAMPLE_TOKEN,
+      expiresAt: '2028-11-30T10:00:00.000Z',
+      user: { id: 'user-1', name: 'Ada', type: 'human' },
+    }),
+  )
   const result = await submitCredentials(
-    async (endpoint, init) => {
-      calls.push({ endpoint, init })
-      return {
-        ok: true,
-        status: 201,
-        json: async () => ({
-          token: SAMPLE_TOKEN,
-          expiresAt: '2028-11-30T10:00:00.000Z',
-          user: { id: 'user-1', name: 'Ada', type: 'human' },
-        }),
-      }
-    },
+    fetchStub,
     '/v1/auth/register',
     'Ada',
     'correct horse',
@@ -3490,11 +3526,7 @@ test('register sends the credential body and answers the session', async () => {
 
 test('a refused register answers the server message', async () => {
   const result = await submitCredentials(
-    async () => ({
-      ok: false,
-      status: 409,
-      json: async () => ({ message: 'User with name "Ada" already exists.' }),
-    }),
+    async () => jsonResponse(409, { message: 'User with name "Ada" already exists.' }),
     '/v1/auth/register',
     'ada',
     'correct horse',
@@ -3517,20 +3549,15 @@ test('a refused register answers the server message', async () => {
 })
 
 test('login and the session read carry the bearer header', async () => {
-  const loginCalls = []
+  const { calls: loginCalls, fetch: loginFetch } = collectingFetch(
+    jsonResponse(200, {
+      token: SAMPLE_TOKEN,
+      expiresAt: '2028-11-30T10:00:00.000Z',
+      user: { id: 'user-1', name: 'Ada', type: 'human' },
+    }),
+  )
   const login = await submitCredentials(
-    async (endpoint, init) => {
-      loginCalls.push({ endpoint, init })
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          token: SAMPLE_TOKEN,
-          expiresAt: '2028-11-30T10:00:00.000Z',
-          user: { id: 'user-1', name: 'Ada', type: 'human' },
-        }),
-      }
-    },
+    loginFetch,
     '/v1/auth/login',
     'Ada',
     'correct horse',
@@ -3538,19 +3565,14 @@ test('login and the session read carry the bearer header', async () => {
   assert.equal(login.ok, true)
   assert.equal(loginCalls[0].init.headers.authorization, undefined)
 
-  const sessionCalls = []
+  const { calls: sessionCalls, fetch: sessionFetch } = collectingFetch(
+    jsonResponse(200, {
+      expiresAt: '2028-11-30T10:00:00.000Z',
+      user: { id: 'user-1', name: 'Ada', type: 'human' },
+    }),
+  )
   const session = await readAuthSession(
-    async (endpoint, init) => {
-      sessionCalls.push({ endpoint, init })
-      return {
-        ok: true,
-        status: 200,
-        json: async () => ({
-          expiresAt: '2028-11-30T10:00:00.000Z',
-          user: { id: 'user-1', name: 'Ada', type: 'human' },
-        }),
-      }
-    },
+    sessionFetch,
     '/v1/auth/session',
     SAMPLE_TOKEN,
   )
@@ -3559,11 +3581,7 @@ test('login and the session read carry the bearer header', async () => {
   assert.equal(sessionCalls[0].init.headers.authorization, `Bearer ${SAMPLE_TOKEN}`)
 
   const rejected = await readAuthSession(
-    async () => ({
-      ok: false,
-      status: 401,
-      json: async () => ({ message: 'Authentication is required.' }),
-    }),
+    async () => jsonResponse(401, { message: 'Authentication is required.' }),
     '/v1/auth/session',
     SAMPLE_TOKEN,
   )
@@ -3572,12 +3590,9 @@ test('login and the session read carry the bearer header', async () => {
 })
 
 test('logout answers whether the server accepted the token', async () => {
-  const calls = []
+  const { calls, fetch: fetchStub } = collectingFetch(jsonResponse(204))
   const accepted = await revokeAuthSession(
-    async (endpoint, init) => {
-      calls.push({ endpoint, init })
-      return { ok: true, status: 204 }
-    },
+    fetchStub,
     '/v1/auth/logout',
     SAMPLE_TOKEN,
   )
@@ -3668,4 +3683,16 @@ test('a long answer keeps every row', () => {
   assert.equal(rows[11].sessionId, 'session-11')
 })
 
+test('the shared action dispatcher applies one demo step', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const state = createInitialState(deps, 'demo')
+  const before = state.session
 
+  const dropped = reducer(state, demoActionStep(state, 'H'))
+
+  assert.ok(
+    dropped.session.activePiece.origin.row > before.activePiece.origin.row,
+  )
+  assert.equal(dropped.session.nextPieceIndex, before.nextPieceIndex)
+})

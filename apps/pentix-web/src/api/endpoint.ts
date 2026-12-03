@@ -1,5 +1,8 @@
 /** Every API path of this client. `pentix-core` owns the version segment. */
-import { versionedPath } from '#pentix/core'
+import { versionedPath, type UserType } from '#pentix/core'
+
+import { readEnv } from '../config/env.ts'
+import { originEndpoint } from './request.ts'
 
 /** The high-score list path. */
 export const HIGH_SCORE_PATH = versionedPath('/high-scores')
@@ -19,8 +22,13 @@ export const AUTH_LOGOUT_PATH = versionedPath('/auth/logout')
 /** The current-session path. */
 export const AUTH_SESSION_PATH = versionedPath('/auth/session')
 
-/** The table set of one high-score read. */
-export type HighScoreListType = 'human' | 'both'
+/** The table set of one high-score read: one user type or both tables. */
+export type HighScoreListType = UserType | 'both'
+
+/** Returns the table set that the `AI` checkbox names. */
+export function highScoreListType(showAiScores: boolean): HighScoreListType {
+  return showAiScores ? 'both' : 'human'
+}
 
 /**
  * Returns the high-score endpoint for one origin and table set. An empty
@@ -49,27 +57,16 @@ export function gameHighScoreEndpoint(
 }
 
 /**
- * Reads `VITE_PENTIX_SERVER_ORIGIN`. An absent or empty value means the page
- * origin. The name is read at call time, so a test can run without Vite.
+ * Reads the server origin. An absent or empty value means the page origin, so
+ * the request path stays relative.
  */
 export function configuredServerOrigin(): string {
-  const env = import.meta.env as unknown as
-    | { readonly VITE_PENTIX_SERVER_ORIGIN?: string }
-    | undefined
-
-  return env?.VITE_PENTIX_SERVER_ORIGIN?.trim() ?? ''
+  return readEnv('VITE_PENTIX_SERVER_ORIGIN')
 }
 
 /** Returns the finished-session import endpoint for one origin. */
 export function sessionImportEndpoint(origin: string): string {
   return originEndpoint(origin, SESSION_IMPORT_PATH)
-}
-
-/** Returns the endpoint of one API path for one origin. */
-function originEndpoint(origin: string, path: string): string {
-  const trimmed = origin.trim().replace(/\/+$/u, '')
-
-  return `${trimmed}${path}`
 }
 
 /** Returns the registration endpoint for one origin. */
