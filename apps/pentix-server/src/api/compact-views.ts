@@ -1,5 +1,6 @@
 /**
- * Maps a game and a session to the compact bodies that the `/v1` routes return.
+ * Maps a game and a session to the compact bodies that the versioned routes
+ * return.
  *
  * A body carries one `cells` string instead of one object per cell, so a live
  * board keeps its size, its occupancy, and the piece key of every settled cell
@@ -13,7 +14,7 @@ import {
   type PentixGame,
   type PentixGameSession,
   type UserType,
-} from '../../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 import type { HighScoreView } from '../high-scores.js'
 import type {
   CompactPentixGame,

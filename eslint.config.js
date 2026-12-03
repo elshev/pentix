@@ -29,6 +29,28 @@ const LOCAL_CLOCK_MEMBERS = [
 const DATE_MODULE_HINT =
   'Use the pentix-core datetime module instead of a native date call.'
 
+/**
+ * `pentix-core` is consumed through the `#pentix/core` subpath that the root
+ * `package.json` declares. A relative path into its `dist` folder states the
+ * location a second time and breaks when a file moves.
+ */
+const CORE_IMPORT_MESSAGE =
+  'Import pentix-core through the #pentix/core subpath, not a relative path into its dist folder.'
+
+const coreImportRules = {
+  'no-restricted-imports': [
+    'error',
+    {
+      patterns: [
+        {
+          group: ['**/packages/pentix-core/dist/**'],
+          message: CORE_IMPORT_MESSAGE,
+        },
+      ],
+    },
+  ],
+}
+
 const dateGuardRules = {
   'no-restricted-syntax': [
     'error',
@@ -76,6 +98,14 @@ export default defineConfig([
   {
     files: ['apps/**/*.{ts,tsx}', 'packages/**/*.{ts,tsx}'],
     rules: dateGuardRules,
+  },
+  {
+    files: [
+      'apps/**/*.{ts,tsx,js,mjs}',
+      'packages/**/*.{ts,tsx,js,mjs}',
+      'tests/**/*.{ts,tsx,js,mjs}',
+    ],
+    rules: coreImportRules,
   },
   {
     files: ['packages/pentix-core/src/datetime.ts'],

@@ -2,14 +2,15 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { PentixServerError } from './errors.js'
+
 /**
  * Raised when the app settings file is missing, unreadable, or invalid. The
  * message names the settings file and is meant to be shown to an operator.
  */
-export class SettingsError extends Error {
+export class SettingsError extends PentixServerError {
   constructor(message: string, cause?: unknown) {
-    super(message, cause === undefined ? undefined : { cause })
-    this.name = 'SettingsError'
+    super('SettingsError', message, cause)
   }
 }
 

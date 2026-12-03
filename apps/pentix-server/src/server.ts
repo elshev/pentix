@@ -17,7 +17,7 @@ import {
   type PieceIdSelector,
   type SessionActionLog,
   type User,
-} from '../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 import { v7 as uuidv7 } from 'uuid'
 
 import { createPentixApp } from './app.js'
@@ -25,7 +25,7 @@ import { AuthService } from './auth.js'
 import { ClientLogService } from './client-logs.js'
 import { DemoRunService } from './demo-runs.js'
 import { HighScoreService } from './high-scores.js'
-import { HttpError, HttpStatus } from './http.js'
+import { HttpError, HttpStatus, notFoundFor } from './http.js'
 import { importFinishedSession } from './session-imports.js'
 import { createInMemoryStorage } from './storage/memory.js'
 import type { PentixStorage } from './storage/repositories.js'
@@ -73,8 +73,31 @@ export interface GameSessionRecord {
   readonly user?: User
 }
 
+/** One stored session with its log and its game. */
+export interface StoredSession {
+  readonly session: PentixGameSession
+  readonly log: SessionActionLog
+  readonly game: PentixGame
+}
+
 const DEFAULT_HOST = '127.0.0.1'
 const DEFAULT_PORT = 3100
+
+/** Everything one lifecycle reads and writes. */
+export interface PentixGameLifecycleOptions {
+  /** Makes one new identity for a user, a game, or a session. */
+  readonly createId: () => string
+  /** The piece selector of every game. Defaults to the catalog pick. */
+  readonly selectPieceId?: PieceIdSelector
+  /** Persistence. Defaults to in-memory storage. */
+  readonly storage?: PentixStorage
+  /** The engines that own an AI user. Defaults to every registered engine. */
+  readonly demoEngines?: readonly DemoEngine[]
+  /** The score tables. Defaults to a service over the storage rows. */
+  readonly highScores?: HighScoreService
+  /** The server logger. Defaults to a logger that writes nothing. */
+  readonly logger?: ILogger
+}
 
 export class PentixGameLifecycle {
   private readonly games = new Map<string, PentixGame>()
@@ -89,20 +112,15 @@ export class PentixGameLifecycle {
   private readonly highScores: HighScoreService
   private readonly logger: ILogger
 
-  constructor(
-    createId: () => string,
-    selectPieceId?: PieceIdSelector,
-    storage: PentixStorage = createInMemoryStorage(),
-    demoEngines: readonly DemoEngine[] = demoEngineRegistry.list(),
-    highScores: HighScoreService = new HighScoreService(storage.highScores),
-    logger: ILogger = createNoopLogger(),
-  ) {
-    this.createId = createId
-    this.selectPieceId = selectPieceId
+  constructor(options: PentixGameLifecycleOptions) {
+    const storage = options.storage ?? createInMemoryStorage()
+    this.createId = options.createId
+    this.selectPieceId = options.selectPieceId
     this.storage = storage
-    this.demoEngines = demoEngines
-    this.highScores = highScores
-    this.logger = logger
+    this.demoEngines = options.demoEngines ?? demoEngineRegistry.list()
+    this.highScores =
+      options.highScores ?? new HighScoreService(storage.highScores)
+    this.logger = options.logger ?? createNoopLogger()
   }
 
   /**
@@ -213,6 +231,31 @@ export class PentixGameLifecycle {
   /** Returns the retained replayed session, or `undefined`. */
   getReplayedSession(sessionId: string): PentixGameSession | undefined {
     return this.sessions.get(sessionId)
+  }
+
+  /**
+   * Returns one stored session with its log and its game. A session that is
+   * absent, or that lost its log or its game, answers `undefined`.
+   */
+  findStoredSession(sessionId: string): StoredSession | undefined {
+    const session = this.sessions.get(sessionId)
+    const log = this.sessionLogs.get(sessionId)
+    const game =
+      session === undefined ? undefined : this.games.get(session.gameId)
+    if (session === undefined || log === undefined || game === undefined) {
+      return undefined
+    }
+
+    return Object.freeze({ session, log, game })
+  }
+
+  /** Returns one finished stored session with its log and its game. */
+  findFinishedSession(sessionId: string): StoredSession | undefined {
+    const stored = this.findStoredSession(sessionId)
+
+    return stored === undefined || stored.session.status !== 'game-over'
+      ? undefined
+      : stored
   }
 
   /**
@@ -328,13 +371,13 @@ export class PentixGameLifecycle {
 
   async createSession(userId: string, gameId?: string): Promise<PentixGameSession> {
     if (this.getUser(userId) === undefined) {
-      throw new HttpError(HttpStatus.notFound404, `User ${userId} was not found.`)
+      throw notFoundFor('User', userId)
     }
 
     const game =
       gameId === undefined ? await this.createGame() : this.getGame(gameId)
     if (game === undefined) {
-      throw new HttpError(HttpStatus.notFound404, `PentixGame ${gameId} was not found.`)
+      throw notFoundFor('PentixGame', String(gameId))
     }
 
     const session = createPentixGameSession({
@@ -358,12 +401,12 @@ export class PentixGameLifecycle {
   async advanceSession(sessionId: string): Promise<PentixGameSession> {
     const session = this.sessions.get(sessionId)
     if (session === undefined) {
-      throw new HttpError(HttpStatus.notFound404, `PentixGameSession ${sessionId} was not found.`)
+      throw notFoundFor('PentixGameSession', sessionId)
     }
 
     const game = this.games.get(session.gameId)
     if (game === undefined) {
-      throw new HttpError(HttpStatus.notFound404, `PentixGame ${session.gameId} was not found.`)
+      throw notFoundFor('PentixGame', session.gameId)
     }
 
     const result = advancePentixGameSession(
@@ -430,6 +473,7 @@ function formatHostForUrl(host: string): string {
 export async function createPentixServer(
   context: PentixServerContext = {},
 ): Promise<Server> {
+  const createId = context.createId ?? uuidv7
   const storage = context.storage ?? createInMemoryStorage()
   const engines = context.demoEngines ?? demoEngineRegistry.list()
   const logger = context.logger ?? createNoopLogger()
@@ -440,14 +484,14 @@ export async function createPentixServer(
     logger,
   )
   await highScores.load()
-  const lifecycle = new PentixGameLifecycle(
-    context.createId ?? uuidv7,
-    context.selectPieceId,
+  const lifecycle = new PentixGameLifecycle({
+    createId,
+    selectPieceId: context.selectPieceId,
     storage,
-    engines,
+    demoEngines: engines,
     highScores,
     logger,
-  )
+  })
   await lifecycle.load()
   const auth = new AuthService({
     users: lifecycle,
@@ -457,7 +501,7 @@ export async function createPentixServer(
     logger,
   })
   await auth.sweepExpiredTokens()
-  const demoRuns = new DemoRunService(context.createId ?? uuidv7, {
+  const demoRuns = new DemoRunService(createId, {
     selectPieceId: context.selectPieceId,
     engines,
     startingLevel: context.demoStartingLevel,
@@ -483,23 +527,25 @@ export async function createPentixServer(
     },
   })
   const app = createPentixApp(
-    lifecycle,
-    demoRuns,
-    highScores,
-    new ClientLogService(clientLogger),
-    (request, user) =>
-      importFinishedSession(
-        {
-          storage,
-          highScores,
-          lifecycle,
-          createId: context.createId ?? uuidv7,
-          logger,
-        },
-        request,
-        user,
-      ),
-    auth,
+    {
+      lifecycle,
+      demoRuns,
+      highScores,
+      clientLogs: new ClientLogService(clientLogger),
+      sessionImports: (request, user) =>
+        importFinishedSession(
+          {
+            storage,
+            highScores,
+            lifecycle,
+            createId,
+            logger,
+          },
+          request,
+          user,
+        ),
+      auth,
+    },
     logger,
   )
 

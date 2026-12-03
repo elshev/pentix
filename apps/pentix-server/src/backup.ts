@@ -1,6 +1,4 @@
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-
+import { isExecutedModule } from './cli-entry.js'
 import { loadPentixServerSettings } from './settings.js'
 import { createStorageBackup } from './storage/backup.js'
 
@@ -13,10 +11,7 @@ async function main(): Promise<void> {
   console.log(`PentixServer backup written to ${backupFile}`)
 }
 
-const executedPath = process.argv[1]
-const currentPath = fileURLToPath(import.meta.url)
-
-if (executedPath && path.resolve(executedPath) === currentPath) {
+if (isExecutedModule(import.meta.url)) {
   main().catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : error)
     process.exitCode = 1

@@ -3,7 +3,7 @@ import path from 'node:path'
 import { DatabaseSync, backup } from 'node:sqlite'
 import { DateTime } from 'luxon'
 
-import { UTC_ZONE, utcInstantNow } from '../../../../packages/pentix-core/dist/index.js'
+import { UTC_ZONE, utcInstantNow } from '#pentix/core'
 import { StorageError } from './errors.js'
 
 /** The name suffix that every backup file carries. */

@@ -8,7 +8,7 @@
 import type {
   ILogger,
   LogRecord,
-} from '../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 
 /** The most records one batch carries. */
 export const CLIENT_LOG_MAX_RECORD_COUNT = 100

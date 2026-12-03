@@ -1,5 +1,5 @@
-import { compareUtcDates } from '../../../../packages/pentix-core/dist/index.js'
 import type { HighScoreEntry } from './entities.js'
+import { compareRankedRows } from '../ranking.js'
 
 /**
  * Orders two high-score rows: the higher score first, then the earlier
@@ -10,10 +10,9 @@ export function compareHighScoreEntries(
   a: HighScoreEntry,
   b: HighScoreEntry,
 ): number {
-  return (
-    b.score - a.score ||
-    compareUtcDates(a.achievedAt, b.achievedAt) ||
-    (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0)
+  return compareRankedRows(
+    { score: a.score, achievedAt: a.achievedAt, rowId: a.sessionId },
+    { score: b.score, achievedAt: b.achievedAt, rowId: b.sessionId },
   )
 }
 

@@ -6,16 +6,13 @@
  * session id. One ranking keeps the two bodies in step, and one mapper per body
  * decides how much of a session that body carries.
  */
-import {
-  compareUtcDates,
-  type SessionActionLog,
-  type UserType,
-} from '../../../packages/pentix-core/dist/index.js'
+import type { SessionActionLog, UserType } from '#pentix/core'
 import {
   achievedAtFromSessionId,
   type HighScoreService,
 } from './high-scores.js'
 import type { GameSessionRecord, PentixGameLifecycle } from './server.js'
+import { compareRankedRows } from './ranking.js'
 
 /** The best-session count a score read uses when it names none. */
 export const DEFAULT_BEST_SESSION_COUNT = 9
@@ -54,16 +51,21 @@ function compareRankedSessions(
   a: RankedGameSession,
   b: RankedGameSession,
 ): number {
-  return (
-    b.record.session.statistics.score - a.record.session.statistics.score ||
-    compareUtcDates(a.achievedAt, b.achievedAt) ||
-    (a.record.session.id < b.record.session.id
-      ? -1
-      : a.record.session.id > b.record.session.id
-        ? 1
-        : 0)
+  return compareRankedRows(
+    {
+      score: a.record.session.statistics.score,
+      achievedAt: a.achievedAt,
+      rowId: a.record.session.id,
+    },
+    {
+      score: b.record.session.statistics.score,
+      achievedAt: b.achievedAt,
+      rowId: b.record.session.id,
+    },
   )
 }
+
+/** One stored session with its log and its game. */
 
 /**
  * Returns the per-piece action strings of one log, aligned with the game piece

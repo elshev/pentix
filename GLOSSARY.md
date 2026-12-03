@@ -215,7 +215,7 @@ Avoid: games, count, rounds.
 **PentixServer** (`apps/pentix-server`) — The backend application. It owns users, games, sessions, and demo runs.
 Avoid: API, backend, server app.
 
-**API version** (`API_VERSION`) — The major version in every API path. The current value is `1`, so every endpoint starts with `/v1`, and the OpenAPI document reports `1.0.0`. The value lives in `apps/pentix-server/src/api/version.ts`.
+**API version** (`API_VERSION`) — The major version in every API path. The current value is `1`, so every endpoint starts with `/v1`, and the OpenAPI document reports `1.0.0`. The value lives in `packages/pentix-core/src/api-version.ts`, so the server and the browser client read one owner.
 Avoid: API revision, schema version, version number.
 
 **Password credential** (`users.password_hash`) — The one stored secret of a human user, as a salted `scrypt` hash in the form `scrypt$<N>$<r>$<p>$<salt>$<key>`. `createPasswordHash` writes it and `verifyPassword` checks a password against it in `apps/pentix-server/src/credentials.ts`. No answer, no log record, and no user JSON carries it, and an AI user or a legacy user holds null.

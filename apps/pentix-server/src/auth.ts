@@ -15,7 +15,7 @@ import {
   utcDateFromMillis,
   type ILogger,
   type User,
-} from '../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 import { createHash, randomBytes } from 'node:crypto'
 
 import { createPasswordHash, verifyPassword } from './credentials.js'

@@ -73,7 +73,7 @@ import {
   isDemoAction,
   randomDemoEngine,
   replayPentixGameSession,
-} from '../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 
 const expectedCatalog = [
   [0, '1Line', 'none', [[0, 0]]],
@@ -859,7 +859,7 @@ test('a preset sequence is drawn only from its available piece set', () => {
 })
 
 test('the arbitrary game builder is not part of the public API', async () => {
-  const publicApi = await import('../packages/pentix-core/dist/index.js')
+  const publicApi = await import('#pentix/core')
 
   assert.equal('createPentixGameWithPieces' in publicApi, false)
   assert.equal(typeof publicApi.createTetrisGame, 'function')

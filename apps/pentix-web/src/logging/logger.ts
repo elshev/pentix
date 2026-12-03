@@ -5,7 +5,7 @@
  * `loglevel` holds the level filter and the console dispatch. A custom
  * `methodFactory` adds the buffered record for each enabled call. A record waits
  * in the buffer for the next batch, and a flush posts one batch to
- * `POST /v1/client-logs` with the page correlation id. A failed delivery drops
+ * `POST` the client log batch with the page correlation id. A failed delivery drops
  * the batch and warns once, because a page must keep playing.
  */
 import log from 'loglevel'

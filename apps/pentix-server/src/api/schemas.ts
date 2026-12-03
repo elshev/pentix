@@ -10,6 +10,7 @@ import {
   PASSWORD_MIN_LENGTH,
   PIECE_CATALOG,
   USER_NAME_MAX_LENGTH,
+  USER_TYPES,
   UTC_DATE_PATTERN,
   type ActivePieceState,
   type BoardCell,
@@ -19,7 +20,7 @@ import {
   type GameSessionStatus,
   type PieceKey,
   type User,
-} from '../../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 import {
   CLIENT_LOG_MAX_CONTEXT_KEY_COUNT,
   CLIENT_LOG_MAX_CONTEXT_VALUE_LENGTH,
@@ -45,9 +46,7 @@ import type {
   HighScoreDetail,
   HighScoreDetailStatistics,
 } from '../high-score-details.js'
-
-const UUID_V7_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+import { UUID_V7_PATTERN } from '../request.js'
 
 const UUID_V7_EXAMPLE = '018f0f3a-4a3f-7000-8000-000000000000'
 
@@ -67,17 +66,43 @@ export const UuidV7Schema = z
   .regex(UUID_V7_PATTERN, 'Value must be a UUIDv7 value.')
   .openapi({ example: UUID_V7_EXAMPLE })
 
-/** A path parameter that must be a UUIDv7 value, labelled by the entity id. */
-export function idParams(label: string) {
+/** One non-negative integer count, such as a score or a line count. */
+export const NonNegativeCountSchema = z.number().int().nonnegative()
+
+/** One non-empty text value, such as a user name or an engine name. */
+const NameTextSchema = z.string().min(1)
+
+/** A demo engine id, such as `delphi5`. */
+const EngineIdSchema = z
+  .string()
+  .regex(DEMO_ENGINE_ID_PATTERN, 'Value must be a demo engine id.')
+
+/** One base64 encoded byte string, labelled by the field that carries it. */
+function base64TextSchema(label: string) {
+  return z.string().regex(BASE64_PATTERN, `${label} must be a base64 string.`)
+}
+
+/** The body message of a request that must carry a JSON object. */
+function jsonObjectBodyMessage(label: string): string {
+  return `${label} request body must be a JSON object.`
+}
+
+/** One UUIDv7 path parameter, named and labelled by its entity. */
+export function uuidPathParam(name: string, label: string) {
   return z.object({
-    id: z
+    [name]: z
       .string()
       .regex(UUID_V7_PATTERN, `${label} must be a UUIDv7 value.`)
       .openapi({
-        param: { name: 'id', in: 'path' },
+        param: { name, in: 'path' },
         example: UUID_V7_EXAMPLE,
       }),
   })
+}
+
+/** A path parameter that must be a UUIDv7 value, named `id`. */
+export function idParams(label: string) {
+  return uuidPathParam('id', label)
 }
 
 /** The `{ message }` envelope every rejection uses. */
@@ -110,7 +135,7 @@ export const BoardSnapshotSchema = z
   })
   .openapi('BoardSnapshot') satisfies z.ZodType<BoardSnapshot>
 
-export const UserTypeSchema = z.enum(['human', 'ai']).openapi('UserType')
+export const UserTypeSchema = z.enum(USER_TYPES).openapi('UserType')
 
 const HIGH_SCORE_TYPE_MESSAGE = 'High score type must be one of: ai, both, human.'
 
@@ -161,8 +186,8 @@ const UtcDateSchema = z
 export const HighScoreEntrySchema = z
   .tuple([
     UuidV7Schema,
-    z.string().min(1),
-    z.number().int().nonnegative(),
+    NameTextSchema,
+    NonNegativeCountSchema,
     TimestampSchema,
     UserTypeSchema,
   ])
@@ -179,17 +204,10 @@ export const HighScoreListSchema = z
   .openapi('HighScoreList')
 
 /** The path parameter of one game high-score read. */
-export const GameHighScoreParamsSchema = z
-  .object({
-    sessionId: z
-      .string()
-      .regex(UUID_V7_PATTERN, 'Session id must be a UUIDv7 value.')
-      .openapi({
-        param: { name: 'sessionId', in: 'path' },
-        example: UUID_V7_EXAMPLE,
-      }),
-  })
-  .openapi('GameHighScoreParams')
+export const GameHighScoreParamsSchema = uuidPathParam(
+  'sessionId',
+  'Session id',
+).openapi('GameHighScoreParams')
 
 export const GameHighScoreListSchema = z
   .object({
@@ -244,9 +262,9 @@ export const SessionImportRequestSchema = z
 export const SessionImportSchema = z
   .object({
     sessionId: UuidV7Schema,
-    score: z.number().int().nonnegative(),
-    clearedLines: z.number().int().nonnegative(),
-    blocks: z.number().int().nonnegative(),
+    score: NonNegativeCountSchema,
+    clearedLines: NonNegativeCountSchema,
+    blocks: NonNegativeCountSchema,
   })
   .openapi('SessionImport')
 
@@ -273,30 +291,17 @@ export const BestSessionCountQuerySchema = z
   .openapi('BestSessionCountQuery')
 
 /** Path parameters for one high-score detail request. */
-export const HighScoreDetailParamsSchema = z
-  .object({
-    sessionId: z
-      .string()
-      .regex(
-        UUID_V7_PATTERN,
-        'High score session id must be a UUIDv7 value.',
-      )
-      .openapi({
-        param: { name: 'sessionId', in: 'path' },
-        example: UUID_V7_EXAMPLE,
-      }),
-  })
-  .openapi('HighScoreDetailParams')
+export const HighScoreDetailParamsSchema = uuidPathParam(
+  'sessionId',
+  'High score session id',
+).openapi('HighScoreDetailParams')
 
 export const UserSchema = z
   .object({
     id: UuidV7Schema,
-    name: z.string().min(1),
+    name: NameTextSchema,
     type: UserTypeSchema,
-    engineId: z
-      .string()
-      .regex(DEMO_ENGINE_ID_PATTERN, 'Value must be a demo engine id.')
-      .optional(),
+    engineId: EngineIdSchema.optional(),
   })
   .openapi('User') satisfies z.ZodType<User>
 
@@ -310,7 +315,7 @@ const AUTH_NAME_MESSAGE = `Name must hold 1 to ${USER_NAME_MAX_LENGTH} character
 const AUTH_NAME_REQUIRED_MESSAGE = 'User name is required.'
 const AUTH_PASSWORD_MESSAGE = `Password must hold ${PASSWORD_MIN_LENGTH} to ${PASSWORD_MAX_LENGTH} characters.`
 const LOGIN_PASSWORD_MESSAGE = `Password must hold 1 to ${PASSWORD_MAX_LENGTH} characters.`
-const AUTH_BODY_MESSAGE = 'Authentication request body must be a JSON object.'
+const AUTH_BODY_MESSAGE = jsonObjectBodyMessage('Authentication')
 const AUTH_HEADER_DESCRIPTION =
   'The bearer token of one authentication session, as `Bearer ptx_...`.'
 
@@ -379,7 +384,7 @@ export const AuthHeadersSchema = z.object({
     }),
 })
 
-/** The compact game body that `POST /v1/games` returns. */
+/** The compact game body that the create-game route returns. */
 export interface CompactPentixGame {
   readonly id: string
   readonly name: string
@@ -399,18 +404,9 @@ export const CompactPentixGameSchema = z
     name: z.string(),
     width: z.number().int().positive(),
     height: z.number().int().positive(),
-    cells: z
-      .string()
-      .regex(BASE64_PATTERN, 'Cells must be a base64 string.'),
-    availablePieceIds: z
-      .string()
-      .regex(
-        BASE64_PATTERN,
-        'Available piece ids must be a base64 string.',
-      ),
-    pieceIds: z
-      .string()
-      .regex(BASE64_PATTERN, 'Piece ids must be a base64 string.'),
+    cells: base64TextSchema('Cells'),
+    availablePieceIds: base64TextSchema('Available piece ids'),
+    pieceIds: base64TextSchema('Piece ids'),
   })
   .openapi('PentixGame') satisfies z.ZodType<CompactPentixGame>
 
@@ -418,17 +414,10 @@ export const CompactPentixGameSchema = z
 export const PentixGameSchema = CompactPentixGameSchema
 
 /** Path parameters for one game replay request. */
-export const GameReplayParamsSchema = z
-  .object({
-    gameId: z
-      .string()
-      .regex(UUID_V7_PATTERN, 'Game id must be a UUIDv7 value.')
-      .openapi({
-        param: { name: 'gameId', in: 'path' },
-        example: UUID_V7_EXAMPLE,
-      }),
-  })
-  .openapi('GameReplayParams')
+export const GameReplayParamsSchema = uuidPathParam(
+  'gameId',
+  'Game id',
+).openapi('GameReplayParams')
 
 export const GameSessionStatusSchema = z
   .enum(['active', 'game-over'])
@@ -488,9 +477,7 @@ export const CompactPentixGameSessionSchema = z
     status: GameSessionStatusSchema,
     width: z.number().int().positive(),
     height: z.number().int().positive(),
-    cells: z
-      .string()
-      .regex(BASE64_PATTERN, 'Cells must be a base64 string.'),
+    cells: base64TextSchema('Cells'),
     statistics: GameSessionStatisticsSchema,
     activePiece: ActivePieceStateSchema,
     nextPieceKey: PieceKeySchema,
@@ -512,9 +499,7 @@ export const GameReplayGameSchema = z
     board: z
       .string()
       .regex(/^[01]*$/u, 'Board must hold only 0 and 1 characters.'),
-    pieceIds: z
-      .string()
-      .regex(BASE64_PATTERN, 'Piece ids must be a base64 string.'),
+    pieceIds: base64TextSchema('Piece ids'),
   })
   .openapi('GameReplayGame') satisfies z.ZodType<GameReplayGameView>
 
@@ -522,17 +507,14 @@ export const GameReplaySessionSchema = z
   .object({
     sessionId: UuidV7Schema,
     userId: UuidV7Schema,
-    name: z.string().min(1),
-    engineId: z
-      .string()
-      .regex(DEMO_ENGINE_ID_PATTERN, 'Value must be a demo engine id.')
-      .optional(),
+    name: NameTextSchema,
+    engineId: EngineIdSchema.optional(),
     type: UserTypeSchema,
     level: z.number().int().optional(),
     seedColumn: z.number().int().optional(),
-    score: z.number().int().nonnegative(),
-    clearedLines: z.number().int().nonnegative(),
-    blocks: z.number().int().nonnegative(),
+    score: NonNegativeCountSchema,
+    clearedLines: NonNegativeCountSchema,
+    blocks: NonNegativeCountSchema,
     achievedAt: UtcDateSchema,
     actions: z
       .array(
@@ -568,11 +550,11 @@ export const HighScoreSessionSummarySchema = z
   .object({
     sessionId: UuidV7Schema,
     userId: UuidV7Schema,
-    name: z.string().min(1),
+    name: NameTextSchema,
     type: UserTypeSchema,
-    score: z.number().int().nonnegative(),
-    clearedLines: z.number().int().nonnegative(),
-    blocks: z.number().int().nonnegative(),
+    score: NonNegativeCountSchema,
+    clearedLines: NonNegativeCountSchema,
+    blocks: NonNegativeCountSchema,
     achievedAt: UtcDateSchema,
   })
   .openapi('HighScoreSessionSummary') satisfies z.ZodType<BestSessionSummary>
@@ -580,8 +562,8 @@ export const HighScoreSessionSummarySchema = z
 export const HighScoreDetailSchema = z
   .object({
     sessionId: UuidV7Schema,
-    name: z.string().min(1),
-    score: z.number().int().nonnegative(),
+    name: NameTextSchema,
+    score: NonNegativeCountSchema,
     achievedAt: UtcDateSchema,
     type: UserTypeSchema,
     gameId: UuidV7Schema,
@@ -645,32 +627,39 @@ export const CreateUserRequestSchema = z
         .trim()
         .min(1, 'User name must not be empty.'),
     },
-    { error: 'User request body must be a JSON object.' },
+    jsonObjectBodyMessage('User'),
   )
   .openapi('CreateUserRequest')
 
-export const CreateGameRequestSchema = z.object(
-  {
-    name: z
-      .string({ error: 'Game name must be a string when supplied.' })
-      .trim()
-      .optional(),
-  },
-  { error: 'Game request body must be a JSON object.' },
-).openapi('CreateGameRequest')
+export const CreateGameRequestSchema = z
+  .object(
+    {
+      name: z
+        .string({ error: 'Game name must be a string when supplied.' })
+        .trim()
+        .optional(),
+    },
+    jsonObjectBodyMessage('Game'),
+  )
+  .openapi('CreateGameRequest')
+
+const GAME_SESSION_USER_ID_REQUIRED_MESSAGE = 'Game session userId is required.'
+const GAME_SESSION_USER_ID_MESSAGE = 'Game session userId must be a string.'
+const GAME_SESSION_GAME_ID_MESSAGE =
+  'Game session gameId must be a string, null, or omitted.'
 
 export const CreateGameSessionRequestSchema = z
   .object(
     {
-      userId: z.string({ error: 'Game session userId is required.' }).trim().min(1, 'Game session userId must be a string.'),
+      userId: z
+        .string({ error: GAME_SESSION_USER_ID_REQUIRED_MESSAGE })
+        .trim()
+        .min(1, GAME_SESSION_USER_ID_MESSAGE),
       gameId: z
-        .union([
-          z.string({ error: 'Game session gameId must be a string, null, or omitted.' }),
-          z.null(),
-        ])
+        .union([z.string({ error: GAME_SESSION_GAME_ID_MESSAGE }), z.null()])
         .optional(),
     },
-    { error: 'Game session request body must be a JSON object.' },
+    jsonObjectBodyMessage('Game session'),
   )
   .openapi('CreateGameSessionRequest')
 
@@ -687,7 +676,7 @@ export const StartDemoRunRequestSchema = z
         .max(256, DEMO_RUN_GAME_COUNT_MESSAGE)
         .optional(),
     },
-    { error: 'Demo run request body must be a JSON object.' },
+    jsonObjectBodyMessage('Demo run'),
   )
   .openapi('StartDemoRunRequest')
 
@@ -707,7 +696,9 @@ function contextValueLength(value: unknown): number {
   return text === undefined ? 0 : text.length
 }
 
-export const LogLevelSchema = z.enum(LOG_LEVELS, { error: LOG_LEVEL_MESSAGE }).openapi('LogLevel')
+export const LogLevelSchema = z
+  .enum(LOG_LEVELS, { error: LOG_LEVEL_MESSAGE })
+  .openapi('LogLevel')
 
 /** A flat context: at most 20 keys, and at most 1000 characters per value. */
 export const LogContextSchema = z
@@ -727,9 +718,17 @@ export const LogContextSchema = z
 
 export const LogErrorSchema = z
   .object({
-    name: z.string().min(1).max(CLIENT_LOG_MAX_ERROR_TEXT_LENGTH, LOG_ERROR_TEXT_MESSAGE),
-    message: z.string().max(CLIENT_LOG_MAX_ERROR_TEXT_LENGTH, LOG_ERROR_TEXT_MESSAGE),
-    stack: z.string().max(CLIENT_LOG_MAX_STACK_LENGTH, LOG_ERROR_STACK_MESSAGE).optional(),
+    name: z
+      .string()
+      .min(1)
+      .max(CLIENT_LOG_MAX_ERROR_TEXT_LENGTH, LOG_ERROR_TEXT_MESSAGE),
+    message: z
+      .string()
+      .max(CLIENT_LOG_MAX_ERROR_TEXT_LENGTH, LOG_ERROR_TEXT_MESSAGE),
+    stack: z
+      .string()
+      .max(CLIENT_LOG_MAX_STACK_LENGTH, LOG_ERROR_STACK_MESSAGE)
+      .optional(),
   })
   .openapi('LogError')
 
@@ -737,7 +736,10 @@ export const LogRecordSchema = z
   .object({
     time: z.string().regex(UTC_DATE_PATTERN, LOG_TIME_MESSAGE),
     level: LogLevelSchema,
-    message: z.string().min(1, LOG_MESSAGE_LENGTH_MESSAGE).max(CLIENT_LOG_MAX_MESSAGE_LENGTH, LOG_MESSAGE_LENGTH_MESSAGE),
+    message: z
+      .string()
+      .min(1, LOG_MESSAGE_LENGTH_MESSAGE)
+      .max(CLIENT_LOG_MAX_MESSAGE_LENGTH, LOG_MESSAGE_LENGTH_MESSAGE),
     context: LogContextSchema.optional(),
     error: LogErrorSchema.optional(),
   })
@@ -751,7 +753,7 @@ export const ClientLogBatchSchema = z
         .min(1, LOG_BATCH_COUNT_MESSAGE)
         .max(CLIENT_LOG_MAX_RECORD_COUNT, LOG_BATCH_COUNT_MESSAGE),
     },
-    { error: 'Client log request body must be a JSON object.' },
+    jsonObjectBodyMessage('Client log'),
   )
   .openapi('ClientLogBatch')
 
