@@ -1097,7 +1097,7 @@ test('demo planner prefers the equal-scoring placement with more contacts', () =
   // score. Column 1 lands beside the settled mino at (1,0) for two contacts,
   // while a drop in column 2 can side-step right on the last tick into the
   // column-3 pocket, touching the floor, the side wall, and the mino at (0,3)
-  // for three contacts � so the planner steers to column 2 and side-steps right
+  // for three contacts — so the planner steers to column 2 and side-steps right
   // after its hard drop.
   assert.deepEqual(destination, {
     angle: 0,
@@ -1343,7 +1343,7 @@ test('the destination planner steers to the column the side-step starts from', (
 
   // The best placement is on the floor under the settled mino, which is only
   // reachable by dropping in the column beside it and side-stepping right on the
-  // last tick � so the destination is that neighbour column, not the far corner,
+  // last tick — so the destination is that neighbour column, not the far corner,
   // and it reports the side-step for the log to append after its drop.
   assert.deepEqual(planDemoDestination(session), {
     angle: 0,
@@ -1365,7 +1365,7 @@ test('the destination planner prefers the placement that needs no side-step', ()
 
   // Both floor corners score identically with or without a side-step, so the
   // planner must never pick the middle column (which would only reach a corner
-  // by side-stepping) � it steers straight at a corner instead.
+  // by side-stepping) — it steers straight at a corner instead.
   assert.equal(destination.angle, 0)
   assert.ok(destination.column === 0 || destination.column === 2)
 })

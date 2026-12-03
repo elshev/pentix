@@ -169,6 +169,12 @@ export function withSessionStatistics(
   })
 }
 
+/** The lowest level a session can open at. */
+export const MIN_GAME_LEVEL = 0
+
+/** The highest level a session can reach. */
+export const MAX_GAME_LEVEL = 9
+
 /** Returns `session` at the opening `level`, with every other statistic kept. */
 export function withSessionLevel(
   session: PentixGameSession,

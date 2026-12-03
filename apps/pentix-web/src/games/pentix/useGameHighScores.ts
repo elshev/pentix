@@ -7,19 +7,22 @@ import { useRef } from 'react'
 import {
   configuredServerOrigin,
   gameHighScoreEndpoint,
+  highScoreListType,
 } from '../../api/endpoint.ts'
 import {
   fetchGameHighScores,
   type GameHighScoreAnswer,
   type HighScoreRow,
 } from '../../api/highScores.ts'
-import { clientLogger } from '../../logging/clientLogger.ts'
 import {
   EMPTY_SCORE_ROWS,
-  type ScoreReadState,
 } from './highScoreRows.ts'
-import { highScoreListType } from './useHighScores.ts'
-import { useScoreRead } from './useScoreRead.ts'
+import { GAME_LOADING_MESSAGE } from './scoreStateTexts.ts'
+import {
+  scoreAnswerRequest,
+  useScoreRead,
+  type ScoreReadState,
+} from './useScoreRead.ts'
 
 /** The rows of the last good read, the newest state, and the read starter. */
 export interface GameHighScoreRead {
@@ -37,7 +40,7 @@ export interface GameHighScoreRead {
  */
 export function useGameHighScores(): GameHighScoreRead {
   const scoreRead = useScoreRead<GameHighScoreAnswer>({
-    loadingMessage: 'Loading game high scores…',
+    loadingMessage: GAME_LOADING_MESSAGE,
   })
   const targetSessionId = useRef<string | undefined>(undefined)
 
@@ -53,14 +56,13 @@ export function useGameHighScores(): GameHighScoreRead {
       sessionId,
       type,
     )
-    scoreRead.read({
-      fetchAnswer: () => fetchGameHighScores(fetch, endpoint, type),
-      onFailure: () =>
-        clientLogger.warn('Game high scores load failed', {
-          endpoint,
-          sessionId,
-        }),
-    })
+    scoreRead.read(
+      scoreAnswerRequest(
+        () => fetchGameHighScores(fetch, endpoint, type),
+        'Game high scores load failed',
+        { endpoint, sessionId },
+      ),
+    )
   }
 
   return {

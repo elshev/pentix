@@ -2,6 +2,7 @@
 import { getPieceDefinition, type PieceKey } from '#pentix/core'
 
 import { getPieceColor } from '../../engine/colors.ts'
+import { pieceBounds, pieceCellKeys } from '../../engine/pieceGeometry.ts'
 
 // Every catalog piece fits inside this bounding box, so the preview keeps a
 // constant size and never grows or shrinks the HUD as the next piece changes.
@@ -10,21 +11,11 @@ const PREVIEW_HEIGHT = 3
 
 export function NextPiecePreview({ pieceKey }: { pieceKey: PieceKey }) {
   const definition = getPieceDefinition(pieceKey)
-  const xs = definition.offsets.map((offset) => offset.x)
-  const ys = definition.offsets.map((offset) => offset.y)
-  const minX = Math.min(...xs)
-  const minY = Math.min(...ys)
-  const width = Math.max(...xs) - minX + 1
-  const height = Math.max(...ys) - minY + 1
+  const bounds = pieceBounds(definition.offsets)
   // Center the piece inside the fixed frame so its size never changes.
-  const offsetX = Math.floor((PREVIEW_WIDTH - width) / 2)
-  const offsetY = Math.floor((PREVIEW_HEIGHT - height) / 2)
-  const occupied = new Set(
-    definition.offsets.map(
-      (offset) =>
-        `${offset.y - minY + offsetY}-${offset.x - minX + offsetX}`,
-    ),
-  )
+  const offsetX = Math.floor((PREVIEW_WIDTH - bounds.width) / 2)
+  const offsetY = Math.floor((PREVIEW_HEIGHT - bounds.height) / 2)
+  const occupied = pieceCellKeys(definition.offsets, bounds, offsetX, offsetY)
   const color = getPieceColor(pieceKey)
 
   const cells = []

@@ -5,6 +5,7 @@
 import type { PentixGame } from '#pentix/core'
 
 import type { PlayerActionLog } from '../engine/gameReducer.ts'
+import { postJsonRequest } from './request.ts'
 
 /** One finished game as the import endpoint accepts it. */
 export interface SessionImportBody {
@@ -59,12 +60,7 @@ export async function importSession(
   token: string,
 ): Promise<SessionImportAnswer> {
   const response = await fetchImpl(endpoint, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(body),
+    ...postJsonRequest(body, token),
     keepalive: true,
   })
 

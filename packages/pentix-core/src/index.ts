@@ -46,6 +46,7 @@ export {
   createPentixGame,
   createTetrisGame,
   ensurePentixGamePieceAtIndex,
+  mergePentixGame,
 } from './game.js'
 export type {
   CreatePentixGameOptions,
@@ -53,8 +54,11 @@ export type {
   PieceIdSelector,
 } from './game.js'
 export {
+  MAX_GAME_LEVEL,
+  MIN_GAME_LEVEL,
   advancePentixGameSession,
   createPentixGameSession,
+  withSessionLevel,
 } from './session.js'
 export type {
   ActivePieceState,
@@ -68,6 +72,7 @@ export type {
 } from './session.js'
 export {
   appendPieceCode,
+  applySessionAction,
   expandCompactDemoSessionLog,
   replayPentixGameSession,
   SESSION_ACTION_CODES,

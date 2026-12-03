@@ -6,30 +6,24 @@
 import {
   configuredServerOrigin,
   highScoreEndpoint,
-  type HighScoreListType,
+  highScoreListType,
 } from '../../api/endpoint.ts'
 import { fetchHighScores, type HighScoreRow } from '../../api/highScores.ts'
-import { clientLogger } from '../../logging/clientLogger.ts'
 import {
   EMPTY_SCORE_ROWS,
-  type ScoreReadState,
 } from './highScoreRows.ts'
-import { useScoreRead } from './useScoreRead.ts'
-
-/** The state of the newest read. */
-export type HighScoreReadState = ScoreReadState
+import {
+  scoreAnswerRequest,
+  useScoreRead,
+  type ScoreReadState,
+} from './useScoreRead.ts'
 
 /** The rows of the last good read, the newest state, and the read starter. */
 export interface HighScoreRead {
-  readonly state: HighScoreReadState
+  readonly state: ScoreReadState
   readonly rows: readonly HighScoreRow[]
   /** Starts one read of the table set that the checkbox names. */
   read(showAiScores: boolean): void
-}
-
-/** The table set that the checkbox names. */
-export function highScoreListType(showAiScores: boolean): HighScoreListType {
-  return showAiScores ? 'both' : 'human'
 }
 
 /**
@@ -42,11 +36,13 @@ export function useHighScores(): HighScoreRead {
   function read(showAiScores: boolean): void {
     const type = highScoreListType(showAiScores)
     const endpoint = highScoreEndpoint(configuredServerOrigin(), type)
-    scoreRead.read({
-      fetchAnswer: () => fetchHighScores(fetch, endpoint, type),
-      onFailure: () =>
-        clientLogger.warn('High scores load failed', { endpoint }),
-    })
+    scoreRead.read(
+      scoreAnswerRequest(
+        () => fetchHighScores(fetch, endpoint, type),
+        'High scores load failed',
+        { endpoint },
+      ),
+    )
   }
 
   return {

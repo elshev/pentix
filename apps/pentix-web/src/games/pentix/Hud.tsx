@@ -3,6 +3,7 @@ import type { GameSessionStatistics, PieceKey } from '#pentix/core'
 
 import { NextPiecePreview } from './NextPiecePreview.tsx'
 import { SecondaryStats } from './SecondaryStats.tsx'
+import { STAT_LABELS } from './statLabels.ts'
 
 interface HudProps {
   /** The occupant of the main board: the player or the demo engine's name. */
@@ -33,11 +34,11 @@ export function Hud({
           </div>
         )}
         <div className="hud__stat">
-          <p className="hud__label">Score</p>
+          <p className="hud__label">{STAT_LABELS.score}</p>
           <strong className="hud__value">{statistics.score}</strong>
         </div>
         <div className="hud__stat">
-          <p className="hud__label">Lines</p>
+          <p className="hud__label">{STAT_LABELS.lines}</p>
           <strong className="hud__value">{statistics.clearedLines}</strong>
         </div>
         <button
@@ -48,7 +49,7 @@ export function Hud({
           title="Pieces statistics"
           onClick={onToggleStats}
         >
-          <span className="hud__label">Pieces</span>
+          <span className="hud__label">{STAT_LABELS.pieces}</span>
           <strong className="hud__value">
             {statistics.blocks}
             <span className="hud__chevron" aria-hidden="true">

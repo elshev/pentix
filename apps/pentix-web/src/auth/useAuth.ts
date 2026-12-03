@@ -77,6 +77,12 @@ export function useAuth(): AuthController {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const restored = useRef(false)
+  /** Drops a token that the server refuses, so the page plays as a guest. */
+  const rejectStoredSession = useCallback(() => {
+    clearStoredToken(storage)
+    setState(GUEST_STATE)
+    clientLogger.info('Signed out', { reason: 'token rejected' })
+  }, [storage])
 
   // One session read at start. A stored token that the server refuses leaves the
   // page a guest, and the token is gone before the first paint of the header.
@@ -107,16 +113,14 @@ export function useAuth(): AuthController {
       }
 
       if (result.status === 401) {
-        clearStoredToken(storage)
-        setState(GUEST_STATE)
-        clientLogger.info('Signed out', { reason: 'token rejected' })
+        rejectStoredSession()
         return
       }
 
       setState(GUEST_STATE)
       clientLogger.warn('Auth session check failed', { status: result.status })
     })
-  }, [state.token, storage])
+  }, [state.token, storage, rejectStoredSession])
 
   const logIn = useCallback(
     async (mode: AuthMode, name: string, password: string) => {
@@ -174,11 +178,7 @@ export function useAuth(): AuthController {
     clientLogger.info('Signed out')
   }, [state.token, storage])
 
-  const rejectToken = useCallback(() => {
-    clearStoredToken(storage)
-    setState(GUEST_STATE)
-    clientLogger.info('Signed out', { reason: 'token rejected' })
-  }, [storage])
+  const rejectToken = rejectStoredSession
 
   const clearError = useCallback(() => {
     setError(undefined)

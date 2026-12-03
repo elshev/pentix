@@ -2,22 +2,17 @@
 import { useEffect, useRef } from 'react'
 
 import type { HighScoreRow } from '../../api/highScores.ts'
+import { ScoreFilter } from './ScoreFilter.tsx'
+import { ScoreStateLine } from './ScoreStateLine.tsx'
 import {
+  PANEL_STATE_TEXTS,
   scoreStateLine,
-  type ScoreStateTexts,
-} from './highScoreRows.ts'
+} from './scoreStateTexts.ts'
 import { ScoreTable } from './ScoreTable.tsx'
-import type { HighScoreReadState } from './useHighScores.ts'
-
-/** The three messages of the panel table. */
-const PANEL_STATE_TEXTS: ScoreStateTexts = Object.freeze({
-  loading: 'Loading high scores…',
-  empty: 'No scores yet.',
-  failed: 'High scores are unavailable.',
-})
+import type { ScoreReadState } from './useScoreRead.ts'
 
 interface HighScoreTableProps {
-  readonly state: HighScoreReadState
+  readonly state: ScoreReadState
   readonly rows: readonly HighScoreRow[]
   /** The running player session as a row, or `undefined` outside one. */
   readonly currentRow: HighScoreRow | undefined
@@ -62,19 +57,11 @@ export function HighScoreTable({
 
   return (
     <div className="scores">
-      <label className="scores__filter">
-        <input
-          type="checkbox"
-          checked={showAiScores}
-          onChange={(event) => onShowAiScoresChange(event.target.checked)}
-        />
-        AI
-      </label>
-      {line === undefined ? null : (
-        <p className="scores__state" aria-live="polite">
-          {line}
-        </p>
-      )}
+      <ScoreFilter
+        showAiScores={showAiScores}
+        onChange={onShowAiScoresChange}
+      />
+      <ScoreStateLine text={line} />
       <div className="scores__scroll">
         <ScoreTable
           rows={rows}

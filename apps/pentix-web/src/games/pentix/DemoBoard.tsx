@@ -8,6 +8,7 @@ import { clientLogger } from '../../logging/clientLogger.ts'
 import { BoardView } from './BoardView.tsx'
 import { useDemoBoard } from './useDemoBoard.ts'
 import { useDemoBoardEventLog } from './useGameEventLog.ts'
+import { STAT_LABELS } from './statLabels.ts'
 
 interface DemoBoardProps {
   readonly board: DemoBoardState
@@ -61,9 +62,9 @@ export function DemoBoard({ board, dispatch, canSwap }: DemoBoardProps) {
         </span>
       </header>
       <div className="demo-board__stats">
-        <DemoStat short="S" label="Score" value={statistics.score} />
-        <DemoStat short="L" label="Lines" value={statistics.clearedLines} />
-        <DemoStat short="P" label="Pieces" value={statistics.blocks} />
+        <DemoStat short="S" label={STAT_LABELS.score} value={statistics.score} />
+        <DemoStat short="L" label={STAT_LABELS.lines} value={statistics.clearedLines} />
+        <DemoStat short="P" label={STAT_LABELS.pieces} value={statistics.blocks} />
       </div>
       <div className="demo-board__stage">
         <BoardView session={board.session} compact />
