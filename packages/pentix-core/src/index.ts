@@ -54,10 +54,14 @@ export type {
   PieceIdSelector,
 } from './game.js'
 export {
+  EXTRA_LEVEL_BLOCK_COUNTS,
+  MAX_EXTRA_LEVEL,
   MAX_GAME_LEVEL,
   MIN_GAME_LEVEL,
   advancePentixGameSession,
   createPentixGameSession,
+  extraLevelForBlockCount,
+  formatLevelLabel,
   withSessionLevel,
 } from './session.js'
 export type {
@@ -90,6 +94,7 @@ export {
   PIECE_CATALOG,
   PIECES_BY_ID,
   PIECES_BY_KEY,
+  drawablePieceIdsForExtraLevel,
 } from './catalog.js'
 export type { PieceKey } from './catalog.js'
 export {

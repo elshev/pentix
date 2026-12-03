@@ -7,12 +7,15 @@ import {
   type GameAction,
   type GamePhase,
 } from '../../engine/gameReducer.ts'
+import { levelReadout } from '../../engine/levelReadout.ts'
 import { isPlayerPhase } from '../../engine/phases.ts'
 
 interface ControlsProps {
   readonly phase: GamePhase
   /** Current session level, highlighted in the level selector. */
   readonly level: number
+  /** Extra level of the session, shown beside the level buttons. */
+  readonly extraLevel: number
   readonly dispatch: Dispatch<GameAction>
 }
 
@@ -21,7 +24,7 @@ const LEVELS = Array.from(
   (_, index) => MIN_LEVEL + index,
 )
 
-export function Controls({ phase, level, dispatch }: ControlsProps) {
+export function Controls({ phase, level, extraLevel, dispatch }: ControlsProps) {
   const playDisabled = phase !== 'playing'
   const pauseDisabled = phase !== 'playing' && phase !== 'paused'
   // During a player game the engine owns the level, so only raising it is
@@ -68,6 +71,9 @@ export function Controls({ phase, level, dispatch }: ControlsProps) {
         </button>
       </div>
       <div className="controls__levels" role="group" aria-label="Level">
+        <span className="controls__level-readout">
+          {levelReadout(level, extraLevel)}
+        </span>
         {LEVELS.map((option) => (
           <button
             key={option}

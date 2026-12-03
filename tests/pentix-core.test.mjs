@@ -69,8 +69,13 @@ import {
   demoPieceCells,
   delphi5DemoEngine,
   expandCompactDemoSessionLog,
+  EXTRA_LEVEL_BLOCK_COUNTS,
+  extraLevelForBlockCount,
+  formatLevelLabel,
   getDemoEngine,
   isDemoAction,
+  MAX_EXTRA_LEVEL,
+  drawablePieceIdsForExtraLevel,
   randomDemoEngine,
   replayPentixGameSession,
 } from '#pentix/core'
@@ -799,6 +804,157 @@ test('level advances after thirty locked pieces', () => {
   const settled = gameSessionEngine.tick(session, game, () => 6)
   assert.equal(settled.session.statistics.blocks, 30)
   assert.equal(settled.session.statistics.level, 2)
+})
+
+test('the extra level follows the locked-piece thresholds', () => {
+  const counts = [0, 499, 500, 999, 1000, 1499, 1500, 2400]
+
+  assert.deepEqual(
+    counts.map((blocks) => extraLevelForBlockCount(blocks)),
+    [0, 0, 1, 1, 2, 2, 3, 3],
+  )
+  assert.deepEqual([...EXTRA_LEVEL_BLOCK_COUNTS], [500, 1000, 1500])
+  assert.equal(extraLevelForBlockCount(2400), MAX_EXTRA_LEVEL)
+})
+
+test('the level label writes an extra level as a fraction', () => {
+  assert.equal(formatLevelLabel(9, 0), '9')
+  assert.equal(formatLevelLabel(9, 1), '9.1')
+  assert.equal(formatLevelLabel(9, 2), '9.2')
+  assert.equal(formatLevelLabel(9, 3), '9.3')
+  assert.equal(formatLevelLabel(3, 0), '3')
+})
+
+test('the 500th locked piece starts extra level 1 and keeps the level 9 score', () => {
+  const game = createGame(createSelector([3, 14, 6]))
+  const session = sessionFixture({
+    board: boardFixture(),
+    gameId: game.id,
+    status: 'active',
+    statistics: statisticsFixture({ level: 9, blocks: 499 }),
+    activePiece: { key: '4Line', angle: 0, origin: { row: 21, column: 6 } },
+    nextPieceKey: '5T',
+    nextPieceIndex: 1,
+  })
+
+  const settled = gameSessionEngine.tick(session, game, () => 6)
+  const statistics = settled.session.statistics
+
+  assert.equal(statistics.blocks, 500)
+  assert.equal(statistics.level, 9)
+  assert.equal(extraLevelForBlockCount(statistics.blocks), 1)
+  assert.equal(statistics.score, 4 * 9)
+  assert.deepEqual(Object.keys(statistics).sort(), [
+    'actions',
+    'blocks',
+    'clearedLines',
+    'level',
+    'pieceCounts',
+    'score',
+  ])
+})
+
+test('an extra level narrows the drawn piece to an allowed one', () => {
+  function drawAt(blocks, pinnedPieceId) {
+    const game = createGame(createSelector([3, 14]))
+    const session = sessionFixture({
+      board: boardFixture(),
+      gameId: game.id,
+      status: 'active',
+      statistics: statisticsFixture({ level: 9, blocks: blocks - 1 }),
+      activePiece: { key: '1Line', angle: 0, origin: { row: 21, column: 6 } },
+      nextPieceKey: '5T',
+      nextPieceIndex: 1,
+    })
+
+    return gameSessionEngine.tick(session, game, () => pinnedPieceId).session
+  }
+
+  assert.equal(drawAt(500, 0).nextPieceKey, '2Line')
+  assert.equal(drawAt(1000, 1).nextPieceKey, '3Line')
+
+  const level3 = drawAt(1500, 2)
+  assert.equal(level3.nextPieceKey, '4Line')
+  assert.equal(PIECES_BY_KEY[level3.nextPieceKey].offsets.length, 4)
+})
+
+test('a preview drawn before the threshold still spawns', () => {
+  const game = createGame(createSelector([3, 0, 6]))
+  const session = sessionFixture({
+    board: boardFixture(),
+    gameId: game.id,
+    status: 'active',
+    statistics: statisticsFixture({ level: 9, blocks: 499 }),
+    activePiece: { key: '4Line', angle: 0, origin: { row: 21, column: 6 } },
+    nextPieceKey: '1Line',
+    nextPieceIndex: 1,
+  })
+
+  const settled = gameSessionEngine.tick(session, game, () => 6)
+
+  assert.equal(extraLevelForBlockCount(settled.session.statistics.blocks), 1)
+  assert.equal(settled.session.activePiece.key, '1Line')
+})
+
+test('the demo seed mino stays on the board at an extra level', () => {
+  const game = createGame(createSelector([3, 14, 6]))
+  const demo = createDemoSession({
+    id: 'session-demo',
+    userId: 'user-1',
+    game,
+    level: DEFAULT_DEMO_STARTING_LEVEL,
+    seedColumn: 0,
+  })
+
+  let currentGame = game
+  let settled = {
+    ...demo,
+    statistics: { ...demo.statistics, blocks: 999 },
+  }
+  while (settled.statistics.blocks === 999 && settled.status === 'active') {
+    const result = gameSessionEngine.tick(settled, currentGame, () => 6)
+    currentGame = result.game
+    settled = result.session
+  }
+
+  const seedCell = settled.board.rows[settled.board.height - 2][0]
+  assert.equal(settled.statistics.blocks, 1000)
+  assert.equal(extraLevelForBlockCount(settled.statistics.blocks), 2)
+  assert.equal(seedCell.isOccupied, true)
+  assert.equal(seedCell.pieceKey, DEMO_SEED_PIECE_KEY)
+})
+
+test('an extra level never rewrites a stored piece sequence', () => {
+  const game = createGame(createSelector([0, 14]))
+  const extended = ensurePentixGamePieceAtIndex(
+    game,
+    3,
+    () => 0,
+    drawablePieceIdsForExtraLevel(1),
+  )
+
+  assert.equal(extended.pieceIds[0], 0)
+  assert.equal(extended.pieceIds[1], 14)
+  assert.equal(extended.pieceIds[2], 1)
+  assert.equal(extended.pieceIds[3], 1)
+})
+
+test('the next-piece advance draws from the extra-level set', () => {
+  const game = createGame(createSelector([3, 14]))
+  const session = sessionFixture({
+    board: boardFixture(),
+    gameId: game.id,
+    status: 'active',
+    statistics: statisticsFixture({ level: 9, blocks: 600 }),
+    activePiece: { key: '5T', angle: 0, origin: { row: 1, column: 6 } },
+    nextPieceKey: '5T',
+    nextPieceIndex: 1,
+  })
+
+  const advanced = advancePentixGameSession(session, game, () => 0)
+
+  assert.equal(advanced.session.activePiece.key, '5T')
+  assert.equal(advanced.session.nextPieceKey, '2Line')
 })
 
 test('finished sessions ignore gameplay commands', () => {

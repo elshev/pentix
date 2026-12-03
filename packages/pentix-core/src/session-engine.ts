@@ -18,6 +18,7 @@ import {
 import {
   MAX_GAME_LEVEL,
   advanceSpawn,
+  allowedPieceIdsForBlockCount,
   createSpawnActivePiece,
   withSessionStatistics,
   type AdvancePentixGameSessionResult,
@@ -167,6 +168,7 @@ function spawn(
   board: BoardSnapshot,
   statistics: GameSessionStatistics,
   selectPieceId?: PieceIdSelector,
+  allowedPieceIds?: readonly number[],
 ): AdvancePentixGameSessionResult {
   const spawnKey = session.nextPieceKey
   const spawnActive = createSpawnActivePiece(spawnKey, board.width)
@@ -185,7 +187,7 @@ function spawn(
     }
   }
 
-  const advance = advanceSpawn(game, session, selectPieceId)
+  const advance = advanceSpawn(game, session, selectPieceId, allowedPieceIds)
 
   return {
     game: advance.game,
@@ -247,7 +249,18 @@ function settle(
     pieceCounts: recordLockedPiece(session.statistics.pieceCounts, piece.key),
   })
 
-  return spawn(session, game, board, statistics, selectPieceId)
+  // The extra level follows the new locked-piece count, so the spawn after it
+  // draws from a narrower piece set.
+  const allowedPieceIds = allowedPieceIdsForBlockCount(blocks)
+
+  return spawn(
+    session,
+    game,
+    board,
+    statistics,
+    selectPieceId,
+    allowedPieceIds,
+  )
 }
 
 /**

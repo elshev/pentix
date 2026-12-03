@@ -8,6 +8,7 @@ import {
   demoEngineRegistry,
   delphi5DemoEngine,
   encodeTimestamp,
+  extraLevelForBlockCount,
   formatUtcDateInZone,
   getPieceDefinitionById,
   GAME_HIGH_SCORE_ROW_COUNT,
@@ -18,11 +19,14 @@ import {
   DEFAULT_SETTINGS,
   MAIN_BOARD_ID,
   MAX_DEMO_BOARDS,
+  MAX_LEVEL,
+  MIN_LEVEL,
   createGameReducer,
   createInitialState,
   isDemoCycleOver,
   mainBoardName,
 } from '../apps/pentix-web/src/engine/gameReducer.ts'
+import { levelReadout } from '../apps/pentix-web/src/engine/levelReadout.ts'
 import {
   advanceDemoPlan,
   nextDemoAction,
@@ -316,6 +320,62 @@ test('level changes follow the live session in the demo and while a player game 
   // A running game follows the raise; lowering it stays refused.
   assert.equal(playingUp.session.statistics.level, 6)
   assert.equal(reducer(playingUp, { type: 'decreaseLevel' }), playingUp)
+})
+
+test('the level readout writes an extra level as a fraction', () => {
+  assert.equal(levelReadout(9, 0), 'Level 9')
+  assert.equal(levelReadout(9, 1), 'Level 9.1')
+  assert.equal(levelReadout(9, 2), 'Level 9.2')
+  assert.equal(levelReadout(9, 3), 'Level 9.3')
+  assert.equal(levelReadout(9, extraLevelForBlockCount(499)), 'Level 9')
+  assert.equal(levelReadout(9, extraLevelForBlockCount(500)), 'Level 9.1')
+})
+
+test('a new session starts below the extra levels', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const initial = createInitialState(
+    deps,
+    'ready',
+    settings({ startingLevel: 9 }),
+  )
+
+  const started = reducer(initial, { type: 'start' })
+  const { blocks, level } = started.session.statistics
+
+  assert.equal(level, 9)
+  assert.equal(levelReadout(level, extraLevelForBlockCount(blocks)), 'Level 9')
+})
+
+test('the level buttons stop at nine at every extra level', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const playing = createInitialState(
+    deps,
+    'playing',
+    settings({ startingLevel: 9 }),
+  )
+  const state = {
+    ...playing,
+    session: {
+      ...playing.session,
+      statistics: { ...playing.session.statistics, blocks: 1500 },
+    },
+  }
+
+  assert.equal(MAX_LEVEL - MIN_LEVEL + 1, 10)
+  assert.equal(extraLevelForBlockCount(state.session.statistics.blocks), 3)
+
+  const raised = play(
+    reducer,
+    state,
+    { type: 'increaseLevel' },
+    { type: 'setStartingLevel', level: 9 },
+  )
+
+  assert.equal(raised.settings.startingLevel, 9)
+  assert.equal(raised.session.statistics.level, 9)
+  assert.equal(extraLevelForBlockCount(raised.session.statistics.blocks), 3)
 })
 
 test('move shifts the active piece and is ignored when not playing', () => {

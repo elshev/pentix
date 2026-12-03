@@ -469,6 +469,14 @@
   gap: 0.25rem;
 }
 
+.controls__level-readout {
+  grid-column: 1 / -1;
+  font-size: 0.66rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: rgba(233, 239, 255, 0.72);
+}
+
 .controls__levels .level-button:disabled {
   opacity: 0.45;
   cursor: not-allowed;

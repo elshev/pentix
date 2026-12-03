@@ -128,8 +128,11 @@ Avoid: frame, turn, step.
 **Lock** — The event that settles the active piece on the board. A tick locks a piece that cannot move down.
 Avoid: place, freeze, commit.
 
-**Level** — The difficulty of a session. A higher level means shorter ticks. The session holds it as `statistics.level`. The demo starts at `DEFAULT_DEMO_STARTING_LEVEL`, which is `9`. The level rises by one every 30 locked pieces and stops at `MAX_GAME_LEVEL`, which is `9`, and the lowest level is `MIN_GAME_LEVEL`, which is `0`.
+**Level** — The difficulty of a session. A higher level means shorter ticks. The session holds it as `statistics.level`. The demo starts at `DEFAULT_DEMO_STARTING_LEVEL`, which is `9`. The level rises by one every 30 locked pieces and stops at `MAX_GAME_LEVEL`, which is `9`, and the lowest level is `MIN_GAME_LEVEL`, which is `0`. An extra level follows level `9`.
 Avoid: speed, difficulty, `GameLevel`.
+
+**Extra level** — The difficulty step above level `9`. The extra level follows `statistics.blocks` alone, so no snapshot, log, storage row, or API body stores a copy of it. `extraLevelForBlockCount` answers `1` from `500` locked pieces, `2` from `1000` locked pieces, and `3` from `1500` locked pieces, and it stops at `MAX_EXTRA_LEVEL`, which is `3`. At extra level `N` the engine draws no piece with `N` or fewer minos, so extra level `3` drops `1Line`, `2Line`, `3Line`, and `3Corner`. The extra level keeps the score multiplier of level `9` and the `100` ms tick. `formatLevelLabel` answers the level text: `9` at extra level `0`, and `9.1`, `9.2`, or `9.3` above it. A player cannot start at an extra level and cannot raise the level to one.
+Avoid: bonus level, sub-level, prestige level.
 
 **Active piece** (`ActivePieceState`) — The piece that falls now. It carries `key`, `angle`, and `origin`.
 Avoid: current piece, falling piece, block.
