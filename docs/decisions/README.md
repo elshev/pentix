@@ -87,4 +87,5 @@ A standing decision outlives its change, so `docs/foundation.md` states it in pr
 
 | 2026-11-15 | [delay-after-game-over](../../openspec/changes/archive/2026-11-15-delay-after-game-over/design.md) | Game-over cooldown in reducer state (`gameOverReady`). | Superseded by [fix-demo-cycle-timing](../../openspec/changes/archive/2026-11-17-fix-demo-cycle-timing/design.md) |
 | 2026-12-02 | [add-game-high-scores](../../openspec/changes/archive/2026-12-02-add-game-high-scores/design.md) | Game high-score dialog, game-scoped read with a 20-row per-user cap, app-wide loading overlay, removal of the four `/v1` piece-action endpoints. | Accepted |
+| 2026-12-03 | [refactor-pentix-server](../../openspec/changes/archive/2026-12-03-refactor-pentix-server/design.md) | One owner per shared server rule: route parts, a route map keyed by the route config, the API version in `pentix-core`, one score order, and one fixture set for the suite | Accepted |
 
