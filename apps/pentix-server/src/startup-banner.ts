@@ -3,6 +3,7 @@
  * listening URL and the two documentation URLs, so a reader finds them without
  * a search through the JSON records.
  */
+import { absoluteUrl } from './url.js'
 
 /** The values that one banner names. */
 export interface StartupBannerOptions {
@@ -17,11 +18,6 @@ export interface StartupBannerOptions {
 /** The width of the rule above and below the URLs. */
 const BANNER_RULE_WIDTH = 72
 
-/** Joins one path to the listening URL without a doubled slash. */
-function joinUrl(url: string, path: string): string {
-  return `${url.trim().replace(/\/+$/u, '')}${path}`
-}
-
 /**
  * Builds the banner lines in their print order. The banner holds no JSON, so the
  * standard output keeps one JSON object per record line beside it.
@@ -34,8 +30,8 @@ export function startupBannerLines(
   return Object.freeze([
     rule,
     `PentixServer listens on ${options.url}`,
-    `API reference (Swagger UI): ${joinUrl(options.url, options.apiReferencePath)}`,
-    `OpenAPI document: ${joinUrl(options.url, options.apiDocumentPath)}`,
+    `API reference (Swagger UI): ${absoluteUrl(options.url, options.apiReferencePath)}`,
+    `OpenAPI document: ${absoluteUrl(options.url, options.apiDocumentPath)}`,
     rule,
   ])
 }

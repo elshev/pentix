@@ -1,11 +1,10 @@
 import {
   compareUtcDates,
-} from '../../../../packages/pentix-core/dist/index.js'
-import type {
-  PentixGame,
-  SessionActionLog,
-  User,
-} from '../../../../packages/pentix-core/dist/index.js'
+  USER_TYPES_BY_TABLE,
+  type PentixGame,
+  type SessionActionLog,
+  type User,
+} from '#pentix/core'
 import type {
   AuthTokenCollection,
   AuthTokenRecord,
@@ -25,8 +24,6 @@ import type {
   PentixStorage,
   UserRepository,
 } from './repositories.js'
-
-const HIGH_SCORE_TYPES = ['ai', 'human'] as const
 
 /**
  * Non-durable storage used by tests and by runs that opt out of persistence.
@@ -125,7 +122,7 @@ export function createInMemoryStorage(): PentixStorage {
 
   /** Drops the rows of each type beyond the limit. */
   function trimHighScores(tableLimit: number): void {
-    for (const type of HIGH_SCORE_TYPES) {
+    for (const type of USER_TYPES_BY_TABLE) {
       const kept = orderHighScoreEntries(
         [...highScoreRows.values()].filter((entry) => entry.type === type),
         tableLimit,
@@ -143,7 +140,7 @@ export function createInMemoryStorage(): PentixStorage {
   const highScoreRepository: HighScoreRepository = {
     async load(): Promise<HighScoreCollection> {
       const entries: HighScoreEntry[] = []
-      for (const type of HIGH_SCORE_TYPES) {
+      for (const type of USER_TYPES_BY_TABLE) {
         entries.push(
           ...orderHighScoreEntries(
             [...highScoreRows.values()].filter((entry) => entry.type === type),

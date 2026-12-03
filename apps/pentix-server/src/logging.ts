@@ -27,7 +27,7 @@ import {
   type ILogger,
   type LogContext,
   type LogLevel,
-} from '../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 
 /** The size cap of one log file. */
 export const DEFAULT_LOG_FILE_MAX_BYTES = 10 * 1024 * 1024

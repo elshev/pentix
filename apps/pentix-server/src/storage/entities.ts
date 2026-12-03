@@ -3,7 +3,7 @@ import type {
   SessionActionLog,
   User,
   UserType,
-} from '../../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 
 /**
  * Snapshot of every user retained by a `UserRepository`.

@@ -6,9 +6,12 @@ import { swaggerUI } from '@hono/swagger-ui'
 import type { OpenAPIHono } from '@hono/zod-openapi'
 import type { Env } from 'hono'
 
-import { API_BASE_PATH, API_DOCUMENT_VERSION } from './version.js'
+import { API_BASE_PATH, API_DOCUMENT_VERSION } from '#pentix/core'
 
 const require = createRequire(import.meta.url)
+
+/** The title that the document and the console page share. */
+export const API_TITLE = 'PentixServer API'
 
 /** Where the generated OpenAPI 3.1 document is served. */
 export const API_DOCUMENT_PATH = '/openapi.json'
@@ -51,7 +54,7 @@ export function registerApiReference<E extends Env>(
   app.doc(API_DOCUMENT_PATH, (c) => ({
     openapi: '3.1.0',
     info: {
-      title: 'PentixServer API',
+      title: API_TITLE,
       version: API_DOCUMENT_VERSION,
       description: `Users, Pentix games, game sessions, background demo runs, high scores, and browser log batches. Every API endpoint carries the ${API_BASE_PATH} major-version prefix. Every response carries an X-Correlation-ID header, and every log record of a request carries that same correlationId value.`,
     },
@@ -68,7 +71,7 @@ export function registerApiReference<E extends Env>(
     swaggerUI({
       url: API_DOCUMENT_PATH,
       baseUrl: API_REFERENCE_PATH,
-      title: 'PentixServer API',
+      title: API_TITLE,
       docExpansion: 'list',
       tryItOutEnabled: true,
     }),

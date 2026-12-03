@@ -2,7 +2,7 @@ import type {
   PentixGame,
   SessionActionLog,
   User,
-} from '../../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 import type {
   AuthTokenCollection,
   AuthTokenRecord,

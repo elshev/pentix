@@ -1,12 +1,11 @@
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-
 import { API_DOCUMENT_PATH, API_REFERENCE_PATH } from './api/docs.js'
+import { isExecutedModule } from './cli-entry.js'
 import { createPinoLogger } from './logging.js'
 import { startPentixServer } from './server.js'
 import { loadPentixServerSettings } from './settings.js'
 import { startupBannerLines } from './startup-banner.js'
 import { createSqliteStorage } from './storage/sqlite.js'
+import { absoluteUrl } from './url.js'
 
 async function main(): Promise<void> {
   const settings = loadPentixServerSettings()
@@ -33,11 +32,11 @@ async function main(): Promise<void> {
   logger.info('PentixServer bootstrap listening', { url })
   logger.info('PentixServer API reference', {
     path: API_REFERENCE_PATH,
-    url: `${url}${API_REFERENCE_PATH}`,
+    url: absoluteUrl(url, API_REFERENCE_PATH),
   })
   logger.info('PentixServer OpenAPI document', {
     path: API_DOCUMENT_PATH,
-    url: `${url}${API_DOCUMENT_PATH}`,
+    url: absoluteUrl(url, API_DOCUMENT_PATH),
   })
   logger.info('PentixServer app settings', {
     settingsFile: settings.settingsFile,
@@ -60,10 +59,7 @@ async function main(): Promise<void> {
   process.stdout.write(`\n${bannerLines.join('\n')}\n\n`)
 }
 
-const executedPath = process.argv[1]
-const currentPath = fileURLToPath(import.meta.url)
-
-if (executedPath && path.resolve(executedPath) === currentPath) {
+if (isExecutedModule(import.meta.url)) {
   main().catch((error) => {
     console.error('Failed to start PentixServer bootstrap.')
     console.error(error)

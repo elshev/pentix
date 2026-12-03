@@ -10,10 +10,10 @@ import {
   replayPentixGameSession,
   type ILogger,
   type PentixGame,
-  type PentixGameSession,
   type SessionActionLog,
   type User,
-} from '../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
+import type { SessionRetainer } from './demo-runs.js'
 import type { HighScoreService } from './high-scores.js'
 import { HttpError, HttpStatus } from './http.js'
 import type { PentixStorage } from './storage/repositories.js'
@@ -35,11 +35,7 @@ export interface SessionImportResult {
 
 /** The lifecycle work that an import needs. */
 export interface SessionImportLifecycle {
-  retainSession(
-    session: PentixGameSession,
-    log: SessionActionLog,
-    game: PentixGame,
-  ): void
+  retainSession: SessionRetainer
 }
 
 /** Everything one import may touch. */

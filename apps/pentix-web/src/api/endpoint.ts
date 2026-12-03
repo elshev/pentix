@@ -1,20 +1,23 @@
+/** Every API path of this client. `pentix-core` owns the version segment. */
+import { versionedPath } from '#pentix/core'
+
 /** The high-score list path. */
-export const HIGH_SCORE_PATH = '/v1/high-scores'
+export const HIGH_SCORE_PATH = versionedPath('/high-scores')
 
 /** The finished-session import path. */
-export const SESSION_IMPORT_PATH = '/v1/session-imports'
+export const SESSION_IMPORT_PATH = versionedPath('/session-imports')
 
 /** The registration path. */
-export const AUTH_REGISTER_PATH = '/v1/auth/register'
+export const AUTH_REGISTER_PATH = versionedPath('/auth/register')
 
 /** The login path. */
-export const AUTH_LOGIN_PATH = '/v1/auth/login'
+export const AUTH_LOGIN_PATH = versionedPath('/auth/login')
 
 /** The logout path. */
-export const AUTH_LOGOUT_PATH = '/v1/auth/logout'
+export const AUTH_LOGOUT_PATH = versionedPath('/auth/logout')
 
 /** The current-session path. */
-export const AUTH_SESSION_PATH = '/v1/auth/session'
+export const AUTH_SESSION_PATH = versionedPath('/auth/session')
 
 /** The table set of one high-score read. */
 export type HighScoreListType = 'human' | 'both'

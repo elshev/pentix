@@ -1,7 +1,9 @@
+import { versionedPath } from '#pentix/core'
+
 import { configuredServerOrigin } from '../api/endpoint.ts'
 
 /** The client log endpoint path. */
-export const CLIENT_LOG_PATH = '/v1/client-logs'
+export const CLIENT_LOG_PATH = versionedPath('/client-logs')
 
 /**
  * Returns the client log endpoint for one origin. An empty origin means the

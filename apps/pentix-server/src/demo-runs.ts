@@ -26,9 +26,10 @@ import {
   type PentixGameSession,
   type PieceIdSelector,
   type SessionActionLog,
-} from '../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 import type { HighScoreRecorder } from './high-scores.js'
 import type { PentixStorage } from './storage/repositories.js'
+import { compareText } from './ranking.js'
 
 /** The most games one run may play. */
 export const MAX_DEMO_RUN_GAME_COUNT = 256
@@ -111,14 +112,17 @@ export interface DemoRunServiceOptions {
   /** Returns the AI user name for a high-score row. Defaults to the engine name. */
   readonly resolveEngineUserName?: (engineId: string) => string
   /** Retains a finished session that the service already stored. */
-  readonly retainSession?: (
-    session: PentixGameSession,
-    log: SessionActionLog,
-    game: PentixGame,
-  ) => void
+  readonly retainSession?: SessionRetainer
   /** The server logger. Defaults to a logger that writes nothing. */
   readonly logger?: ILogger
 }
+
+/** Retains a finished session that its writer already stored. */
+export type SessionRetainer = (
+  session: PentixGameSession,
+  log: SessionActionLog,
+  game: PentixGame,
+) => void
 
 interface DemoRunTotals {
   points: number
@@ -206,7 +210,7 @@ function compareRank(a: DemoRunRank, b: DemoRunRank): number {
     b.lines - a.lines ||
     b.pieces - a.pieces ||
     a.playingTimeMs - b.playingTimeMs ||
-    (a.engineId < b.engineId ? -1 : a.engineId > b.engineId ? 1 : 0)
+    compareText(a.engineId, b.engineId)
   )
 }
 
@@ -248,11 +252,7 @@ export class DemoRunService {
   private readonly highScores: HighScoreRecorder
   private readonly resolveEngineUserId: (engineId: string) => string
   private readonly resolveEngineUserName?: (engineId: string) => string
-  private readonly retainSession?: (
-    session: PentixGameSession,
-    log: SessionActionLog,
-    game: PentixGame,
-  ) => void
+  private readonly retainSession?: SessionRetainer
   private readonly logger: ILogger
   private readonly runs = new Map<string, DemoRunRecord>()
   private readonly queue: string[] = []

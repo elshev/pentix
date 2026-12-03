@@ -5,14 +5,13 @@
  *
  * The builder reads no repository. `PentixGameLifecycle.load` already replayed
  * every stored log, so the detail answers from the retained sessions and logs.
- * The stored game and the action logs belong to
- * `GET /v1/games/{gameId}/replays`.
+ * The stored game and the action logs belong to the game replay route.
  */
 import type {
   GameSessionActionCounts,
   GameSessionStatistics,
   UserType,
-} from '../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 import {
   rankGameSessions,
   toBestSession,
@@ -65,20 +64,15 @@ export function buildHighScoreDetail(
   bestSessionCount: number,
 ): HighScoreDetail | undefined {
   const row = highScores.find(sessionId)
-  const session = lifecycle.getReplayedSession(sessionId)
-  if (
-    row === undefined ||
-    session === undefined ||
-    lifecycle.getSessionLog(sessionId) === undefined ||
-    lifecycle.getGame(session.gameId) === undefined
-  ) {
+  const stored = lifecycle.findStoredSession(sessionId)
+  if (row === undefined || stored === undefined) {
     return undefined
   }
 
   const bestSessions = rankGameSessions(
     lifecycle,
     highScores,
-    session.gameId,
+    stored.session.gameId,
     bestSessionCount,
   ).map((ranked) => toBestSession(ranked))
 
@@ -88,8 +82,8 @@ export function buildHighScoreDetail(
     score: row.score,
     achievedAt: row.achievedAt,
     type: row.type,
-    gameId: session.gameId,
-    statistics: toStatistics(session.statistics),
+    gameId: stored.session.gameId,
+    statistics: toStatistics(stored.session.statistics),
     bestSessions: Object.freeze(bestSessions),
   })
 }

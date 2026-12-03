@@ -10,12 +10,16 @@
 import {
   GAME_HIGH_SCORE_ROW_COUNT,
   type UserType,
-} from '../../../packages/pentix-core/dist/index.js'
-import { rankAllGameSessions, toBestSession } from './best-sessions.js'
-import type {
-  HighScoreListType,
-  HighScoreService,
-  HighScoreView,
+} from '#pentix/core'
+import {
+  rankAllGameSessions,
+  toBestSession,
+} from './best-sessions.js'
+import {
+  toHighScoreView,
+  type HighScoreListType,
+  type HighScoreService,
+  type HighScoreView,
 } from './high-scores.js'
 import type { PentixGameLifecycle } from './server.js'
 
@@ -30,18 +34,6 @@ function keepsType(type: HighScoreListType, rowType: UserType): boolean {
   return type === 'both' || type === rowType
 }
 
-function toHighScoreView(
-  ranked: ReturnType<typeof toBestSession>,
-): HighScoreView {
-  return Object.freeze({
-    sessionId: ranked.sessionId,
-    name: ranked.name,
-    score: ranked.score,
-    achievedAt: ranked.achievedAt,
-    type: ranked.type,
-  })
-}
-
 /**
  * Returns the best finished sessions of one game, or `undefined` when the named
  * session, its log, or its game is absent. The named session must be finished,
@@ -53,13 +45,8 @@ export function buildGameHighScores(
   sessionId: string,
   type: HighScoreListType,
 ): GameHighScoreList | undefined {
-  const session = lifecycle.getReplayedSession(sessionId)
-  if (
-    session === undefined ||
-    session.status !== 'game-over' ||
-    lifecycle.getSessionLog(sessionId) === undefined ||
-    lifecycle.getGame(session.gameId) === undefined
-  ) {
+  const stored = lifecycle.findFinishedSession(sessionId)
+  if (stored === undefined) {
     return undefined
   }
 
@@ -68,7 +55,7 @@ export function buildGameHighScores(
   for (const ranked of rankAllGameSessions(
     lifecycle,
     highScores,
-    session.gameId,
+    stored.session.gameId,
   )) {
     const row = toBestSession(ranked)
     if (!keepsType(type, row.type) || seenUsers.has(row.userId)) {
@@ -83,7 +70,7 @@ export function buildGameHighScores(
   }
 
   return Object.freeze({
-    gameId: session.gameId,
+    gameId: stored.session.gameId,
     type,
     scores: Object.freeze(scores),
   })

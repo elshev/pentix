@@ -1,4 +1,4 @@
-/** Public API barrel for pentix-core, consumed by the server and the web client. */
+/** Public API barrel for pentix-core, consumed through the `#pentix/core` subpath. */
 export {
   AUTH_TOKEN_LENGTH,
   AUTH_TOKEN_PATTERN,
@@ -198,5 +198,16 @@ export type {
   MemoryLogger,
   MemoryLoggerOptions,
 } from './logging.js'
-export { createUser } from './user.js'
+export {
+  createUser,
+  isUserType,
+  USER_TYPES,
+  USER_TYPES_BY_TABLE,
+} from './user.js'
 export type { CreateUserOptions, User, UserType } from './user.js'
+export {
+  API_BASE_PATH,
+  API_DOCUMENT_VERSION,
+  API_VERSION,
+  versionedPath,
+} from './api-version.js'

@@ -1,28 +1,36 @@
 /** OpenAPI route contracts and handlers for the PentixServer REST API. */
 import { createRoute, type RouteHandler } from '@hono/zod-openapi'
 
-import type { User } from '../../../../packages/pentix-core/dist/index.js'
-import type { AuthService } from '../auth.js'
-import { HttpError, HttpStatus } from '../http.js'
-import { checkUuid } from '../request.js'
-import type { ClientLogService } from '../client-logs.js'
+import { versionedPath, type User } from '#pentix/core'
 import type { PentixAppEnv } from '../app-env.js'
-import { DEFAULT_DEMO_RUN_GAME_COUNT, type DemoRunService } from '../demo-runs.js'
-import { buildGameReplay } from '../game-replays.js'
+import type { AuthService } from '../auth.js'
+import type { ClientLogService } from '../client-logs.js'
+import {
+  DEFAULT_DEMO_RUN_GAME_COUNT,
+  type DemoRunService,
+} from '../demo-runs.js'
 import { buildGameHighScores } from '../game-high-scores.js'
+import { buildGameReplay } from '../game-replays.js'
 import { buildHighScoreDetail } from '../high-score-details.js'
 import type { HighScoreService } from '../high-scores.js'
+import { HttpStatus, notFoundFor } from '../http.js'
+import { checkUuid } from '../request.js'
+import type { PentixGameLifecycle } from '../server.js'
 import type {
   SessionImportRequest,
   SessionImportResult,
 } from '../session-imports.js'
-import type { PentixGameLifecycle } from '../server.js'
-import { writeJson } from './responses.js'
 import {
   toCompactGame,
   toCompactHighScore,
   toCompactSession,
 } from './compact-views.js'
+import { writeJson } from './responses.js'
+import {
+  errorResponse,
+  jsonContent,
+  UNSUPPORTED_MEDIA_TYPE_DESCRIPTION,
+} from './route-parts.js'
 import {
   AuthHeadersSchema,
   AuthSessionInfoSchema,
@@ -35,11 +43,10 @@ import {
   CreateGameSessionRequestSchema,
   CreateUserRequestSchema,
   DemoRunSnapshotSchema,
-  ErrorResponseSchema,
-  GameReplayParamsSchema,
-  GameReplaySchema,
   GameHighScoreListSchema,
   GameHighScoreParamsSchema,
+  GameReplayParamsSchema,
+  GameReplaySchema,
   HighScoreDetailParamsSchema,
   HighScoreDetailSchema,
   HighScoreListSchema,
@@ -55,13 +62,22 @@ import {
   UserSchema,
   idParams,
 } from './schemas.js'
-import { versionedPath } from './version.js'
 
 /** One finished-session import, as the route calls it. */
 export type SessionImporter = (
   request: SessionImportRequest,
   user: User,
 ) => Promise<SessionImportResult>
+
+/** The services that every handler reads. */
+export interface PentixServices {
+  readonly lifecycle: PentixGameLifecycle
+  readonly demoRuns: DemoRunService
+  readonly highScores: HighScoreService
+  readonly clientLogs: ClientLogService
+  readonly sessionImports: SessionImporter
+  readonly auth: AuthService
+}
 
 const createGameRoute = createRoute({
   method: 'post',
@@ -70,23 +86,19 @@ const createGameRoute = createRoute({
   summary: 'Create a Pentix game',
   request: {
     body: {
-      content: { 'application/json': { schema: CreateGameRequestSchema } },
+      content: jsonContent(CreateGameRequestSchema),
       required: false,
     },
   },
   responses: {
     201: {
       description: 'The created game.',
-      content: { 'application/json': { schema: PentixGameSchema } },
+      content: jsonContent(PentixGameSchema),
     },
-    400: {
-      description: 'The JSON body is malformed, oversized, or not a game request.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    415: {
-      description: 'A body was sent without a JSON content type.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse(
+      'The JSON body is malformed, oversized, or not a game request.',
+    ),
+    415: errorResponse(UNSUPPORTED_MEDIA_TYPE_DESCRIPTION),
   },
 })
 
@@ -102,16 +114,10 @@ const getGameReplayRoute = createRoute({
   responses: {
     200: {
       description: 'The stored game and its best finished sessions.',
-      content: { 'application/json': { schema: GameReplaySchema } },
+      content: jsonContent(GameReplaySchema),
     },
-    400: {
-      description: 'The game id or the session count is invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    404: {
-      description: 'The stored game was not found.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The game id or the session count is invalid.'),
+    404: errorResponse('The stored game was not found.'),
   },
 })
 
@@ -122,26 +128,17 @@ const createGameSessionRoute = createRoute({
   summary: 'Start a game session for a retained user',
   request: {
     body: {
-      content: { 'application/json': { schema: CreateGameSessionRequestSchema } },
+      content: jsonContent(CreateGameSessionRequestSchema),
     },
   },
   responses: {
     201: {
       description: 'The started session.',
-      content: { 'application/json': { schema: PentixGameSessionSchema } },
+      content: jsonContent(PentixGameSessionSchema),
     },
-    400: {
-      description: 'The body, user id, or game id is invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    404: {
-      description: 'The user or game was not found.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    415: {
-      description: 'A body was sent without a JSON content type.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The body, user id, or game id is invalid.'),
+    404: errorResponse('The user or game was not found.'),
+    415: errorResponse(UNSUPPORTED_MEDIA_TYPE_DESCRIPTION),
   },
 })
 
@@ -152,26 +149,17 @@ const createUserRoute = createRoute({
   summary: 'Create a user',
   request: {
     body: {
-      content: { 'application/json': { schema: CreateUserRequestSchema } },
+      content: jsonContent(CreateUserRequestSchema),
     },
   },
   responses: {
     201: {
       description: 'The created user.',
-      content: { 'application/json': { schema: UserSchema } },
+      content: jsonContent(UserSchema),
     },
-    400: {
-      description: 'The body or name is invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    409: {
-      description: 'A user with that name already exists.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    415: {
-      description: 'A body was sent without a JSON content type.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The body or name is invalid.'),
+    409: errorResponse('A user with that name already exists.'),
+    415: errorResponse(UNSUPPORTED_MEDIA_TYPE_DESCRIPTION),
   },
 })
 
@@ -183,7 +171,7 @@ const listUsersRoute = createRoute({
   responses: {
     200: {
       description: 'Every retained user.',
-      content: { 'application/json': { schema: UserListSchema } },
+      content: jsonContent(UserListSchema),
     },
   },
 })
@@ -197,16 +185,10 @@ const getUserRoute = createRoute({
   responses: {
     200: {
       description: 'The user.',
-      content: { 'application/json': { schema: UserSchema } },
+      content: jsonContent(UserSchema),
     },
-    400: {
-      description: 'The id is not a UUIDv7 value.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    404: {
-      description: 'No retained user has that id.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The id is not a UUIDv7 value.'),
+    404: errorResponse('No retained user has that id.'),
   },
 })
 
@@ -217,26 +199,17 @@ const registerRoute = createRoute({
   summary: 'Create one user with a password and sign it in',
   request: {
     body: {
-      content: { 'application/json': { schema: RegisterRequestSchema } },
+      content: jsonContent(RegisterRequestSchema),
     },
   },
   responses: {
     201: {
       description: 'The new user and its authentication session.',
-      content: { 'application/json': { schema: AuthSessionSchema } },
+      content: jsonContent(AuthSessionSchema),
     },
-    400: {
-      description: 'The body or a field is invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    409: {
-      description: 'A user with that name already exists.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    415: {
-      description: 'A body was sent without a JSON content type.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The body or a field is invalid.'),
+    409: errorResponse('A user with that name already exists.'),
+    415: errorResponse(UNSUPPORTED_MEDIA_TYPE_DESCRIPTION),
   },
 })
 
@@ -247,30 +220,18 @@ const loginRoute = createRoute({
   summary: 'Sign one user in with its name and password',
   request: {
     body: {
-      content: { 'application/json': { schema: LoginRequestSchema } },
+      content: jsonContent(LoginRequestSchema),
     },
   },
   responses: {
     200: {
       description: 'The authentication session.',
-      content: { 'application/json': { schema: AuthSessionSchema } },
+      content: jsonContent(AuthSessionSchema),
     },
-    400: {
-      description: 'The body or a field is invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    401: {
-      description: 'The name or the password is incorrect.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    415: {
-      description: 'A body was sent without a JSON content type.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    429: {
-      description: 'The name holds too many recent failures.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The body or a field is invalid.'),
+    401: errorResponse('The name or the password is incorrect.'),
+    415: errorResponse(UNSUPPORTED_MEDIA_TYPE_DESCRIPTION),
+    429: errorResponse('The name holds too many recent failures.'),
   },
 })
 
@@ -282,10 +243,7 @@ const logoutRoute = createRoute({
   request: { headers: AuthHeadersSchema },
   responses: {
     204: { description: 'The session is gone.' },
-    401: {
-      description: 'The bearer token is missing or invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    401: errorResponse('The bearer token is missing or invalid.'),
   },
 })
 
@@ -298,12 +256,9 @@ const getAuthSessionRoute = createRoute({
   responses: {
     200: {
       description: 'The user and the expiry of the session.',
-      content: { 'application/json': { schema: AuthSessionInfoSchema } },
+      content: jsonContent(AuthSessionInfoSchema),
     },
-    401: {
-      description: 'The bearer token is missing or invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    401: errorResponse('The bearer token is missing or invalid.'),
   },
 })
 
@@ -316,16 +271,10 @@ const nextPieceRoute = createRoute({
   responses: {
     200: {
       description: 'The updated session.',
-      content: { 'application/json': { schema: PentixGameSessionSchema } },
+      content: jsonContent(PentixGameSessionSchema),
     },
-    400: {
-      description: 'The id is not a UUIDv7 value.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    404: {
-      description: 'The session was not found.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The id is not a UUIDv7 value.'),
+    404: errorResponse('The session was not found.'),
   },
 })
 
@@ -336,23 +285,17 @@ const startDemoRunRoute = createRoute({
   summary: 'Start a background demo batch',
   request: {
     body: {
-      content: { 'application/json': { schema: StartDemoRunRequestSchema } },
+      content: jsonContent(StartDemoRunRequestSchema),
       required: false,
     },
   },
   responses: {
     202: {
       description: 'The queued run snapshot.',
-      content: { 'application/json': { schema: DemoRunSnapshotSchema } },
+      content: jsonContent(DemoRunSnapshotSchema),
     },
-    400: {
-      description: 'The body or game count is invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    415: {
-      description: 'A body was sent without a JSON content type.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The body or game count is invalid.'),
+    415: errorResponse(UNSUPPORTED_MEDIA_TYPE_DESCRIPTION),
   },
 })
 
@@ -365,16 +308,10 @@ const getDemoRunRoute = createRoute({
   responses: {
     200: {
       description: 'The run snapshot.',
-      content: { 'application/json': { schema: DemoRunSnapshotSchema } },
+      content: jsonContent(DemoRunSnapshotSchema),
     },
-    400: {
-      description: 'The id is not a UUIDv7 value.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    404: {
-      description: 'The run was not found or was evicted.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The id is not a UUIDv7 value.'),
+    404: errorResponse('The run was not found or was evicted.'),
   },
 })
 
@@ -388,12 +325,9 @@ const listHighScoresRoute = createRoute({
     200: {
       description:
         'The high-score table of the requested user type, or both tables in one order.',
-      content: { 'application/json': { schema: HighScoreListSchema } },
+      content: jsonContent(HighScoreListSchema),
     },
-    400: {
-      description: 'The type filter is missing or invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The type filter is missing or invalid.'),
   },
 })
 
@@ -410,16 +344,10 @@ const getHighScoreDetailRoute = createRoute({
     200: {
       description:
         'The row, its statistics, and the score statistics of its best sessions.',
-      content: { 'application/json': { schema: HighScoreDetailSchema } },
+      content: jsonContent(HighScoreDetailSchema),
     },
-    400: {
-      description: 'The session id or the session count is invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    404: {
-      description: 'The row or its stored session log was not found.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The session id or the session count is invalid.'),
+    404: errorResponse('The row or its stored session log was not found.'),
   },
 })
 
@@ -436,16 +364,10 @@ const getGameHighScoresRoute = createRoute({
     200: {
       description:
         'The best finished sessions of the game, with one row per user.',
-      content: { 'application/json': { schema: GameHighScoreListSchema } },
+      content: jsonContent(GameHighScoreListSchema),
     },
-    400: {
-      description: 'The session id or the type filter is invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    404: {
-      description: 'The session, its log, or its game was not found.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The session id or the type filter is invalid.'),
+    404: errorResponse('The session, its log, or its game was not found.'),
   },
 })
 
@@ -457,30 +379,18 @@ const importFinishedSessionRoute = createRoute({
   request: {
     headers: AuthHeadersSchema,
     body: {
-      content: { 'application/json': { schema: SessionImportRequestSchema } },
+      content: jsonContent(SessionImportRequestSchema),
     },
   },
   responses: {
     201: {
       description: 'The stored session and its derived values.',
-      content: { 'application/json': { schema: SessionImportSchema } },
+      content: jsonContent(SessionImportSchema),
     },
-    400: {
-      description: 'The body or its piece ids are outside a rule.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    401: {
-      description: 'The bearer token is missing or invalid.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    403: {
-      description: 'The token names an AI user.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    409: {
-      description: 'The replay does not end the session.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The body or its piece ids are outside a rule.'),
+    401: errorResponse('The bearer token is missing or invalid.'),
+    403: errorResponse('The token names an AI user.'),
+    409: errorResponse('The replay does not end the session.'),
   },
 })
 
@@ -492,26 +402,20 @@ const submitClientLogsRoute = createRoute({
   request: {
     headers: ClientLogHeadersSchema,
     body: {
-      content: { 'application/json': { schema: ClientLogBatchSchema } },
+      content: jsonContent(ClientLogBatchSchema),
     },
   },
   responses: {
     202: {
       description: 'The accepted batch.',
-      content: { 'application/json': { schema: ClientLogReceiptSchema } },
+      content: jsonContent(ClientLogReceiptSchema),
     },
-    400: {
-      description: 'The batch is malformed or outside a limit.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
-    415: {
-      description: 'A body was sent without a JSON content type.',
-      content: { 'application/json': { schema: ErrorResponseSchema } },
-    },
+    400: errorResponse('The batch is malformed or outside a limit.'),
+    415: errorResponse(UNSUPPORTED_MEDIA_TYPE_DESCRIPTION),
   },
 })
 
-/** Every API route, in registration order. The table below pairs them with handlers. */
+/** Every API route, in registration order. The handler table pairs them. */
 export const PENTIX_ROUTE_CONFIGS = [
   createGameRoute,
   getGameReplayRoute,
@@ -533,11 +437,37 @@ export const PENTIX_ROUTE_CONFIGS = [
   submitClientLogsRoute,
 ] as const
 
+/** One route config of the server. */
+type PentixRouteConfig = (typeof PENTIX_ROUTE_CONFIGS)[number]
+
+/** The `METHOD /path` key of one route, as the server reports it. */
+type PentixRouteKey = `${Uppercase<PentixRouteConfig['method']>} ${PentixRouteConfig['path']}`
+
+/** One registered handler, as the application receives it. */
+type PentixRouteHandler = RouteHandler<PentixRouteConfig, PentixAppEnv>
+
+/** Builds the handler of one route over the services it reads. */
+type PentixHandlerFactory = (services: PentixServices) => PentixRouteHandler
+
+/** Returns the `METHOD /path` key of one route config. */
+function routeKeyOf(route: PentixRouteConfig): PentixRouteKey {
+  return `${route.method.toUpperCase()} ${route.path}` as PentixRouteKey
+}
+
 /** The documented `METHOD /path` keys, derived from the same configs the app registers. */
 export function listPentixRouteKeys(): string[] {
-  return PENTIX_ROUTE_CONFIGS.map(
-    (route) => `${route.method.toUpperCase()} ${route.path}`,
-  )
+  return PENTIX_ROUTE_CONFIGS.map((route) => routeKeyOf(route))
+}
+
+/**
+ * Widens one typed handler to the handler-table type. The cast is the one place
+ * where a per-route handler type meets the table, and every call keeps its own
+ * route type, so a wrong status or body still fails the build.
+ */
+function asRouteHandler<R extends PentixRouteConfig>(
+  handler: RouteHandler<R, PentixAppEnv>,
+): PentixRouteHandler {
+  return handler as PentixRouteHandler
 }
 
 function readGameId(gameId: string | null | undefined): string | undefined {
@@ -554,221 +484,215 @@ function readGameId(gameId: string | null | undefined): string | undefined {
   return trimmed
 }
 
+/** One handler factory per route config. The map holds one entry per route. */
+const ROUTE_HANDLERS = new Map<PentixRouteConfig, PentixHandlerFactory>([
+  [createGameRoute, ({ lifecycle }) =>
+    asRouteHandler<typeof createGameRoute>(async (c) => {
+      const body = c.req.valid('json')
+      return writeJson(
+        c,
+        HttpStatus.created201,
+        toCompactGame(await lifecycle.createGame(body?.name ?? '')),
+      )
+    })],
+
+  [getGameReplayRoute, ({ lifecycle, highScores }) =>
+    asRouteHandler<typeof getGameReplayRoute>((c) => {
+      const { gameId } = c.req.valid('param')
+      const { bestSessionCount } = c.req.valid('query')
+      const replay = buildGameReplay(
+        lifecycle,
+        highScores,
+        gameId,
+        bestSessionCount,
+      )
+      if (replay === undefined) {
+        throw notFoundFor('PentixGame', gameId)
+      }
+
+      return writeJson(c, HttpStatus.ok200, replay)
+    })],
+
+  [createGameSessionRoute, ({ lifecycle }) =>
+    asRouteHandler<typeof createGameSessionRoute>(async (c) => {
+      const body = c.req.valid('json')
+      const userId = body.userId
+      checkUuid(userId, 'Game session userId')
+      return writeJson(
+        c,
+        HttpStatus.created201,
+        toCompactSession(
+          await lifecycle.createSession(userId, readGameId(body.gameId)),
+        ),
+      )
+    })],
+
+  [registerRoute, ({ auth }) =>
+    asRouteHandler<typeof registerRoute>(async (c) => {
+      const { name, password } = c.req.valid('json')
+      return writeJson(
+        c,
+        HttpStatus.created201,
+        await auth.register(name, password),
+      )
+    })],
+
+  [loginRoute, ({ auth }) =>
+    asRouteHandler<typeof loginRoute>(async (c) => {
+      const { name, password } = c.req.valid('json')
+      return writeJson(c, HttpStatus.ok200, await auth.login(name, password))
+    })],
+
+  [logoutRoute, ({ auth }) =>
+    asRouteHandler<typeof logoutRoute>(async (c) => {
+      await auth.logout(c.req.header('authorization'))
+
+      return c.body(null, HttpStatus.noContent204)
+    })],
+
+  [getAuthSessionRoute, ({ auth }) =>
+    asRouteHandler<typeof getAuthSessionRoute>(async (c) => {
+      return writeJson(
+        c,
+        HttpStatus.ok200,
+        await auth.readSession(c.req.header('authorization')),
+      )
+    })],
+
+  [createUserRoute, ({ lifecycle }) =>
+    asRouteHandler<typeof createUserRoute>(async (c) => {
+      const { name } = c.req.valid('json')
+      return writeJson(
+        c,
+        HttpStatus.created201,
+        await lifecycle.createUser(name),
+      )
+    })],
+
+  [listUsersRoute, ({ lifecycle }) =>
+    asRouteHandler<typeof listUsersRoute>((c) => {
+      return writeJson(c, HttpStatus.ok200, { users: lifecycle.listUsers() })
+    })],
+
+  [getUserRoute, ({ lifecycle }) =>
+    asRouteHandler<typeof getUserRoute>((c) => {
+      const { id } = c.req.valid('param')
+      const user = lifecycle.getUser(id)
+      if (user === undefined) {
+        throw notFoundFor('User', id)
+      }
+
+      return writeJson(c, HttpStatus.ok200, user)
+    })],
+
+  [nextPieceRoute, ({ lifecycle }) =>
+    asRouteHandler<typeof nextPieceRoute>(async (c) => {
+      const { id } = c.req.valid('param')
+      return writeJson(
+        c,
+        HttpStatus.ok200,
+        toCompactSession(await lifecycle.advanceSession(id)),
+      )
+    })],
+
+  [startDemoRunRoute, ({ demoRuns }) =>
+    asRouteHandler<typeof startDemoRunRoute>((c) => {
+      const body = c.req.valid('json')
+      const gameCount = body?.gameCount ?? DEFAULT_DEMO_RUN_GAME_COUNT
+      return writeJson(
+        c,
+        HttpStatus.accepted202,
+        demoRuns.startRun(gameCount),
+      )
+    })],
+
+  [getDemoRunRoute, ({ demoRuns }) =>
+    asRouteHandler<typeof getDemoRunRoute>((c) => {
+      const { id } = c.req.valid('param')
+      const run = demoRuns.getRun(id)
+      if (run === undefined) {
+        throw notFoundFor('Demo run', id)
+      }
+
+      return writeJson(c, HttpStatus.ok200, run)
+    })],
+
+  [listHighScoresRoute, ({ highScores }) =>
+    asRouteHandler<typeof listHighScoresRoute>((c) => {
+      const { type } = c.req.valid('query')
+      return writeJson(c, HttpStatus.ok200, {
+        type,
+        scores: highScores
+          .list(type)
+          .map((view) => toCompactHighScore(view)),
+      })
+    })],
+
+  [getHighScoreDetailRoute, ({ lifecycle, highScores }) =>
+    asRouteHandler<typeof getHighScoreDetailRoute>((c) => {
+      const { sessionId } = c.req.valid('param')
+      const { bestSessionCount } = c.req.valid('query')
+      const detail = buildHighScoreDetail(
+        lifecycle,
+        highScores,
+        sessionId,
+        bestSessionCount,
+      )
+      if (detail === undefined) {
+        throw notFoundFor('High score session', sessionId)
+      }
+
+      return writeJson(c, HttpStatus.ok200, detail)
+    })],
+
+  [getGameHighScoresRoute, ({ lifecycle, highScores }) =>
+    asRouteHandler<typeof getGameHighScoresRoute>((c) => {
+      const { sessionId } = c.req.valid('param')
+      const { type } = c.req.valid('query')
+      const list = buildGameHighScores(lifecycle, highScores, sessionId, type)
+      if (list === undefined) {
+        throw notFoundFor('High score session', sessionId)
+      }
+
+      return writeJson(c, HttpStatus.ok200, {
+        gameId: list.gameId,
+        type: list.type,
+        scores: list.scores.map((row) => toCompactHighScore(row)),
+      })
+    })],
+
+  [importFinishedSessionRoute, ({ auth, sessionImports }) =>
+    asRouteHandler<typeof importFinishedSessionRoute>(async (c) => {
+      const session = await auth.resolveHuman(c.req.header('authorization'))
+
+      return writeJson(
+        c,
+        HttpStatus.created201,
+        await sessionImports(c.req.valid('json'), session.user),
+      )
+    })],
+
+  [submitClientLogsRoute, ({ clientLogs }) =>
+    asRouteHandler<typeof submitClientLogsRoute>((c) => {
+      const { records } = c.req.valid('json')
+      return writeJson(c, HttpStatus.accepted202, {
+        acceptedRecordCount: clientLogs.write(records, c.get('correlationId')),
+      })
+    })],
+])
+
 /**
- * Pairs every route config with a handler that closes over the server services.
- * Handlers read validated input, so the schemas in `schemas.ts` own parsing.
+ * Pairs every route config with the handler of its key. The order comes from
+ * `PENTIX_ROUTE_CONFIGS`, so one table holds both the routes and their handlers.
  */
-export function buildPentixRoutes(
-  lifecycle: PentixGameLifecycle,
-  demoRuns: DemoRunService,
-  highScores: HighScoreService,
-  clientLogs: ClientLogService,
-  sessionImports: SessionImporter,
-  auth: AuthService,
-) {
-  const createGame: RouteHandler<typeof createGameRoute> = async (c) => {
-    const body = c.req.valid('json')
-    return writeJson(
-      c,
-      HttpStatus.created201,
-      toCompactGame(await lifecycle.createGame(body?.name ?? '')),
-    )
-  }
-
-  const getGameReplay: RouteHandler<typeof getGameReplayRoute> = (c) => {
-    const { gameId } = c.req.valid('param')
-    const { bestSessionCount } = c.req.valid('query')
-    const replay = buildGameReplay(
-      lifecycle,
-      highScores,
-      gameId,
-      bestSessionCount,
-    )
-    if (replay === undefined) {
-      throw new HttpError(
-        HttpStatus.notFound404,
-        `PentixGame ${gameId} was not found.`,
-      )
+export function buildPentixRoutes(services: PentixServices) {
+  return PENTIX_ROUTE_CONFIGS.map((route) => {
+    const factory = ROUTE_HANDLERS.get(route)
+    if (factory === undefined) {
+      throw new Error(`No handler is registered for ${routeKeyOf(route)}.`)
     }
 
-    return writeJson(c, HttpStatus.ok200, replay)
-  }
-
-  const createGameSession: RouteHandler<typeof createGameSessionRoute> = async (c) => {
-    const body = c.req.valid('json')
-    const userId = body.userId
-    checkUuid(userId, 'Game session userId')
-    return writeJson(
-      c,
-      HttpStatus.created201,
-      toCompactSession(
-        await lifecycle.createSession(userId, readGameId(body.gameId)),
-      ),
-    )
-  }
-
-  const createUser: RouteHandler<typeof createUserRoute> = async (c) => {
-    const { name } = c.req.valid('json')
-    return writeJson(c, HttpStatus.created201, await lifecycle.createUser(name))
-  }
-
-  const register: RouteHandler<typeof registerRoute> = async (c) => {
-    const { name, password } = c.req.valid('json')
-    return writeJson(c, HttpStatus.created201, await auth.register(name, password))
-  }
-
-  const login: RouteHandler<typeof loginRoute> = async (c) => {
-    const { name, password } = c.req.valid('json')
-    return writeJson(c, HttpStatus.ok200, await auth.login(name, password))
-  }
-
-  const logout: RouteHandler<typeof logoutRoute> = async (c) => {
-    await auth.logout(c.req.header('authorization'))
-
-    return c.body(null, HttpStatus.noContent204)
-  }
-
-  const getAuthSession: RouteHandler<typeof getAuthSessionRoute> = async (c) => {
-    return writeJson(
-      c,
-      HttpStatus.ok200,
-      await auth.readSession(c.req.header('authorization')),
-    )
-  }
-
-  const listUsers: RouteHandler<typeof listUsersRoute> = (c) => {
-    return writeJson(c, HttpStatus.ok200, { users: lifecycle.listUsers() })
-  }
-
-  const getUser: RouteHandler<typeof getUserRoute> = (c) => {
-    const { id } = c.req.valid('param')
-    const user = lifecycle.getUser(id)
-    if (user === undefined) {
-      throw new HttpError(HttpStatus.notFound404, `User ${id} was not found.`)
-    }
-
-    return writeJson(c, HttpStatus.ok200, user)
-  }
-
-  const nextPiece: RouteHandler<typeof nextPieceRoute> = async (c) => {
-    const { id } = c.req.valid('param')
-    return writeJson(
-      c,
-      HttpStatus.ok200,
-      toCompactSession(await lifecycle.advanceSession(id)),
-    )
-  }
-
-  const startDemoRun: RouteHandler<typeof startDemoRunRoute> = (c) => {
-    const body = c.req.valid('json')
-    const gameCount = body?.gameCount ?? DEFAULT_DEMO_RUN_GAME_COUNT
-    return writeJson(
-      c,
-      HttpStatus.accepted202,
-      demoRuns.startRun(gameCount),
-    )
-  }
-
-  const getDemoRun: RouteHandler<typeof getDemoRunRoute> = (c) => {
-    const { id } = c.req.valid('param')
-    const run = demoRuns.getRun(id)
-    if (run === undefined) {
-      throw new HttpError(
-        HttpStatus.notFound404,
-        `Demo run ${id} was not found.`,
-      )
-    }
-
-    return writeJson(c, HttpStatus.ok200, run)
-  }
-
-  const listHighScores: RouteHandler<typeof listHighScoresRoute> = (c) => {
-    const { type } = c.req.valid('query')
-    return writeJson(c, HttpStatus.ok200, {
-      type,
-      scores: highScores.list(type).map((view) => toCompactHighScore(view)),
-    })
-  }
-
-  const getHighScoreDetail: RouteHandler<
-    typeof getHighScoreDetailRoute
-  > = (c) => {
-    const { sessionId } = c.req.valid('param')
-    const { bestSessionCount } = c.req.valid('query')
-    const detail = buildHighScoreDetail(
-      lifecycle,
-      highScores,
-      sessionId,
-      bestSessionCount,
-    )
-    if (detail === undefined) {
-      throw new HttpError(
-        HttpStatus.notFound404,
-        `High score session ${sessionId} was not found.`,
-      )
-    }
-
-    return writeJson(c, HttpStatus.ok200, detail)
-  }
-
-  const getGameHighScores: RouteHandler<typeof getGameHighScoresRoute> = (c) => {
-    const { sessionId } = c.req.valid('param')
-    const { type } = c.req.valid('query')
-    const list = buildGameHighScores(lifecycle, highScores, sessionId, type)
-    if (list === undefined) {
-      throw new HttpError(
-        HttpStatus.notFound404,
-        `High score session ${sessionId} was not found.`,
-      )
-    }
-
-    return writeJson(c, HttpStatus.ok200, {
-      gameId: list.gameId,
-      type: list.type,
-      scores: list.scores.map((row) => toCompactHighScore(row)),
-    })
-  }
-
-  const submitClientLogs: RouteHandler<
-    typeof submitClientLogsRoute,
-    PentixAppEnv
-  > = (c) => {
-    const { records } = c.req.valid('json')
-    return writeJson(c, HttpStatus.accepted202, {
-      acceptedRecordCount: clientLogs.write(records, c.get('correlationId')),
-    })
-  }
-
-  const importFinishedSession: RouteHandler<
-    typeof importFinishedSessionRoute
-  > = async (c) => {
-    const session = await auth.resolveHuman(c.req.header('authorization'))
-
-    return writeJson(
-      c,
-      HttpStatus.created201,
-      await sessionImports(c.req.valid('json'), session.user),
-    )
-  }
-
-  return [
-    { route: createGameRoute, handler: createGame },
-    { route: getGameReplayRoute, handler: getGameReplay },
-    { route: createGameSessionRoute, handler: createGameSession },
-    { route: registerRoute, handler: register },
-    { route: loginRoute, handler: login },
-    { route: logoutRoute, handler: logout },
-    { route: getAuthSessionRoute, handler: getAuthSession },
-    { route: createUserRoute, handler: createUser },
-    { route: listUsersRoute, handler: listUsers },
-    { route: getUserRoute, handler: getUser },
-    { route: nextPieceRoute, handler: nextPiece },
-    { route: startDemoRunRoute, handler: startDemoRun },
-    { route: getDemoRunRoute, handler: getDemoRun },
-    { route: listHighScoresRoute, handler: listHighScores },
-    { route: getHighScoreDetailRoute, handler: getHighScoreDetail },
-    { route: getGameHighScoresRoute, handler: getGameHighScores },
-    { route: importFinishedSessionRoute, handler: importFinishedSession },
-    { route: submitClientLogsRoute, handler: submitClientLogs },
-  ] as const
+    return { route, handler: factory(services) }
+  })
 }
+

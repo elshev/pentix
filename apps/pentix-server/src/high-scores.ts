@@ -4,26 +4,23 @@
  * never replays or selects a stored session.
  */
 import {
-  createNoopLogger,
   utcDateFromInstant,
   utcDateFromMillis,
   utcInstantNow,
+  createNoopLogger,
+  USER_TYPES_BY_TABLE,
   type ILogger,
   type PentixGameSession,
   type User,
   type UserType,
-} from '../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 import type { HighScoreEntry } from './storage/entities.js'
 import { orderHighScoreEntries } from './storage/high-scores.js'
 import type { HighScoreRepository } from './storage/repositories.js'
+import { isUuidV7 } from './request.js'
 
 /** The most rows one user type keeps in its table. */
 export const HIGH_SCORE_TABLE_SIZE = 1000
-
-const HIGH_SCORE_TYPES = ['ai', 'human'] as const
-
-const UUID_V7_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 const MAX_DATE_MILLISECONDS = 8.64e15
 
@@ -64,7 +61,7 @@ export interface HighScoreRecorder {
 export function achievedAtFromSessionId(
   sessionId: string,
 ): string | undefined {
-  if (!UUID_V7_PATTERN.test(sessionId)) {
+  if (!isUuidV7(sessionId)) {
     return undefined
   }
 
@@ -101,7 +98,7 @@ function orderTables(
     rows.get(entry.type)?.set(entry.sessionId, entry)
   }
 
-  for (const type of HIGH_SCORE_TYPES) {
+  for (const type of USER_TYPES_BY_TABLE) {
     tables[type] = orderHighScoreEntries(
       [...(rows.get(type)?.values() ?? [])],
       tableLimit,
@@ -114,14 +111,14 @@ function orderTables(
   })
 }
 
-/** Reduces a stored row to the values the list endpoint returns. */
-function toView(entry: HighScoreEntry): HighScoreView {
+/** Reduces a score row to the values that every score body carries. */
+export function toHighScoreView(row: HighScoreView): HighScoreView {
   return Object.freeze({
-    sessionId: entry.sessionId,
-    name: entry.name,
-    score: entry.score,
-    achievedAt: entry.achievedAt,
-    type: entry.type,
+    sessionId: row.sessionId,
+    name: row.name,
+    score: row.score,
+    achievedAt: row.achievedAt,
+    type: row.type,
   })
 }
 
@@ -204,14 +201,14 @@ export class HighScoreService implements HighScoreRecorder {
    */
   list(type: HighScoreListType): readonly HighScoreView[] {
     if (type !== 'both') {
-      return Object.freeze(this.tables[type].map(toView))
+      return Object.freeze(this.tables[type].map(toHighScoreView))
     }
 
     return Object.freeze(
       orderHighScoreEntries(
         [...this.tables.ai, ...this.tables.human],
-        HIGH_SCORE_TABLE_SIZE * HIGH_SCORE_TYPES.length,
-      ).map(toView),
+        HIGH_SCORE_TABLE_SIZE * USER_TYPES_BY_TABLE.length,
+      ).map(toHighScoreView),
     )
   }
 
@@ -222,7 +219,7 @@ export class HighScoreService implements HighScoreRecorder {
       return undefined
     }
 
-    return Object.freeze({ ...toView(entry), type: entry.type })
+    return toHighScoreView(entry)
   }
 
   /**

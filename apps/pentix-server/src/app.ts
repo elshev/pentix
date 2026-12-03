@@ -8,10 +8,13 @@ import {
   CORRELATION_ID_HEADER,
   normalizeCorrelationId,
   type ILogger,
-} from '../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 import type { PentixAppEnv } from './app-env.js'
-import { buildPentixRoutes, listPentixRouteKeys } from './api/routes.js'
-import type { AuthService } from './auth.js'
+import {
+  buildPentixRoutes,
+  listPentixRouteKeys,
+  type PentixServices,
+} from './api/routes.js'
 import {
   API_DOCUMENT_PATH,
   API_REFERENCE_PATH,
@@ -19,13 +22,10 @@ import {
 } from './api/docs.js'
 import { writeJson } from './api/responses.js'
 import { HttpError, HttpStatus } from './http.js'
-import type { ClientLogService } from './client-logs.js'
-import type { DemoRunService } from './demo-runs.js'
-import type { HighScoreService } from './high-scores.js'
-import type { SessionImporter } from './api/routes.js'
-import type { PentixGameLifecycle } from './server.js'
 
 const MAX_JSON_BODY_BYTES = 1024 * 1024
+
+const JSON_BODY_TOO_LARGE_MESSAGE = 'Request JSON body is too large.'
 
 const NOT_FOUND_MESSAGE = `PentixServer is running. Supported endpoints are ${listPentixRouteKeys().join(', ')}. The API reference is at GET ${API_REFERENCE_PATH} and its OpenAPI document at GET ${API_DOCUMENT_PATH}.`
 
@@ -103,6 +103,13 @@ async function capJsonBody(
   c: Context,
   next: () => Promise<void>,
 ): Promise<void> {
+  const rejectOversizedBody = (): never => {
+    throw new HttpError(
+      HttpStatus.badRequest400,
+      JSON_BODY_TOO_LARGE_MESSAGE,
+    )
+  }
+
   const declaredLength = c.req.header('content-length')
   if (declaredLength !== undefined) {
     const declaredBytes = Number(declaredLength)
@@ -110,20 +117,14 @@ async function capJsonBody(
       Number.isFinite(declaredBytes) &&
       declaredBytes > MAX_JSON_BODY_BYTES
     ) {
-      throw new HttpError(
-        HttpStatus.badRequest400,
-        'Request JSON body is too large.',
-      )
+      rejectOversizedBody()
     }
   }
 
   if (c.req.raw.body !== null) {
     const rawBody = await c.req.text()
     if (Buffer.byteLength(rawBody, 'utf8') > MAX_JSON_BODY_BYTES) {
-      throw new HttpError(
-        HttpStatus.badRequest400,
-        'Request JSON body is too large.',
-      )
+      rejectOversizedBody()
     }
   }
 
@@ -131,12 +132,7 @@ async function capJsonBody(
 }
 
 export function createPentixApp(
-  lifecycle: PentixGameLifecycle,
-  demoRuns: DemoRunService,
-  highScores: HighScoreService,
-  clientLogs: ClientLogService,
-  sessionImports: SessionImporter,
-  auth: AuthService,
+  services: PentixServices,
   logger: ILogger,
 ): OpenAPIHono<PentixAppEnv> {
   const app = new OpenAPIHono<PentixAppEnv>({ defaultHook })
@@ -144,16 +140,7 @@ export function createPentixApp(
   app.use('*', correlateRequests())
   app.use('*', logRequests(logger))
   app.use('*', capJsonBody)
-  app.openapiRoutes(
-    buildPentixRoutes(
-      lifecycle,
-      demoRuns,
-      highScores,
-      clientLogs,
-      sessionImports,
-      auth,
-    ),
-  )
+  app.openapiRoutes(buildPentixRoutes(services))
   registerApiReference(app)
 
   app.notFound((c) => {

@@ -28,6 +28,19 @@ script in CI or a git hook.
 
 ## Code style
 
+### Import `pentix-core` through the `#pentix/core` subpath
+
+A file SHALL import `pentix-core` through the `#pentix/core` subpath that the
+root `package.json` declares in its `imports` field. A file SHALL NOT reach the
+package through a relative path, and SHALL NOT name `packages/pentix-core/dist`
+or `packages/pentix-core/src` in an import.
+
+One subpath holds the location, so a moved or renamed output needs no edit. A
+relative path also ties the import to the depth of the importing file, which is
+how `../../../../packages/pentix-core/dist/index.js` appeared in the first
+place. ESLint rejects such an import through `no-restricted-imports`, and the
+rule covers `apps`, `packages`, and `tests`.
+
 ### Count-valued names end with `Count`
 
 A parameter, request/response field, or option that carries a count SHALL be

@@ -94,12 +94,15 @@ import {
   PIECE_CATALOG,
   playDemoSession,
   replayPentixGameSession,
-} from '../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 
 const UNKNOWN_UUID_V7 = '018cc251-f400-7000-8000-000000000000'
 
 /** The version prefix the tests expect. Kept local so a server change fails. */
 const API_BASE_PATH = '/v1'
+
+/** The content type that every JSON answer carries. */
+const JSON_CONTENT_TYPE = 'application/json; charset=utf-8'
 
 function apiPath(path) {
   return `${API_BASE_PATH}${path}`
@@ -109,6 +112,10 @@ function apiUrl(url, path) {
   return `${url}${apiPath(path)}`
 }
 
+/**
+ * Asserts one UUIDv7 value. The pattern stays local on purpose: it states the
+ * form a second time, so a change in the server fails this check.
+ */
 function assertUuidV7(value) {
   assert.equal(typeof value, 'string')
   assert.match(
@@ -122,6 +129,82 @@ async function startTestServer() {
     host: '127.0.0.1',
     port: 0,
   })
+}
+
+/**
+ * Opens one server, runs the callback, and closes the server whatever the
+ * callback does, so a test states only its own body.
+ */
+async function withServerHandle(open, run) {
+  const handle = await open()
+
+  try {
+    await run(handle)
+  } finally {
+    await handle.close()
+  }
+}
+
+/** Opens one test server over a supplied context and closes it after the run. */
+async function withServerContext(context, run) {
+  return withServerHandle(
+    () => startPentixServer({ host: '127.0.0.1', port: 0, context }),
+    run,
+  )
+}
+
+/** Asserts one `{ message }` rejection with its status code and message. */
+async function assertRejection(response, statusCode, messagePattern) {
+  const payload = await response.json()
+
+  assert.equal(response.status, statusCode, JSON.stringify(payload))
+  assert.equal(typeof payload.message, 'string')
+  assert.ok(payload.message.length > 0)
+  if (messagePattern !== undefined) {
+    assert.match(payload.message, messagePattern)
+  }
+
+  return payload
+}
+
+/**
+ * A fake lifecycle over session records and games, for the score builders. It
+ * states the stored-session rule a second time, so the builders are checked
+ * against an independent implementation.
+ */
+function fakeLifecycle(records, games) {
+  const byId = new Map(records.map((record) => [record.session.id, record]))
+  const gameOf = (gameId) => games.find((game) => game.id === gameId)
+
+  return {
+    getReplayedSession: (sessionId) => byId.get(sessionId)?.session,
+    getSessionLog: (sessionId) => byId.get(sessionId)?.log,
+    getGame: gameOf,
+    listGameSessions: (gameId) =>
+      records
+        .filter((record) => record.session.gameId === gameId)
+        .map(({ session, log, user }) => ({
+          session,
+          log,
+          ...(user === undefined ? {} : { user }),
+        })),
+    findStoredSession(sessionId) {
+      const record = byId.get(sessionId)
+      const game =
+        record === undefined ? undefined : gameOf(record.session.gameId)
+
+      return record === undefined || game === undefined
+        ? undefined
+        : { session: record.session, log: record.log, game }
+    },
+    findFinishedSession(sessionId) {
+      const stored = this.findStoredSession(sessionId)
+
+      return stored === undefined || stored.session.status !== 'game-over'
+        ? undefined
+        : stored
+    },
+  }
 }
 
 async function post(url, path, body) {
@@ -230,19 +313,13 @@ function assertOpeningSession(session, gameId, userId) {
 }
 
 test('PentixServer starts successfully', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     assert.match(handle.url, /^http:\/\/127\.0\.0\.1:\d+$/)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /games initializes independent games', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const firstResponse = await post(handle.url, apiPath('/games'))
     const firstGame = await firstResponse.json()
     const secondResponse = await post(handle.url, apiPath('/games'), {
@@ -253,7 +330,7 @@ test('POST /games initializes independent games', async () => {
     assert.equal(firstResponse.status, 201)
     assert.equal(
       firstResponse.headers.get('content-type'),
-      'application/json; charset=utf-8',
+      JSON_CONTENT_TYPE,
     )
     assertUuidV7(firstGame.id)
     assert.equal(firstGame.name, '')
@@ -278,35 +355,25 @@ test('POST /games initializes independent games', async () => {
     assert.ok(
       secondPieceIds.every((pieceId) => secondAvailablePieceIds.includes(pieceId)),
     )
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /games validates its optional JSON body', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     for (const body of [
       '{invalid-json',
       JSON.stringify([]),
       JSON.stringify({ name: 42 }),
     ]) {
       const response = await post(handle.url, apiPath('/games'), body)
-      const payload = await response.json()
 
-      assert.equal(response.status, 400)
-      assert.equal(typeof payload.message, 'string')
+      await assertRejection(response, 400)
     }
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /games trims supplied names', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const trimmedResponse = await post(handle.url, apiPath('/games'), {
       name: '  Evening game  ',
     })
@@ -318,34 +385,25 @@ test('POST /games trims supplied names', async () => {
     assert.equal(trimmedGame.name, 'Evening game')
     assert.equal(blankResponse.status, 201)
     assert.equal(blankGame.name, '')
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /games rejects oversized JSON bodies and keeps serving', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const oversizedBody = JSON.stringify({
       name: 'x'.repeat(1024 * 1024 + 16),
     })
     const oversizedResponse = await post(handle.url, apiPath('/games'), oversizedBody)
 
-    assert.equal(oversizedResponse.status, 400)
-    assert.equal(typeof (await oversizedResponse.json()).message, 'string')
+    await assertRejection(oversizedResponse, 400)
 
     const followUpResponse = await post(handle.url, apiPath('/games'))
     assert.equal(followUpResponse.status, 201)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /game-sessions creates a session with a new game by default', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const user = await createTestUser(handle)
     const response = await post(handle.url, apiPath('/game-sessions'), {
       userId: user.id,
@@ -355,19 +413,15 @@ test('POST /game-sessions creates a session with a new game by default', async (
     assert.equal(response.status, 201)
     assert.equal(
       response.headers.get('content-type'),
-      'application/json; charset=utf-8',
+      JSON_CONTENT_TYPE,
     )
     assertOpeningSession(session, session.gameId, user.id)
     assertUuidV7(session.gameId)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /game-sessions reuses an existing game', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const user = await createTestUser(handle)
     const gameResponse = await post(handle.url, apiPath('/games'))
     const game = await gameResponse.json()
@@ -388,15 +442,11 @@ test('POST /game-sessions reuses an existing game', async () => {
       session.nextPieceKey,
       PIECE_CATALOG.find((piece) => piece.id === gamePieceIds[1]).key,
     )
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /game-sessions treats null and empty game IDs as absent', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const user = await createTestUser(handle)
     for (const body of [
       { userId: user.id, gameId: null },
@@ -409,15 +459,11 @@ test('POST /game-sessions treats null and empty game IDs as absent', async () =>
       assertOpeningSession(session, session.gameId, user.id)
       assertUuidV7(session.gameId)
     }
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /game-sessions creates distinct independent sessions', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const user = await createTestUser(handle)
     const firstResponse = await post(handle.url, apiPath('/game-sessions'), {
       userId: user.id,
@@ -432,15 +478,11 @@ test('POST /game-sessions creates distinct independent sessions', async () => {
     assert.notEqual(firstSession.gameId, secondSession.gameId)
     assert.equal(occupiedCells(firstSession).length, 0)
     assert.equal(occupiedCells(secondSession).length, 0)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /game-sessions validates body, user, and game identity', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const invalidBodies = [
       '{invalid-json',
       JSON.stringify([]),
@@ -470,15 +512,11 @@ test('POST /game-sessions validates body, user, and game identity', async () => 
       gameId: UNKNOWN_UUID_V7,
     })
     assert.equal(unknownGameResponse.status, 404)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST next-piece promotes the preview and advances retained state', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const user = await createTestUser(handle)
     const sessionResponse = await post(handle.url, apiPath('/game-sessions'), {
       userId: user.id,
@@ -519,15 +557,11 @@ test('POST next-piece promotes the preview and advances retained state', async (
     assert.equal(secondResponse.status, 200)
     assert.equal(secondAdvance.activePiece.key, firstAdvance.nextPieceKey)
     assert.equal(secondAdvance.nextPieceIndex, 3)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST next-piece rejects malformed and unknown session IDs', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const malformedResponse = await post(
       handle.url,
       apiPath('/game-sessions/not-a-uuid/next-piece'),
@@ -539,15 +573,11 @@ test('POST next-piece rejects malformed and unknown session IDs', async () => {
 
     assert.equal(malformedResponse.status, 400)
     assert.equal(unknownResponse.status, 404)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('sessions sharing one game advance independently', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const user = await createTestUser(handle)
     const game = await (await post(handle.url, apiPath('/games'))).json()
     const firstSession = await (
@@ -580,9 +610,7 @@ test('sessions sharing one game advance independently', async () => {
     assert.equal(firstAdvance.activePiece.key, firstSession.nextPieceKey)
     assert.equal(secondAdvance.activePiece.key, secondSession.nextPieceKey)
     assert.equal(firstAdvance.nextPieceKey, secondAdvance.nextPieceKey)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('server context makes identities and piece selection deterministic', async () => {
@@ -593,51 +621,46 @@ test('server context makes identities and piece selection deterministic', async 
     '018cc251-f400-7000-8000-000000000004',
     '018cc251-f400-7000-8000-000000000005',
   ]
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: {
+  await withServerContext(
+    {
       createId: () => createdIds.shift(),
       selectPieceId: () => 3,
       demoEngines: [],
     },
-  })
+    async (handle) => {
+      const user = await (await post(handle.url, apiPath('/users'), { name: 'Ada' })).json()
+      const game = await (await post(handle.url, apiPath('/games'))).json()
+      const newGameSession = await (
+        await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
+      ).json()
+      const reusedGameSession = await (
+        await post(handle.url, apiPath('/game-sessions'), {
+          userId: user.id,
+          gameId: game.id,
+        })
+      ).json()
 
-  try {
-    const user = await (await post(handle.url, apiPath('/users'), { name: 'Ada' })).json()
-    const game = await (await post(handle.url, apiPath('/games'))).json()
-    const newGameSession = await (
-      await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
-    ).json()
-    const reusedGameSession = await (
-      await post(handle.url, apiPath('/game-sessions'), {
-        userId: user.id,
-        gameId: game.id,
-      })
-    ).json()
+      assert.equal(user.id, '018cc251-f400-7000-8000-000000000001')
+      assert.equal(game.id, '018cc251-f400-7000-8000-000000000002')
+      assert.deepEqual(decodePieceIds(game.pieceIds), [3, 3])
+      assert.equal(newGameSession.id, '018cc251-f400-7000-8000-000000000004')
+      assert.equal(newGameSession.gameId, '018cc251-f400-7000-8000-000000000003')
+      assert.equal(newGameSession.userId, user.id)
+      assert.equal(reusedGameSession.id, '018cc251-f400-7000-8000-000000000005')
+      assert.equal(reusedGameSession.gameId, game.id)
+      assert.equal(reusedGameSession.userId, user.id)
+      assert.equal(reusedGameSession.activePiece.key, '3Corner')
+      assert.equal(reusedGameSession.nextPieceKey, '3Corner')
 
-    assert.equal(user.id, '018cc251-f400-7000-8000-000000000001')
-    assert.equal(game.id, '018cc251-f400-7000-8000-000000000002')
-    assert.deepEqual(decodePieceIds(game.pieceIds), [3, 3])
-    assert.equal(newGameSession.id, '018cc251-f400-7000-8000-000000000004')
-    assert.equal(newGameSession.gameId, '018cc251-f400-7000-8000-000000000003')
-    assert.equal(newGameSession.userId, user.id)
-    assert.equal(reusedGameSession.id, '018cc251-f400-7000-8000-000000000005')
-    assert.equal(reusedGameSession.gameId, game.id)
-    assert.equal(reusedGameSession.userId, user.id)
-    assert.equal(reusedGameSession.activePiece.key, '3Corner')
-    assert.equal(reusedGameSession.nextPieceKey, '3Corner')
+      const advanced = await (
+        await post(handle.url, apiPath(`/game-sessions/${reusedGameSession.id}/next-piece`))
+      ).json()
 
-    const advanced = await (
-      await post(handle.url, apiPath(`/game-sessions/${reusedGameSession.id}/next-piece`))
-    ).json()
-
-    assert.equal(advanced.activePiece.key, '3Corner')
-    assert.equal(advanced.nextPieceKey, '3Corner')
-    assert.equal(advanced.nextPieceIndex, 2)
-  } finally {
-    await handle.close()
-  }
+      assert.equal(advanced.activePiece.key, '3Corner')
+      assert.equal(advanced.nextPieceKey, '3Corner')
+      assert.equal(advanced.nextPieceIndex, 2)
+    },
+  )
 })
 
 test('games and sessions are scoped to their server instance', async () => {
@@ -661,28 +684,22 @@ test('games and sessions are scoped to their server instance', async () => {
 })
 
 test('POST /users creates and retains a user', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const response = await post(handle.url, apiPath('/users'), { name: '  Ada  ' })
     const user = await response.json()
 
     assert.equal(response.status, 201)
     assert.equal(
       response.headers.get('content-type'),
-      'application/json; charset=utf-8',
+      JSON_CONTENT_TYPE,
     )
     assertUuidV7(user.id)
     assert.equal(user.name, 'Ada')
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /users validates its name', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     for (const body of [
       '{invalid-json',
       JSON.stringify([]),
@@ -694,15 +711,11 @@ test('POST /users validates its name', async () => {
       const response = await post(handle.url, apiPath('/users'), body)
       assert.equal(response.status, 400)
     }
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /users rejects duplicate names case-insensitively', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     await createTestUser(handle, 'Ada')
     const duplicateResponse = await post(handle.url, apiPath('/users'), {
       name: '  ada  ',
@@ -716,16 +729,12 @@ test('POST /users rejects duplicate names case-insensitively', async () => {
       payload.users.filter((user) => user.type === 'human').length,
       1,
     )
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('GET /users lists retained human and AI users', async () => {
   const engineCount = demoEngineRegistry.list().length
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const seededResponse = await fetch(apiUrl(handle.url, '/users'))
     const seededPayload = await seededResponse.json()
     assert.equal(seededResponse.status, 200)
@@ -756,15 +765,11 @@ test('GET /users lists retained human and AI users', async () => {
         .sort(),
       ['Ada', 'Grace'],
     )
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('GET /users/{id} returns a user or rejects invalid ids', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const user = await createTestUser(handle, 'Ada')
 
     const foundResponse = await fetch(apiUrl(handle.url, `/users/${user.id}`))
@@ -776,9 +781,7 @@ test('GET /users/{id} returns a user or rejects invalid ids', async () => {
 
     const unknownResponse = await fetch(apiUrl(handle.url, `/users/${UNKNOWN_UUID_V7}`))
     assert.equal(unknownResponse.status, 404)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('PentixServer returns valid IPv6 URLs', async (t) => {
@@ -809,9 +812,7 @@ test('PentixServer returns valid IPv6 URLs', async (t) => {
 })
 
 test('the removed gameplay action paths answer 404', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const user = await createTestUser(handle)
     const session = await (
       await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
@@ -825,36 +826,45 @@ test('the removed gameplay action paths answer 404', async () => {
       )
       assert.equal(response.status, 404)
     }
-  } finally {
-    await handle.close()
-  }
-})
+      })
+    })
 
-async function createTempDataFile() {
-  const directory = await mkdtemp(path.join(tmpdir(), 'pentix-storage-'))
-  return {
-    directory,
-    dataFile: path.join(directory, 'pentix.db'),
-    cleanup: () => rm(directory, { recursive: true, force: true }),
-  }
-}
+    /** The temporary data directories that the sweep removes after the file runs. */
+    const tempDataDirectories = []
 
-test('in-memory storage keeps nothing across instances', async () => {
-  const storage = createInMemoryStorage()
-  const user = createUser({ id: uuidv7(), name: 'Ada' })
-  await storage.users.create(user)
+    test.after(async () => {
+      for (const directory of tempDataDirectories.splice(0)) {
+        await rm(directory, { recursive: true, force: true })
+      }
+    })
 
-  assert.deepEqual(await storage.users.load(), { users: [user] })
+    /** Creates one temporary data directory and hands over its data file path. */
+    async function createTempDataFile() {
+      const directory = await mkdtemp(path.join(tmpdir(), 'pentix-storage-'))
+      tempDataDirectories.push(directory)
 
-  const other = createInMemoryStorage()
-  try {
-    assert.deepEqual(await other.users.load(), { users: [] })
-    assert.deepEqual(await other.games.load(), { games: [] })
-    assert.deepEqual(await other.sessions.load(), { sessions: [] })
-  } finally {
-    storage.close()
-    other.close()
-  }
+      return {
+        directory,
+        dataFile: path.join(directory, 'pentix.db'),
+      }
+    }
+
+    test('in-memory storage keeps nothing across instances', async () => {
+      const storage = createInMemoryStorage()
+      const user = createUser({ id: uuidv7(), name: 'Ada' })
+      await storage.users.create(user)
+
+      assert.deepEqual(await storage.users.load(), { users: [user] })
+
+      const other = createInMemoryStorage()
+      try {
+        assert.deepEqual(await other.users.load(), { users: [] })
+        assert.deepEqual(await other.games.load(), { games: [] })
+        assert.deepEqual(await other.sessions.load(), { sessions: [] })
+      } finally {
+        storage.close()
+        other.close()
+      }
 })
 
 test('SQLite repositories round-trip users, games, and session logs', async () => {
@@ -903,7 +913,6 @@ test('SQLite repositories round-trip users, games, and session logs', async () =
     assert.deepEqual(sessions, { sessions: [log] })
   } finally {
     reopened.close()
-    await temp.cleanup()
   }
 })
 test('a new SQLite file uses WAL and normal synchronization', async () => {
@@ -927,7 +936,6 @@ test('a new SQLite file uses WAL and normal synchronization', async () => {
     }
   } finally {
     storage.close()
-    await temp.cleanup()
   }
 })
 
@@ -969,7 +977,6 @@ test('a reopen keeps the WAL settings and the saved rows', async () => {
     assert.deepEqual(await second.sessions.load(), { sessions: [log] })
   } finally {
     second.close()
-    await temp.cleanup()
   }
 })
 
@@ -1000,7 +1007,6 @@ test('an older rollback-journal file moves to WAL and keeps its rows', async () 
     ])
   } finally {
     storage.close()
-    await temp.cleanup()
   }
 })
 
@@ -1060,7 +1066,6 @@ test('a created user, game, and session survive a server restart with SQLite sto
   } finally {
     await second.close()
     reopenedStorage.close()
-    await temp.cleanup()
   }
 })
 
@@ -1081,7 +1086,6 @@ test('a missing database file starts empty', async () => {
   } finally {
     await handle.close()
     storage.close()
-    await temp.cleanup()
   }
 })
 
@@ -1096,7 +1100,6 @@ test('a corrupt database file fails startup with a clear error', async () => {
     )
     assert.equal(existsSync(temp.dataFile), true)
   } finally {
-    await temp.cleanup()
   }
 })
 
@@ -1120,7 +1123,6 @@ test('SQLite session storage rejects actions outside the alphabet', async () => 
     await assert.rejects(reopened.sessions.load(), /invalid/)
   } finally {
     reopened.close()
-    await temp.cleanup()
   }
 })
 
@@ -1201,7 +1203,6 @@ test('SQLite stores a game and a demo session in compact rows', async () => {
     })
   } finally {
     reopened.close()
-    await temp.cleanup()
   }
 })
 
@@ -1229,7 +1230,6 @@ test('a reloaded demo session replays to its live playback state', async () => {
     assert.deepEqual(replayed, played.session)
   } finally {
     reopened.close()
-    await temp.cleanup()
   }
 })
 
@@ -1267,7 +1267,6 @@ test('a human session row keeps its ticks and its entries', async () => {
     assert.deepEqual(await reopened.sessions.load(), { sessions: [log] })
   } finally {
     reopened.close()
-    await temp.cleanup()
   }
 })
 
@@ -1294,7 +1293,6 @@ test('a session row without its game answers a StorageError', async () => {
     )
   } finally {
     reopened.close()
-    await temp.cleanup()
   }
 })
 
@@ -1347,7 +1345,6 @@ test('a bad action or too many action strings answers a StorageError', async () 
     )
   } finally {
     withTooMany.close()
-    await temp.cleanup()
   }
 })
 
@@ -1462,7 +1459,6 @@ test('a version 1 file keeps its users and loses game rows', async () => {
   } finally {
     await handle.close()
     reopened.close()
-    await temp.cleanup()
   }
 })
 
@@ -1516,7 +1512,6 @@ test('a repeated open keeps version 2 rows and a new file starts empty', async (
     )
   } finally {
     emptyRaw.close()
-    await temp.cleanup()
   }
 })
 
@@ -1567,7 +1562,6 @@ test('SQLite round-trips a credential and a token row', async () => {
     assert.equal(row.id.length, 64)
   } finally {
     raw.close()
-    await temp.cleanup()
   }
 })
 
@@ -1640,7 +1634,6 @@ test('a version 2 file keeps every row and gains the authentication tables', asy
     assert.ok(check.prepare('SELECT * FROM auth_tokens').all().length === 0)
   } finally {
     check.close()
-    await temp.cleanup()
   }
 })
 
@@ -1705,7 +1698,6 @@ test('a server start deletes an expired token row', async () => {
   } finally {
     await handle.close()
     storage.close()
-    await temp.cleanup()
   }
 })
 
@@ -1777,15 +1769,12 @@ test('POST /auth/register creates a user with a credential and signs it in', asy
 })
 
 test('POST /auth/register validates its body and keeps names unique', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const short = await post(handle.url, apiPath('/auth/register'), {
       name: 'Ada',
       password: 'short',
     })
-    assert.equal(short.status, 400)
-    assert.match((await short.json()).message, /Password must hold 8 to 256/)
+    await assertRejection(short, 400, /Password must hold 8 to 256/)
 
     const missing = await post(handle.url, apiPath('/auth/register'), {
       name: 'Ada',
@@ -1819,15 +1808,11 @@ test('POST /auth/register validates its body and keeps names unique', async () =
       users.users.filter((user) => user.name.toLowerCase() === 'grace').length,
       1,
     )
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /auth/login answers a token for the right password only', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const account = await registerTestAccount(handle, 'Ada', 'correct horse')
 
     const right = await post(handle.url, apiPath('/auth/login'), {
@@ -1878,15 +1863,11 @@ test('POST /auth/login answers a token for the right password only', async () =>
       password: 'x'.repeat(257),
     })
     assert.equal(tooLong.status, 400)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a user without a credential cannot log in', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     await createTestUser(handle, 'Legacy')
     const created = await post(handle.url, apiPath('/auth/login'), {
       name: 'Legacy',
@@ -1902,15 +1883,11 @@ test('a user without a credential cannot log in', async () => {
       password: 'correct horse',
     })
     assert.equal(ai.status, 401)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('logout revokes one token and keeps the other', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const account = await registerTestAccount(handle, 'Ada')
     const second = await post(handle.url, apiPath('/auth/login'), {
       name: 'Ada',
@@ -1946,15 +1923,11 @@ test('logout revokes one token and keeps the other', async () => {
       method: 'POST',
     })
     assert.equal(missing.status, 401)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('an unusable authorization header answers 401', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const account = await registerTestAccount(handle, 'Ada')
     for (const header of [
       'Basic dXNlcjpwYXNz',
@@ -1975,9 +1948,7 @@ test('an unusable authorization header answers 401', async () => {
       headers: { authorization: `bearer ${account.token}` },
     })
     assert.equal(lower.status, 200)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a token expires after its lifetime', async () => {
@@ -2412,9 +2383,7 @@ test('finished runs are retained up to the boundary', async () => {
 
 
 test('POST /demo-runs starts a background run and reports its standings', async () => {
-  const handle = await startDemoServer()
-
-  try {
+  await withServerHandle(() => startDemoServer(), async (handle) => {
     const response = await post(handle.url, apiPath('/demo-runs'))
     assert.equal(response.status, 202)
 
@@ -2461,15 +2430,11 @@ test('POST /demo-runs starts a background run and reports its standings', async 
       assert.ok(Number.isInteger(row.pieces) && row.pieces >= 0)
       assert.ok(typeof row.playingTimeMs === 'number')
     }
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /demo-runs accepts the maximum batch', async () => {
-  const handle = await startDemoServer({ demoEngines: [] })
-
-  try {
+  await withServerHandle(() => startDemoServer({ demoEngines: [] }), async (handle) => {
     const response = await post(handle.url, apiPath('/demo-runs'), { gameCount: 256 })
     assert.equal(response.status, 202)
 
@@ -2485,30 +2450,20 @@ test('POST /demo-runs accepts the maximum batch', async () => {
       Array.from({ length: 256 }, (_, index) => index),
     )
     assert.deepEqual(done.engines, [])
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /demo-runs rejects game counts outside its bounds', async () => {
-  const handle = await startDemoServer()
-
-  try {
+  await withServerHandle(() => startDemoServer(), async (handle) => {
     for (const gameCount of [0, 257, 1.5, '3', null]) {
       const response = await post(handle.url, apiPath('/demo-runs'), { gameCount })
-      assert.equal(response.status, 400)
-      const body = await response.json()
-      assert.match(body.message, /1 to 256/)
+      await assertRejection(response, 400, /1 to 256/)
     }
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('GET /demo-runs/{id} rejects unknown and malformed ids', async () => {
-  const handle = await startDemoServer()
-
-  try {
+  await withServerHandle(() => startDemoServer(), async (handle) => {
     const unknown = await getJson(handle.url, apiPath(`/demo-runs/${UNKNOWN_UUID_V7}`))
     assert.equal(unknown.status, 404)
     assert.match(unknown.body.message, /was not found/)
@@ -2516,16 +2471,12 @@ test('GET /demo-runs/{id} rejects unknown and malformed ids', async () => {
     const malformed = await getJson(handle.url, apiPath('/demo-runs/not-a-uuid'))
     assert.equal(malformed.status, 400)
     assert.match(malformed.body.message, /UUIDv7/)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a demo run leaves every human row unchanged', async () => {
   const storage = createInMemoryStorage()
-  const handle = await startDemoServer({ storage })
-
-  try {
+  await withServerHandle(() => startDemoServer({ storage }), async (handle) => {
     const user = await createTestUser(handle)
     const game = await (await post(handle.url, apiPath('/games'), {})).json()
     const sessionResponse = await post(handle.url, apiPath('/game-sessions'), {
@@ -2560,16 +2511,12 @@ test('a demo run leaves every human row unchanged', async () => {
     )
     assert.equal(afterGames.length, beforeGames.length + 1)
     assert.equal(afterSessions.length, beforeSessions.length + 2)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a demo run stores one game and one session log per engine', async () => {
   const storage = createInMemoryStorage()
-  const handle = await startDemoServer({ storage })
-
-  try {
+  await withServerHandle(() => startDemoServer({ storage }), async (handle) => {
     const run = await (
       await post(handle.url, apiPath('/demo-runs'), { gameCount: 2 })
     ).json()
@@ -2604,9 +2551,7 @@ test('a demo run stores one game and one session log per engine', async () => {
       )
       assert.equal(log.pieces.length > 0, true)
     }
-  } finally {
-    await handle.close()
-  }
+  })
 })
 test('a rejected session write fails the run', async () => {
   const storage = createInMemoryStorage()
@@ -2619,9 +2564,7 @@ test('a rejected session write fails the run', async () => {
       },
     },
   }
-  const handle = await startDemoServer({ storage: failingStorage })
-
-  try {
+  await withServerHandle(() => startDemoServer({ storage: failingStorage }), async (handle) => {
     const run = await (
       await post(handle.url, apiPath('/demo-runs'), { gameCount: 1 })
     ).json()
@@ -2633,31 +2576,25 @@ test('a rejected session write fails the run', async () => {
       assert.equal(line.totalPoints, 0)
       assert.equal(line.playingTimePer1000PiecesMs, null)
     }
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('an in-memory demo run leaves no row after a restart', async () => {
-  const handle = await startDemoServer()
-
-  try {
+  await withServerHandle(() => startDemoServer(), async (handle) => {
     const run = await (
       await post(handle.url, apiPath('/demo-runs'), { gameCount: 1 })
     ).json()
     await waitForDemoRun(handle.url, run.id)
-  } finally {
-    await handle.close()
-  }
+      })
 
-  const restarted = createInMemoryStorage()
-  try {
-    assert.deepEqual(await restarted.users.load(), { users: [] })
-    assert.deepEqual(await restarted.games.load(), { games: [] })
-    assert.deepEqual(await restarted.sessions.load(), { sessions: [] })
-  } finally {
-    restarted.close()
-  }
+      const restarted = createInMemoryStorage()
+      try {
+        assert.deepEqual(await restarted.users.load(), { users: [] })
+        assert.deepEqual(await restarted.games.load(), { games: [] })
+        assert.deepEqual(await restarted.sessions.load(), { sessions: [] })
+      } finally {
+        restarted.close()
+      }
 })
 
 test('a restarted server rebuilds stored demo sessions', async () => {
@@ -2697,7 +2634,6 @@ test('a restarted server rebuilds stored demo sessions', async () => {
   } finally {
     await second.close()
     secondStorage.close()
-    await temp.cleanup()
   }
 })
 
@@ -2705,9 +2641,7 @@ test('a restarted server rebuilds stored demo sessions', async () => {
 
 test('the server seeds one AI user per demo engine', async () => {
   const storage = createInMemoryStorage()
-  const handle = await startDemoServer({ storage })
-
-  try {
+  await withServerHandle(() => startDemoServer({ storage }), async (handle) => {
     const users = (await storage.users.load()).users
 
     assert.deepEqual(
@@ -2730,15 +2664,11 @@ test('the server seeds one AI user per demo engine', async () => {
     assert.equal(fetched.status, 200)
     assert.equal(fetched.body.type, 'ai')
     assert.equal(fetched.body.engineId, 'alpha')
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('POST /users always creates a human user', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const response = await post(handle.url, apiPath('/users'), {
       name: 'Ada',
       type: 'ai',
@@ -2748,9 +2678,7 @@ test('POST /users always creates a human user', async () => {
     const user = await response.json()
     assert.equal(user.type, 'human')
     assert.equal('engineId' in user, false)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a restarted server reuses the seeded AI users', async () => {
@@ -2775,7 +2703,6 @@ test('a restarted server reuses the seeded AI users', async () => {
   } finally {
     await second.close()
     secondStorage.close()
-    await temp.cleanup()
   }
 })
 
@@ -2830,7 +2757,6 @@ test('an old database file gains the new columns', async () => {
     assert.deepEqual((await storage.users.load()).users, users)
   } finally {
     storage.close()
-    await temp.cleanup()
   }
 })
 
@@ -2902,9 +2828,7 @@ function resolveSchema(apiDocument, schema) {
 }
 
 test('GET /openapi.json serves the documented API', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const apiDocument = await fetchApiDocument(handle.url)
 
     assert.equal(apiDocument.openapi, '3.1.0')
@@ -2921,15 +2845,11 @@ test('GET /openapi.json serves the documented API', async () => {
         `documented path ${path} lacks /v1`,
       )
     }
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('the document matches the registered routes', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const apiDocument = await fetchApiDocument(handle.url)
     const documented = operationEntries(apiDocument).map(
       ({ method, path }) => `${method} ${path}`,
@@ -3080,15 +3000,11 @@ test('the document matches the registered routes', async () => {
       'width',
     ])
     assert.equal(sessionBody.properties.board, undefined)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('unprefixed and unknown-version paths answer the not-found fallback', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const unprefixed = await post(handle.url, '/users', { name: 'Ada' })
     const unprefixedBody = await unprefixed.json()
 
@@ -3114,21 +3030,21 @@ test('unprefixed and unknown-version paths answer the not-found fallback', async
       true,
     )
     assert.equal(usersPayload.users.length, demoEngineRegistry.list().length)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('every route config has exactly one handler', () => {
-  const lifecycle = new PentixGameLifecycle(() => UNKNOWN_UUID_V7)
-  const demoRuns = new DemoRunService(
-    () => UNKNOWN_UUID_V7,
-    demoRunOptions({ engines: [] }),
-  )
   const storage = createInMemoryStorage()
-  const highScores = new HighScoreService(storage.highScores)
+  const services = {
+    lifecycle: new PentixGameLifecycle({ createId: () => UNKNOWN_UUID_V7 }),
+    demoRuns: new DemoRunService(
+      () => UNKNOWN_UUID_V7,
+      demoRunOptions({ engines: [] }),
+    ),
+    highScores: new HighScoreService(storage.highScores),
+  }
 
-  const tableKeys = buildPentixRoutes(lifecycle, demoRuns, highScores).map(
+  const tableKeys = buildPentixRoutes(services).map(
     ({ route }) => `${route.method.toUpperCase()} ${route.path}`,
   )
 
@@ -3153,9 +3069,7 @@ test('every route key carries the /v1 prefix', () => {
 })
 
 test('the document derives its constraints from the route schemas', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const apiDocument = await fetchApiDocument(handle.url)
 
     const demoRunBody = resolveSchema(
@@ -3202,15 +3116,11 @@ test('the document derives its constraints from the route schemas', async () => 
       resolveSchema(apiDocument, entryPositions[4]).enum,
       ['human', 'ai'],
     )
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('the document documents the session import operation', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const apiDocument = await fetchApiDocument(handle.url)
     const operation = apiDocument.paths[apiPath('/session-imports')].post
 
@@ -3249,15 +3159,11 @@ test('the document documents the session import operation', async () => {
       'score',
       'sessionId',
     ])
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('GET /docs serves a self-contained Swagger UI', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const response = await fetch(`${handle.url}/docs`)
     const html = await response.text()
 
@@ -3267,28 +3173,20 @@ test('GET /docs serves a self-contained Swagger UI', async () => {
     assert.ok(html.includes('/openapi.json'))
     assert.ok(html.includes('/docs/swagger-ui-dist/swagger-ui.css'))
     assert.deepEqual(html.match(/https?:\/\/[^"'\s]+/g), null)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('documentation endpoints keep their unversioned paths', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     for (const path of ['/docs', '/openapi.json']) {
       const response = await fetch(`${handle.url}${path}`)
       assert.equal(response.status, 200, `${path} did not answer 200`)
     }
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('the Swagger UI assets are served locally', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const stylesheet = await fetch(
       `${handle.url}/docs/swagger-ui-dist/swagger-ui.css`,
     )
@@ -3305,16 +3203,12 @@ test('the Swagger UI assets are served locally', async () => {
     )
     assert.ok((await stylesheet.text()).length > 1000)
     assert.ok((await bundle.text()).length > 1000)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 
 test('live responses satisfy the documented schemas', async () => {
-  const handle = await startDemoServer()
-
-  try {
+  await withServerHandle(() => startDemoServer(), async (handle) => {
     const userResponse = await post(handle.url, apiPath('/users'), { name: 'Ada' })
     assert.equal(userResponse.status, 201)
     const user = UserSchema.parse(await userResponse.json())
@@ -3359,15 +3253,11 @@ test('live responses satisfy the documented schemas', async () => {
     const missing = await getJson(handle.url, apiPath(`/users/${UNKNOWN_UUID_V7}`))
     assert.equal(missing.status, 404)
     ErrorResponseSchema.parse(missing.body)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a body without a JSON content type is refused', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const response = await fetch(apiUrl(handle.url, '/games'), {
       method: 'POST',
       headers: { 'content-type': 'text/plain' },
@@ -3381,23 +3271,17 @@ test('a body without a JSON content type is refused', async () => {
     const afterResponse = await post(handle.url, apiPath('/games'))
     assert.equal(afterResponse.status, 201)
     assert.equal((await afterResponse.json()).name, '')
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('malformed JSON keeps its 400 answer', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const response = await post(handle.url, apiPath('/games'), '{invalid-json')
     const body = await response.json()
 
     assert.equal(response.status, 400)
     ErrorResponseSchema.parse(body)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('the shipped app settings name the data file and the backup directory', async () => {
@@ -3438,7 +3322,6 @@ test('a relative settings path resolves against the settings folder', async () =
     assert.equal(settings.dataFile, path.join(temp.directory, 'data', 'pentix.db'))
     assert.equal(settings.backupDirectory, path.join(temp.directory, 'backups'))
   } finally {
-    await temp.cleanup()
   }
 })
 
@@ -3469,7 +3352,6 @@ test('the environment overrides the settings file values', async () => {
     assert.equal(overridden.dataFile, overrideDataFile)
     assert.equal(overridden.backupDirectory, overrideBackupDirectory)
   } finally {
-    await temp.cleanup()
   }
 })
 
@@ -3518,7 +3400,6 @@ test('a broken settings file throws a named SettingsError', async () => {
       /backupDirectory/,
     )
   } finally {
-    await temp.cleanup()
   }
 })
 
@@ -3557,10 +3438,7 @@ async function readStampInZone(timeZone) {
     '../apps/pentix-server/dist/storage/backup.js',
     import.meta.url,
   ).href
-  const coreModule = new URL(
-    '../packages/pentix-core/dist/index.js',
-    import.meta.url,
-  ).href
+  const coreModule = import.meta.resolve('#pentix/core')
   const script = `
     import { formatBackupStamp } from ${JSON.stringify(backupModule)}
     import { utcDateFromInstant } from ${JSON.stringify(coreModule)}
@@ -3641,7 +3519,6 @@ test('a storage backup copies the retained rows', async () => {
       copy.close()
     }
   } finally {
-    await temp.cleanup()
   }
 })
 
@@ -3662,7 +3539,6 @@ test('a backup creates a missing backup directory', async () => {
     assert.equal(path.dirname(backupFile), backupDirectory)
     assert.ok(existsSync(backupFile))
   } finally {
-    await temp.cleanup()
   }
 })
 
@@ -3679,7 +3555,6 @@ test('a backup without a data file fails and writes nothing', async () => {
     )
     assert.equal(existsSync(backupDirectory), false)
   } finally {
-    await temp.cleanup()
   }
 })
 
@@ -3720,7 +3595,6 @@ test('a second backup in the same minute is refused', async () => {
       copy.close()
     }
   } finally {
-    await temp.cleanup()
   }
 })
 
@@ -3748,7 +3622,6 @@ test('a backup reads a live write-ahead-logging store', async () => {
     }
   } finally {
     storage.close()
-    await temp.cleanup()
   }
 })
 
@@ -3756,6 +3629,11 @@ test('a backup reads a live write-ahead-logging store', async () => {
 // --- High scores -------------------------------------------------------------
 
 const FIXED_HIGH_SCORE_DATE = '2026-11-28T10:15:00.000Z'
+
+/** Returns the fixed achievement instant as a fresh date value. */
+function fixedHighScoreDate() {
+  return new Date(FIXED_HIGH_SCORE_DATE)
+}
 
 /** One high-score row for a storage or service test. */
 function highScoreEntry(overrides = {}) {
@@ -3832,7 +3710,6 @@ test('SQLite high scores round-trip in table order', async () => {
     )
   } finally {
     reopened.close()
-    await temp.cleanup()
   }
 })
 
@@ -3871,7 +3748,6 @@ test('the SQLite store rejects a stored date outside the UTC form', async () => 
       )
     } finally {
       reopened.close()
-      await temp.cleanup()
     }
   }
 })
@@ -3969,7 +3845,6 @@ test('the high-score store keeps the table limit per type', async () => {
     )
   } finally {
     storage.close()
-    await temp.cleanup()
   }
 })
 
@@ -4027,7 +3902,6 @@ test('an old SQLite file gains the high-score table', async () => {
     assert.deepEqual(await again.highScores.load(), { entries: [] })
   } finally {
     again.close()
-    await temp.cleanup()
   }
 })
 
@@ -4103,7 +3977,7 @@ test('the high-score service loads once and answers reads from memory', async ()
   }
   const service = new HighScoreService(
     repository,
-    () => new Date(FIXED_HIGH_SCORE_DATE),
+    () => fixedHighScoreDate(),
   )
 
   try {
@@ -4327,7 +4201,7 @@ function buildFinishedImportBody() {
 }
 
 test('a finished human session enters the human high-score table', async () => {
-  const clock = new Date(FIXED_HIGH_SCORE_DATE)
+  const clock = fixedHighScoreDate()
   const storage = createInMemoryStorage()
   const handle = await startPentixServer({
     host: '127.0.0.1',
@@ -4415,9 +4289,7 @@ test('a finished human session enters the human high-score table', async () => {
 })
 
 test('an unfinished human session stays out of the high-score table', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const user = await createTestUser(handle, 'Ada')
     const session = await (
       await post(handle.url, apiPath('/game-sessions'), { userId: user.id })
@@ -4429,15 +4301,11 @@ test('an unfinished human session stays out of the high-score table', async () =
     )
     assert.equal(status, 200)
     assert.deepEqual(body, { type: 'human', scores: [] })
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('GET /v1/high-scores rejects a missing or bad type filter', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     for (const requestPath of [
       '/high-scores',
       '/high-scores?type=bot',
@@ -4461,9 +4329,7 @@ test('GET /v1/high-scores rejects a missing or bad type filter', async () => {
       assert.equal(response.status, 200)
       assert.deepEqual(await response.json(), { type, scores: [] })
     }
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a both read ranks the two tables in one list', async () => {
@@ -4677,8 +4543,7 @@ test('an import refuses a bad body', async () => {
       { ...body, pieces: ['LTX'] },
       account.token,
     )
-    assert.equal(badAction.status, 400)
-    assert.match((await badAction.json()).message, /Piece actions/)
+    await assertRejection(badAction, 400, /Piece actions/)
 
     const extraKey = await postAs(
       handle.url,
@@ -4710,8 +4575,7 @@ test('an import refuses a bad body', async () => {
       { ...body, pieceIds: body.pieceIds.slice(0, body.pieces.length) },
       account.token,
     )
-    assert.equal(shortIds.status, 400)
-    assert.match((await shortIds.json()).message, /one id more/)
+    await assertRejection(shortIds, 400, /one id more/)
 
     const noToken = await post(handle.url, apiPath('/session-imports'), body)
     assert.equal(noToken.status, 401)
@@ -4986,7 +4850,7 @@ test('a demo run writes one AI high-score row per engine session', async () => {
   const storage = createInMemoryStorage()
   const highScores = new HighScoreService(
     storage.highScores,
-    () => new Date(FIXED_HIGH_SCORE_DATE),
+    () => fixedHighScoreDate(),
   )
   const engines = [
     stubDemoEngine('alpha', () => 'H'),
@@ -5060,58 +4924,53 @@ test('a high-score failure fails a demo run', async () => {
 })
 
 test('the AI high-score table lists finished demo sessions', async () => {
-  const clock = new Date(FIXED_HIGH_SCORE_DATE)
+  const clock = fixedHighScoreDate()
   const engines = [
     stubDemoEngine('alpha', () => 'H'),
     stubDemoEngine('beta', () => 'H'),
   ]
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: {
+  await withServerContext(
+    {
       demoEngines: engines,
       selectPieceId: () => 0,
       highScoreClock: () => clock,
     },
-  })
+    async (handle) => {
+      const response = await post(handle.url, apiPath('/demo-runs'), {
+        gameCount: 1,
+      })
+      assert.equal(response.status, 202)
+      const run = await response.json()
+      await waitForDemoRun(handle.url, run.id)
 
-  try {
-    const response = await post(handle.url, apiPath('/demo-runs'), {
-      gameCount: 1,
-    })
-    assert.equal(response.status, 202)
-    const run = await response.json()
-    await waitForDemoRun(handle.url, run.id)
+      const { status, body } = await getJson(
+        handle.url,
+        apiPath('/high-scores?type=ai'),
+      )
+      assert.equal(status, 200)
 
-    const { status, body } = await getJson(
-      handle.url,
-      apiPath('/high-scores?type=ai'),
-    )
-    assert.equal(status, 200)
+      const rawResponse = await fetch(apiUrl(handle.url, '/high-scores?type=ai'))
+      assert.match(
+        rawResponse.headers.get('content-type') ?? '',
+        /application\/json/,
+      )
 
-    const rawResponse = await fetch(apiUrl(handle.url, '/high-scores?type=ai'))
-    assert.match(
-      rawResponse.headers.get('content-type') ?? '',
-      /application\/json/,
-    )
-
-    const parsed = HighScoreListSchema.parse(body)
-    assert.equal(parsed.type, 'ai')
-    assert.equal(parsed.scores.length, 2)
-    for (const entry of parsed.scores) {
-      assert.equal(entry.length, 5)
-      assertUuidV7(entry[0])
-      assert.equal(typeof entry[2], 'number')
-      assert.equal(decodeTimestamp(entry[3]), Date.parse(clock.toISOString()))
-      assert.equal(entry[4], 'ai')
-    }
-    assert.deepEqual(
-      parsed.scores.map((entry) => entry[1]).sort(),
-      ['Engine alpha', 'Engine beta'],
-    )
-  } finally {
-    await handle.close()
-  }
+      const parsed = HighScoreListSchema.parse(body)
+      assert.equal(parsed.type, 'ai')
+      assert.equal(parsed.scores.length, 2)
+      for (const entry of parsed.scores) {
+        assert.equal(entry.length, 5)
+        assertUuidV7(entry[0])
+        assert.equal(typeof entry[2], 'number')
+        assert.equal(decodeTimestamp(entry[3]), Date.parse(clock.toISOString()))
+        assert.equal(entry[4], 'ai')
+      }
+      assert.deepEqual(
+        parsed.scores.map((entry) => entry[1]).sort(),
+        ['Engine alpha', 'Engine beta'],
+      )
+    },
+  )
 })
 
 
@@ -5185,7 +5044,7 @@ test('a compact high-score entry saves 48 characters of a row', () => {
 })
 
 test('GET /v1/high-scores/{sessionId} expands a row into its statistics', async () => {
-  const clock = new Date(FIXED_HIGH_SCORE_DATE)
+  const clock = fixedHighScoreDate()
   const storage = createInMemoryStorage()
   const handle = await startDemoServer({
     storage,
@@ -5251,7 +5110,7 @@ test('GET /v1/high-scores/{sessionId} expands a row into its statistics', async 
 })
 
 test('GET /v1/games/{gameId}/replays returns the game and its session logs', async () => {
-  const clock = new Date(FIXED_HIGH_SCORE_DATE)
+  const clock = fixedHighScoreDate()
   const storage = createInMemoryStorage()
   const handle = await startDemoServer({
     storage,
@@ -5400,7 +5259,7 @@ test('the detail returns at most the requested best-session count', async () => 
         stubDemoEngine(engineId, () => 'H'),
       ),
       selectPieceId: () => 0,
-      highScoreClock: () => new Date(FIXED_HIGH_SCORE_DATE),
+      highScoreClock: () => fixedHighScoreDate(),
     },
   })
 
@@ -5529,16 +5388,7 @@ test('the detail ranks best sessions by score, date, then session id', async () 
 
   const highScores = new HighScoreService(storage.highScores)
   await highScores.load()
-  const lifecycle = {
-    getReplayedSession: (sessionId) => payload.get(sessionId)?.session,
-    getSessionLog: (sessionId) => payload.get(sessionId)?.log,
-    getGame: (gameId) =>
-      gameId === gameA.id ? gameA : gameId === gameB.id ? gameB : undefined,
-    listGameSessions: (gameId) =>
-      [...payload.values()]
-        .filter((record) => record.session.gameId === gameId)
-        .map(({ session, log, user }) => ({ session, log, user })),
-  }
+  const lifecycle = fakeLifecycle([...payload.values()], [gameA, gameB])
 
   try {
     const detail = buildHighScoreDetail(
@@ -5642,9 +5492,7 @@ test('the detail ranks best sessions by score, date, then session id', async () 
 
 
 test('the high-score detail rejects a bad id or count', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const badId = await getJson(
       handle.url,
       apiPath('/high-scores/not-a-uuid'),
@@ -5673,14 +5521,10 @@ test('the high-score detail rejects a bad id or count', async () => {
     assert.deepEqual(missing.body, {
       message: `High score session ${UNKNOWN_UUID_V7} was not found.`,
     })
-  } finally {
-    await handle.close()
-  }
+  })
 })
 test('the game replay rejects a bad id or count', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const badId = await getJson(
       handle.url,
       apiPath('/games/not-a-uuid/replays'),
@@ -5709,177 +5553,157 @@ test('the game replay rejects a bad id or count', async () => {
     assert.deepEqual(missing.body, {
       message: `PentixGame ${UNKNOWN_UUID_V7} was not found.`,
     })
-  } finally {
-    await handle.close()
-  }
-})
+      })
+    })
 
 
 
-/** A fake lifecycle over finished-session records, for the game read tests. */
-function fakeGameLifecycle(records, games) {
-  const byId = new Map(records.map((record) => [record.session.id, record]))
-  return {
-    getReplayedSession: (sessionId) => byId.get(sessionId)?.session,
-    getSessionLog: (sessionId) => byId.get(sessionId)?.log,
-    getGame: (gameId) => games.find((game) => game.id === gameId),
-    listGameSessions: (gameId) =>
-      records
-        .filter((record) => record.session.gameId === gameId)
-        .map(({ session, log, user }) => ({
-          session,
-          log,
-          ...(user === undefined ? {} : { user }),
-        })),
-  }
-}
+    /** Stores the high-score row that dates one finished-session record. */
+    async function submitFinishedRecord(storage, record) {
+      await storage.highScores.submit(
+        {
+          sessionId: record.session.id,
+          userId: record.session.userId,
+          name: record.user?.name ?? record.session.userId,
+          type: record.user?.type ?? 'human',
+          score: record.session.statistics.score,
+          achievedAt: record.achievedAt,
+        },
+        HIGH_SCORE_TABLE_SIZE,
+      )
+    }
 
-/** Stores the high-score row that dates one finished-session record. */
-async function submitFinishedRecord(storage, record) {
-  await storage.highScores.submit(
-    {
-      sessionId: record.session.id,
-      userId: record.session.userId,
-      name: record.user?.name ?? record.session.userId,
-      type: record.user?.type ?? 'human',
-      score: record.session.statistics.score,
-      achievedAt: record.achievedAt,
-    },
-    HIGH_SCORE_TABLE_SIZE,
-  )
-}
+    /** One finished-session record for the game read tests. */
+    function finishedRecord(game, user, score, achievedAt, sessionId = uuidv7()) {
+      const userId = user?.id ?? uuidv7()
+      return {
+        session: {
+          id: sessionId,
+          userId,
+          gameId: game.id,
+          status: 'game-over',
+          statistics: {
+            score,
+            level: 1,
+            clearedLines: 0,
+            blocks: 0,
+            actions: { moves: 0, rotates: 0, drops: 0 },
+          },
+        },
+        log: {
+          sessionId,
+          userId,
+          gameId: game.id,
+          pieces: [{ pieceId: 3, actions: 'H' }],
+        },
+        ...(user === undefined ? {} : { user }),
+        achievedAt,
+      }
+    }
 
-/** One finished-session record for the game read tests. */
-function finishedRecord(game, user, score, achievedAt, sessionId = uuidv7()) {
-  const userId = user?.id ?? uuidv7()
-  return {
-    session: {
-      id: sessionId,
-      userId,
-      gameId: game.id,
-      status: 'game-over',
-      statistics: {
-        score,
-        level: 1,
-        clearedLines: 0,
-        blocks: 0,
-        actions: { moves: 0, rotates: 0, drops: 0 },
-      },
-    },
-    log: {
-      sessionId,
-      userId,
-      gameId: game.id,
-      pieces: [{ pieceId: 3, actions: 'H' }],
-    },
-    ...(user === undefined ? {} : { user }),
-    achievedAt,
-  }
-}
+    test('the game read ranks one game and keeps one row per user', async () => {
+      const gameA = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
+      const gameB = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
+      const alpha = createUser({
+        id: uuidv7(),
+        name: 'Alpha',
+        type: 'ai',
+        engineId: 'alpha',
+      })
+      const beta = createUser({
+        id: uuidv7(),
+        name: 'Beta',
+        type: 'ai',
+        engineId: 'beta',
+      })
+      const ada = createUser({ id: uuidv7(), name: 'Ada' })
 
-test('the game read ranks one game and keeps one row per user', async () => {
-  const gameA = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
-  const gameB = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
-  const alpha = createUser({
-    id: uuidv7(),
-    name: 'Alpha',
-    type: 'ai',
-    engineId: 'alpha',
-  })
-  const beta = createUser({
-    id: uuidv7(),
-    name: 'Beta',
-    type: 'ai',
-    engineId: 'beta',
-  })
-  const ada = createUser({ id: uuidv7(), name: 'Ada' })
+      const best = finishedRecord(gameA, beta, 1200, '2026-11-28T12:00:00.000Z')
+      const duplicate = finishedRecord(
+        gameA,
+        beta,
+        900,
+        '2026-11-28T13:00:00.000Z',
+      )
+      const records = [
+        best,
+        duplicate,
+        finishedRecord(gameA, alpha, 1100, '2026-11-28T11:00:00.000Z'),
+        finishedRecord(gameA, ada, 700, '2026-11-28T10:00:00.000Z'),
+        finishedRecord(gameA, undefined, 100, '2026-11-28T09:00:00.000Z'),
+        finishedRecord(gameB, alpha, 5000, '2026-11-28T08:00:00.000Z'),
+      ]
+      const storage = createInMemoryStorage()
+      for (const record of records) {
+        await submitFinishedRecord(storage, record)
+      }
 
-  const best = finishedRecord(gameA, beta, 1200, '2026-11-28T12:00:00.000Z')
-  const duplicate = finishedRecord(
-    gameA,
-    beta,
-    900,
-    '2026-11-28T13:00:00.000Z',
-  )
-  const records = [
-    best,
-    duplicate,
-    finishedRecord(gameA, alpha, 1100, '2026-11-28T11:00:00.000Z'),
-    finishedRecord(gameA, ada, 700, '2026-11-28T10:00:00.000Z'),
-    finishedRecord(gameA, undefined, 100, '2026-11-28T09:00:00.000Z'),
-    finishedRecord(gameB, alpha, 5000, '2026-11-28T08:00:00.000Z'),
-  ]
-  const storage = createInMemoryStorage()
-  for (const record of records) {
-    await submitFinishedRecord(storage, record)
-  }
+      const highScores = new HighScoreService(storage.highScores)
+      await highScores.load()
+      const lifecycle = fakeLifecycle(records, [gameA, gameB])
 
-  const highScores = new HighScoreService(storage.highScores)
-  await highScores.load()
-  const lifecycle = fakeGameLifecycle(records, [gameA, gameB])
+      try {
+        const both = buildGameHighScores(
+          lifecycle,
+          highScores,
+          best.session.id,
+          'both',
+        )
+        assert.equal(both.gameId, gameA.id)
+        assert.equal(both.type, 'both')
+        assert.deepEqual(
+          both.scores.map((row) => [row.score, row.type]),
+          [
+            [1200, 'ai'],
+            [1100, 'ai'],
+            [700, 'human'],
+            [100, 'human'],
+          ],
+        )
+        assert.equal(new Set(both.scores.map((row) => row.sessionId)).size, 4)
+        const gone = both.scores.at(-1)
+        assert.equal(gone.name, records[4].session.userId)
 
-  try {
-    const both = buildGameHighScores(
-      lifecycle,
-      highScores,
-      best.session.id,
-      'both',
-    )
-    assert.equal(both.gameId, gameA.id)
-    assert.equal(both.type, 'both')
-    assert.deepEqual(
-      both.scores.map((row) => [row.score, row.type]),
-      [
-        [1200, 'ai'],
-        [1100, 'ai'],
-        [700, 'human'],
-        [100, 'human'],
-      ],
-    )
-    assert.equal(new Set(both.scores.map((row) => row.sessionId)).size, 4)
-    const gone = both.scores.at(-1)
-    assert.equal(gone.name, records[4].session.userId)
+        const human = buildGameHighScores(
+          lifecycle,
+          highScores,
+          duplicate.session.id,
+          'human',
+        )
+        assert.deepEqual(
+          human.scores.map((row) => row.score),
+          [700, 100],
+        )
 
-    const human = buildGameHighScores(
-      lifecycle,
-      highScores,
-      duplicate.session.id,
-      'human',
-    )
-    assert.deepEqual(
-      human.scores.map((row) => row.score),
-      [700, 100],
-    )
+        const ai = buildGameHighScores(
+          lifecycle,
+          highScores,
+          best.session.id,
+          'ai',
+        )
+        assert.deepEqual(
+          ai.scores.map((row) => row.score),
+          [1200, 1100],
+        )
 
-    const ai = buildGameHighScores(
-      lifecycle,
-      highScores,
-      best.session.id,
-      'ai',
-    )
-    assert.deepEqual(
-      ai.scores.map((row) => row.score),
-      [1200, 1100],
-    )
+        const otherGame = buildGameHighScores(
+          lifecycle,
+          highScores,
+          records[5].session.id,
+          'both',
+        )
+        assert.deepEqual(
+          otherGame.scores.map((row) => row.score),
+          [5000],
+        )
 
-    const otherGame = buildGameHighScores(
-      lifecycle,
-      highScores,
-      records[5].session.id,
-      'both',
-    )
-    assert.deepEqual(
-      otherGame.scores.map((row) => row.score),
-      [5000],
-    )
-
-    assert.equal(
-      buildGameHighScores(lifecycle, highScores, uuidv7(), 'both'),
-      undefined,
-    )
-  } finally {
-    storage.close()
-  }
+        assert.equal(
+          buildGameHighScores(lifecycle, highScores, uuidv7(), 'both'),
+          undefined,
+        )
+      } finally {
+        storage.close()
+      }
 })
 
 test('the game read caps at twenty rows after the dedupe', async () => {
@@ -5912,7 +5736,7 @@ test('the game read caps at twenty rows after the dedupe', async () => {
   }
   const highScores = new HighScoreService(storage.highScores)
   await highScores.load()
-  const lifecycle = fakeGameLifecycle(records, [game])
+  const lifecycle = fakeLifecycle(records, [game])
 
   try {
     const list = buildGameHighScores(
@@ -5942,7 +5766,7 @@ test('the game read keeps the earlier row of a tie', async () => {
   await submitFinishedRecord(storage, earlier)
   const highScores = new HighScoreService(storage.highScores)
   await highScores.load()
-  const lifecycle = fakeGameLifecycle([later, earlier], [game])
+  const lifecycle = fakeLifecycle([later, earlier], [game])
 
   try {
     const list = buildGameHighScores(
@@ -5967,7 +5791,7 @@ test('the game read dates a session without a row by its UUIDv7 id', async () =>
   const storage = createInMemoryStorage()
   const highScores = new HighScoreService(storage.highScores)
   await highScores.load()
-  const lifecycle = fakeGameLifecycle([record], [game])
+  const lifecycle = fakeLifecycle([record], [game])
 
   try {
     const list = buildGameHighScores(
@@ -5988,9 +5812,7 @@ test('the game read dates a session without a row by its UUIDv7 id', async () =>
 })
 
 test('GET /v1/high-scores/{sessionId}/game answers the game list', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const account = await registerTestAccount(handle, 'Ada')
     const imported = SessionImportSchema.parse(
       await (
@@ -6054,15 +5876,11 @@ test('GET /v1/high-scores/{sessionId}/game answers the game list', async () => {
       apiPath(`/high-scores/${active.id}/game?type=human`),
     )
     assert.equal(activeRead.status, 404)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a stored game with no finished session answers an empty replay', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const created = await post(handle.url, apiPath('/games'))
     assert.equal(created.status, 201)
     const game = PentixGameSchema.parse(await created.json())
@@ -6075,9 +5893,7 @@ test('a stored game with no finished session answers an empty replay', async () 
     const replay = GameReplaySchema.parse(body)
     assert.equal(replay.game.id, game.id)
     assert.deepEqual(replay.bestSessions, [])
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a high-score row without a stored log answers 404', async () => {
@@ -6133,7 +5949,6 @@ test('SQLite keeps 1000 human rows after 1500 submissions and a reopen', async (
     assert.equal(entries.at(-1).score, 500)
   } finally {
     reopened.close()
-    await temp.cleanup()
   }
 })
 
@@ -6193,7 +6008,6 @@ test('a server start backfills an empty table from stored sessions', async () =>
   } finally {
     await handle.close()
     reopened.close()
-    await temp.cleanup()
   }
 })
 
@@ -6227,7 +6041,6 @@ test('SQLite high-score storage rejects a row with a bad type', async () => {
     )
   } finally {
     reopened.close()
-    await temp.cleanup()
   }
 })
 
@@ -6287,7 +6100,6 @@ test('a settings file without a log directory uses the default', async () => {
       path.resolve(temp.directory, DEFAULT_LOG_DIRECTORY),
     )
   } finally {
-    await temp.cleanup()
   }
 })
 
@@ -6315,7 +6127,6 @@ test('the environment moves the log directory', async () => {
       path.resolve(temp.directory, 'pentix.db'),
     )
   } finally {
-    await temp.cleanup()
   }
 })
 
@@ -6338,7 +6149,6 @@ test('an empty log directory fails the settings load', async () => {
         error instanceof SettingsError && /logDirectory/.test(error.message),
     )
   } finally {
-    await temp.cleanup()
   }
 })
 
@@ -6381,7 +6191,6 @@ test('one record writes one JSON line to a stamped file', async () => {
     )
   } finally {
     logger.close()
-    await temp.cleanup()
   }
 })
 
@@ -6405,7 +6214,6 @@ test('an error keeps its type, message, and stack', async () => {
     assert.ok(line.err.stack.length > 0)
   } finally {
     logger.close()
-    await temp.cleanup()
   }
 })
 
@@ -6429,7 +6237,6 @@ test('the level filters a record below it', async () => {
     assert.equal(lines[0].message, 'info line')
   } finally {
     logger.close()
-    await temp.cleanup()
   }
 })
 
@@ -6460,7 +6267,6 @@ test('a second logger in the same second opens a second file', async () => {
   } finally {
     first.close()
     second.close()
-    await temp.cleanup()
   }
 })
 
@@ -6495,7 +6301,6 @@ test('a full file starts a new stamped file', async () => {
     assert.equal(lineCount, 5)
   } finally {
     logger.close()
-    await temp.cleanup()
   }
 })
 
@@ -6526,7 +6331,6 @@ test('the count cap deletes the oldest server file', async () => {
     )
   } finally {
     logger.close()
-    await temp.cleanup()
   }
 })
 
@@ -6547,7 +6351,6 @@ test('the logger creates a missing log folder', async () => {
     assert.deepEqual(names, ['20261130-100000-server.log'])
   } finally {
     logger.close()
-    await temp.cleanup()
   }
 })
 
@@ -6587,149 +6390,118 @@ test('the startup banner drops a trailing slash of the listening URL', () => {
 
 test('a valid client log batch answers 202 and reaches the sink', async () => {
   const clientLogger = createMemoryLogger()
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { clientLogger },
-  })
+  await withServerContext(
+    { clientLogger },
+    async (handle) => {
+      const response = await post(handle.url, apiPath('/client-logs'), {
+        records: [
+          {
+            time: '2026-11-30T10:00:00.000Z',
+            level: 'info',
+            message: 'Game started',
+            context: { level: 9 },
+          },
+        ],
+      })
+      const body = await response.json()
 
-  try {
-    const response = await post(handle.url, apiPath('/client-logs'), {
-      records: [
-        {
-          time: '2026-11-30T10:00:00.000Z',
-          level: 'info',
-          message: 'Game started',
-          context: { level: 9 },
-        },
-      ],
-    })
-    const body = await response.json()
+      assert.equal(response.status, 202)
+      assert.deepEqual(body, { acceptedRecordCount: 1 })
 
-    assert.equal(response.status, 202)
-    assert.deepEqual(body, { acceptedRecordCount: 1 })
-
-    const [record] = clientLogger.records
-    assert.equal(record.level, 'info')
-    assert.equal(record.message, 'Game started')
-    assert.equal(record.context.source, 'client')
-    assert.equal(record.context.clientTime, '2026-11-30T10:00:00.000Z')
-    assert.equal(record.context.level, 9)
-  } finally {
-    await handle.close()
-  }
+      const [record] = clientLogger.records
+      assert.equal(record.level, 'info')
+      assert.equal(record.message, 'Game started')
+      assert.equal(record.context.source, 'client')
+      assert.equal(record.context.clientTime, '2026-11-30T10:00:00.000Z')
+      assert.equal(record.context.level, 9)
+    },
+  )
 })
 
 test('a batch over the record cap answers 400 and writes nothing', async () => {
   const clientLogger = createMemoryLogger()
-  const handle = await startPentixServer({
+  await withServerHandle(() => startPentixServer({
     host: '127.0.0.1',
     port: 0,
     context: { clientLogger },
+  }), async (handle) => {
+    const records = Array.from({ length: 101 }, (_, index) => ({
+      time: '2026-11-30T10:00:00.000Z',
+      level: 'info',
+      message: `line ${index}`,
+    }))
+      const response = await post(handle.url, apiPath('/client-logs'), { records })
+
+      await assertRejection(response, 400)
+      assert.equal(clientLogger.records.length, 0)
   })
-
-  const records = Array.from({ length: 101 }, (_, index) => ({
-    time: '2026-11-30T10:00:00.000Z',
-    level: 'info',
-    message: `line ${index}`,
-  }))
-
-  try {
-    const response = await post(handle.url, apiPath('/client-logs'), { records })
-    const body = await response.json()
-
-    assert.equal(response.status, 400)
-    assert.equal(typeof body.message, 'string')
-    assert.equal(clientLogger.records.length, 0)
-  } finally {
-    await handle.close()
-  }
 })
 
 test('an unknown client log level answers 400', async () => {
   const clientLogger = createMemoryLogger()
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { clientLogger },
-  })
+  await withServerContext(
+    { clientLogger },
+    async (handle) => {
+      const response = await post(handle.url, apiPath('/client-logs'), {
+        records: [
+          {
+            time: '2026-11-30T10:00:00.000Z',
+            level: 'trace',
+            message: 'line',
+          },
+        ],
+      })
+      const body = await response.json()
 
-  try {
-    const response = await post(handle.url, apiPath('/client-logs'), {
-      records: [
-        {
-          time: '2026-11-30T10:00:00.000Z',
-          level: 'trace',
-          message: 'line',
-        },
-      ],
-    })
-    const body = await response.json()
-
-    assert.equal(response.status, 400)
-    assert.match(body.message, /Log level/)
-    assert.equal(clientLogger.records.length, 0)
-  } finally {
-    await handle.close()
-  }
+      assert.equal(response.status, 400)
+      assert.match(body.message, /Log level/)
+      assert.equal(clientLogger.records.length, 0)
+    },
+  )
 })
 
 test('a server without a client sink stays silent', async () => {
-  const handle = await startPentixServer({
+  await withServerHandle(() => startPentixServer({
     host: '127.0.0.1',
     port: 0,
+  }), async (handle) => {
+      const response = await post(handle.url, apiPath('/client-logs'), {
+        records: [
+          {
+            time: '2026-11-30T10:00:00.000Z',
+            level: 'info',
+            message: 'line',
+          },
+        ],
+      })
+
+      assert.equal(response.status, 202)
   })
-
-  try {
-    const response = await post(handle.url, apiPath('/client-logs'), {
-      records: [
-        {
-          time: '2026-11-30T10:00:00.000Z',
-          level: 'info',
-          message: 'line',
-        },
-      ],
-    })
-
-    assert.equal(response.status, 202)
-  } finally {
-    await handle.close()
-  }
 })
 
 test('the server echoes a valid correlation id', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const response = await fetch(`${handle.url}${apiPath('/users')}`, {
       headers: { 'x-correlation-id': 'run-42' },
     })
 
     assert.equal(response.status, 200)
     assert.equal(response.headers.get('x-correlation-id'), 'run-42')
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a request without the header receives one correlation id', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const response = await fetch(`${handle.url}${apiPath('/users')}`)
     const correlationId = response.headers.get('x-correlation-id')
 
     assert.equal(response.status, 200)
     assert.match(correlationId ?? '', /^[A-Za-z0-9._-]{1,64}$/u)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a malformed correlation id is replaced and fails no request', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const response = await fetch(`${handle.url}${apiPath('/users')}`, {
       headers: { 'x-correlation-id': 'bad value!' },
     })
@@ -6740,53 +6512,41 @@ test('a malformed correlation id is replaced and fails no request', async () => 
       response.headers.get('x-correlation-id') ?? '',
       /^[A-Za-z0-9._-]{1,64}$/u,
     )
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a request record carries the echoed correlation id', async () => {
   const logger = createMemoryLogger()
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { logger },
-  })
+  await withServerContext(
+    { logger },
+    async (handle) => {
+      await fetch(`${handle.url}${apiPath('/users')}`, {
+        headers: { 'x-correlation-id': 'run-42' },
+      })
 
-  try {
-    await fetch(`${handle.url}${apiPath('/users')}`, {
-      headers: { 'x-correlation-id': 'run-42' },
-    })
-
-    const record = loggedRecords(logger, 'HTTP request').at(-1)
-    assert.equal(record.context.correlationId, 'run-42')
-  } finally {
-    await handle.close()
-  }
+      const record = loggedRecords(logger, 'HTTP request').at(-1)
+      assert.equal(record.context.correlationId, 'run-42')
+    },
+  )
 })
 
 test('a not-found answer carries the request correlation id', async () => {
   const logger = createMemoryLogger()
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { logger },
-  })
+  await withServerContext(
+    { logger },
+    async (handle) => {
+      const response = await fetch(`${handle.url}${apiPath('/missing')}`, {
+        headers: { 'x-correlation-id': 'run-42' },
+      })
 
-  try {
-    const response = await fetch(`${handle.url}${apiPath('/missing')}`, {
-      headers: { 'x-correlation-id': 'run-42' },
-    })
+      assert.equal(response.status, 404)
+      assert.equal(response.headers.get('x-correlation-id'), 'run-42')
 
-    assert.equal(response.status, 404)
-    assert.equal(response.headers.get('x-correlation-id'), 'run-42')
-
-    const record = loggedRecords(logger, 'HTTP request').at(-1)
-    assert.equal(record.level, 'warn')
-    assert.equal(record.context.correlationId, 'run-42')
-  } finally {
-    await handle.close()
-  }
+      const record = loggedRecords(logger, 'HTTP request').at(-1)
+      assert.equal(record.level, 'warn')
+      assert.equal(record.context.correlationId, 'run-42')
+    },
+  )
 })
 
 test('an unhandled error keeps the header and the record id', async () => {
@@ -6801,72 +6561,60 @@ test('an unhandled error keeps the header and the record id', async () => {
       },
     },
   }
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { storage: failingStorage, logger, demoEngines: [] },
-  })
+  await withServerContext(
+    { storage: failingStorage, logger, demoEngines: [] },
+    async (handle) => {
+      const response = await fetch(`${handle.url}${apiPath('/users')}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-correlation-id': 'run-42',
+        },
+        body: JSON.stringify({ name: 'Ada' }),
+      })
 
-  try {
-    const response = await fetch(`${handle.url}${apiPath('/users')}`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-correlation-id': 'run-42',
-      },
-      body: JSON.stringify({ name: 'Ada' }),
-    })
+      assert.equal(response.status, 500)
+      assert.equal(response.headers.get('x-correlation-id'), 'run-42')
 
-    assert.equal(response.status, 500)
-    assert.equal(response.headers.get('x-correlation-id'), 'run-42')
-
-    const [record] = loggedRecords(logger, 'Unhandled request error')
-    assert.equal(record.context.correlationId, 'run-42')
-  } finally {
-    await handle.close()
-  }
+      const [record] = loggedRecords(logger, 'Unhandled request error')
+      assert.equal(record.context.correlationId, 'run-42')
+    },
+  )
 })
 
 test('a client batch writes the request correlation id into the sink', async () => {
   const clientLogger = createMemoryLogger()
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { clientLogger },
-  })
+  await withServerContext(
+    { clientLogger },
+    async (handle) => {
+      const response = await fetch(`${handle.url}${apiPath('/client-logs')}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-correlation-id': 'run-42',
+        },
+        body: JSON.stringify({
+          records: [
+            {
+              time: '2026-11-30T10:00:00.000Z',
+              level: 'info',
+              message: 'line',
+              context: { correlationId: 'client-value' },
+            },
+          ],
+        }),
+      })
 
-  try {
-    const response = await fetch(`${handle.url}${apiPath('/client-logs')}`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-correlation-id': 'run-42',
-      },
-      body: JSON.stringify({
-        records: [
-          {
-            time: '2026-11-30T10:00:00.000Z',
-            level: 'info',
-            message: 'line',
-            context: { correlationId: 'client-value' },
-          },
-        ],
-      }),
-    })
+      assert.equal(response.status, 202)
 
-    assert.equal(response.status, 202)
-
-    const [record] = clientLogger.records
-    assert.equal(record.context.correlationId, 'run-42')
-  } finally {
-    await handle.close()
-  }
+      const [record] = clientLogger.records
+      assert.equal(record.context.correlationId, 'run-42')
+    },
+  )
 })
 
 test('the document documents the client correlation header', async () => {
-  const handle = await startTestServer()
-
-  try {
+  await withServerHandle(() => startTestServer(), async (handle) => {
     const apiDocument = await fetchApiDocument(handle.url)
     const operation = apiDocument.paths[`${API_BASE_PATH}/client-logs`].post
     const header = operation.parameters.find(
@@ -6877,55 +6625,43 @@ test('the document documents the client correlation header', async () => {
     assert.equal(header.in, 'header')
     assert.notEqual(header.required, true)
     assert.match(apiDocument.info.description, /X-Correlation-ID/u)
-  } finally {
-    await handle.close()
-  }
+  })
 })
 
 test('a successful request writes one info request record', async () => {
   const logger = createMemoryLogger()
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { logger },
-  })
+  await withServerContext(
+    { logger },
+    async (handle) => {
+      await createTestUser(handle)
 
-  try {
-    await createTestUser(handle)
-
-    const requests = loggedRecords(logger, 'HTTP request')
-    const record = requests.at(-1)
-    assert.equal(record.level, 'info')
-    assert.equal(record.context.method, 'POST')
-    assert.equal(record.context.path, '/v1/users')
-    assert.equal(record.context.statusCode, 201)
-    assert.ok(record.context.durationMs >= 0)
-  } finally {
-    await handle.close()
-  }
+      const requests = loggedRecords(logger, 'HTTP request')
+      const record = requests.at(-1)
+      assert.equal(record.level, 'info')
+      assert.equal(record.context.method, 'POST')
+      assert.equal(record.context.path, '/v1/users')
+      assert.equal(record.context.statusCode, 201)
+      assert.ok(record.context.durationMs >= 0)
+    },
+  )
 })
 
 test('a rejected request writes one warn request record', async () => {
   const logger = createMemoryLogger()
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { logger },
-  })
+  await withServerContext(
+    { logger },
+    async (handle) => {
+      const response = await fetch(
+        `${handle.url}${apiPath('/users/not-a-uuid-v7-value')}`,
+      )
+      assert.equal(response.status, 400)
 
-  try {
-    const response = await fetch(
-      `${handle.url}${apiPath('/users/not-a-uuid-v7-value')}`,
-    )
-    assert.equal(response.status, 400)
-
-    const requests = loggedRecords(logger, 'HTTP request')
-    const record = requests.at(-1)
-    assert.equal(record.level, 'warn')
-    assert.equal(record.context.statusCode, 400)
-  } finally {
-    await handle.close()
-  }
+      const requests = loggedRecords(logger, 'HTTP request')
+      const record = requests.at(-1)
+      assert.equal(record.level, 'warn')
+      assert.equal(record.context.statusCode, 400)
+    },
+  )
 })
 
 test('an unhandled error writes one error record and keeps the 500 answer', async () => {
@@ -6940,46 +6676,43 @@ test('an unhandled error writes one error record and keeps the 500 answer', asyn
       },
     },
   }
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { storage: failingStorage, logger, demoEngines: [] },
-  })
+  await withServerContext(
+    { storage: failingStorage, logger, demoEngines: [] },
+    async (handle) => {
+      const response = await post(handle.url, apiPath('/users'), { name: 'Ada' })
+      const body = await response.json()
 
-  try {
-    const response = await post(handle.url, apiPath('/users'), { name: 'Ada' })
-    const body = await response.json()
+      assert.equal(response.status, 500)
+      assert.equal(typeof body.message, 'string')
 
-    assert.equal(response.status, 500)
-    assert.equal(typeof body.message, 'string')
-
-    const [record] = loggedRecords(logger, 'Unhandled request error')
-    assert.equal(record.level, 'error')
-    assert.equal(record.error.message, 'write failed')
-    assert.equal(record.context.method, 'POST')
-    assert.equal(record.context.path, '/v1/users')
-  } finally {
-    await handle.close()
-  }
+      const [record] = loggedRecords(logger, 'Unhandled request error')
+      assert.equal(record.level, 'error')
+      assert.equal(record.error.message, 'write failed')
+      assert.equal(record.context.method, 'POST')
+      assert.equal(record.context.path, '/v1/users')
+    },
+  )
 })
 
 test('the lifecycle load writes the working set counts', async () => {
   const storage = createInMemoryStorage()
-  const first = new PentixGameLifecycle(() => uuidv7(), undefined, storage, [])
+  const first = new PentixGameLifecycle({
+    createId: () => uuidv7(),
+    storage,
+    demoEngines: [],
+  })
   await first.load()
   const user = await first.createUser('Ada')
   const game = await first.createGame('Game')
   await first.createSession(user.id, game.id)
 
   const logger = createMemoryLogger()
-  const reloaded = new PentixGameLifecycle(
-    () => uuidv7(),
-    undefined,
+  const reloaded = new PentixGameLifecycle({
+    createId: () => uuidv7(),
     storage,
-    [],
-    undefined,
+    demoEngines: [],
     logger,
-  )
+  })
   await reloaded.load()
 
   const [record] = loggedRecords(logger, 'PentixServer working set loaded')
@@ -6990,33 +6723,28 @@ test('the lifecycle load writes the working set counts', async () => {
 
 test('a finished session writes one record with its score', async () => {
   const logger = createMemoryLogger()
-  const handle = await startPentixServer({
-    host: '127.0.0.1',
-    port: 0,
-    context: { storage: createInMemoryStorage(), selectPieceId: () => 0, logger },
-  })
+  await withServerContext(
+    { storage: createInMemoryStorage(), selectPieceId: () => 0, logger },
+    async (handle) => {
+      const account = await registerTestAccount(handle, 'Ada')
+      const imported = SessionImportSchema.parse(
+        await (
+          await postAs(
+            handle.url,
+            apiPath('/session-imports'),
+            buildFinishedImportBody(),
+            account.token,
+          )
+        ).json(),
+      )
 
-  try {
-    const account = await registerTestAccount(handle, 'Ada')
-    const imported = SessionImportSchema.parse(
-      await (
-        await postAs(
-          handle.url,
-          apiPath('/session-imports'),
-          buildFinishedImportBody(),
-          account.token,
-        )
-      ).json(),
-    )
-
-    const [record] = loggedRecords(logger, 'Session finished')
-    assert.ok(record, 'a finished session record')
-    assert.equal(record.context.sessionId, imported.sessionId)
-    assert.equal(record.context.userId, account.user.id)
-    assert.equal(record.context.score, imported.score)
-  } finally {
-    await handle.close()
-  }
+      const [record] = loggedRecords(logger, 'Session finished')
+      assert.ok(record, 'a finished session record')
+      assert.equal(record.context.sessionId, imported.sessionId)
+      assert.equal(record.context.userId, account.user.id)
+      assert.equal(record.context.score, imported.score)
+    },
+  )
 })
 
 test('a failed demo run writes one error record', async () => {
@@ -7062,7 +6790,6 @@ test('the SQLite store writes its open record', async () => {
     assert.equal(record.context.schemaVersion, STORAGE_SCHEMA_VERSION)
   } finally {
     storage.close()
-    await temp.cleanup()
   }
 })
 

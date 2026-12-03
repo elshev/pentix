@@ -42,3 +42,11 @@ export function throwHttpErrorIf(
     throw new HttpError(statusCode, message)
   }
 }
+
+/**
+ * Builds the one rejection of a missing entity, such as
+ * `User 018f… was not found.`. The label names the entity kind.
+ */
+export function notFoundFor(label: string, id: string): HttpError {
+  return new HttpError(HttpStatus.notFound404, `${label} ${id} was not found.`)
+}

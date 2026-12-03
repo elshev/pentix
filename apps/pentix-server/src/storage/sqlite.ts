@@ -11,13 +11,15 @@ import {
   encodeBoardLine,
   encodePieceIds,
   expandCompactDemoSessionLog,
+  isUserType,
   isUtcDate,
+  USER_TYPES_BY_TABLE,
   type ILogger,
   type PentixGame,
   type SessionActionLog,
   type User,
   type UserType,
-} from '../../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 import type {
   AuthTokenCollection,
   AuthTokenRecord,
@@ -71,6 +73,9 @@ export const STORAGE_SCHEMA_VERSION = 3
 /** The last version whose game, session, and high-score rows need a reset. */
 const LEGACY_RESET_VERSION = 2
 
+/** The rank clause of every high-score read, so one rule orders every table. */
+const HIGH_SCORE_RANK_ORDER = 'score DESC, achieved_at ASC, session_id ASC'
+
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
@@ -119,7 +124,7 @@ CREATE TABLE IF NOT EXISTS high_scores (
 );
 
 CREATE INDEX IF NOT EXISTS high_scores_rank
-  ON high_scores (user_type, score DESC, achieved_at ASC, session_id ASC);
+  ON high_scores (user_type, ${HIGH_SCORE_RANK_ORDER});
 `
 
 /** Drops the tables whose earlier shapes this build cannot read. */
@@ -383,7 +388,7 @@ function assertDatabaseIsReadable(
 }
 
 function readUserType(value: unknown): UserType {
-  if (value !== 'human' && value !== 'ai') {
+  if (!isUserType(value)) {
     throw new StorageError('Pentix storage contains an invalid user type.')
   }
 
@@ -544,6 +549,7 @@ function readSessionLog(row: GameSessionRow): SessionActionLog {
 
 function readHighScoreRow(row: HighScoreRow): HighScoreEntry {
   const label = `high score ${String(row.session_id)}`
+  const type: unknown = row.user_type
 
   if (
     typeof row.session_id !== 'string' ||
@@ -552,7 +558,7 @@ function readHighScoreRow(row: HighScoreRow): HighScoreEntry {
     row.user_id.length === 0 ||
     typeof row.name !== 'string' ||
     row.name.trim().length === 0 ||
-    (row.user_type !== 'ai' && row.user_type !== 'human') ||
+    !isUserType(type) ||
     !Number.isInteger(row.score) ||
     row.score < 0 ||
     typeof row.achieved_at !== 'string' ||
@@ -565,7 +571,7 @@ function readHighScoreRow(row: HighScoreRow): HighScoreEntry {
     sessionId: row.session_id,
     userId: row.user_id,
     name: row.name,
-    type: row.user_type,
+    type,
     score: row.score,
     achievedAt: row.achieved_at,
   })
@@ -751,7 +757,7 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
   const selectHighScores = database.prepare(
     `SELECT session_id, user_id, name, user_type, score, achieved_at
        FROM high_scores
-      ORDER BY user_type, score DESC, achieved_at ASC, session_id ASC`,
+      ORDER BY user_type, ${HIGH_SCORE_RANK_ORDER}`,
   )
   const upsertHighScore = database.prepare(
     `INSERT INTO high_scores (session_id, user_id, name, user_type, score, achieved_at)
@@ -772,7 +778,7 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
       WHERE session_id IN (
         SELECT session_id FROM high_scores
          WHERE user_type = ?
-         ORDER BY score DESC, achieved_at ASC, session_id ASC
+         ORDER BY ${HIGH_SCORE_RANK_ORDER}
          LIMIT -1 OFFSET ?
       )`,
   )
@@ -911,7 +917,7 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
         for (const entry of entries) {
           writeHighScoreRow(insertHighScore, entry)
         }
-        for (const type of ['ai', 'human'] as const) {
+        for (const type of USER_TYPES_BY_TABLE) {
           deleteHighScoreOverflow.run(type, tableLimit)
         }
       })

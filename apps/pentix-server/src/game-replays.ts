@@ -10,7 +10,7 @@ import {
   encodeBoardLine,
   encodePieceIds,
   type PentixGame,
-} from '../../../packages/pentix-core/dist/index.js'
+} from '#pentix/core'
 import {
   rankGameSessions,
   toReplaySession,
