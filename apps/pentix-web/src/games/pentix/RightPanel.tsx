@@ -27,6 +27,10 @@ interface RightPanelProps {
     row: HighScoreRow,
     trigger: HTMLButtonElement,
   ) => void
+  /** Starts the replay of the game of one stored row. */
+  readonly onStartReplay: (row: HighScoreRow) => void
+  /** True while a player game runs, so no row offers an action. */
+  readonly actionsDisabled: boolean
 }
 
 /**
@@ -45,6 +49,8 @@ export function RightPanel({
   showAiScores,
   onShowAiScoresChange,
   onOpenGameScores,
+  onStartReplay,
+  actionsDisabled,
 }: RightPanelProps) {
   return (
     <aside className="right-panel">
@@ -91,6 +97,8 @@ export function RightPanel({
           showAiScores={showAiScores}
           onShowAiScoresChange={onShowAiScoresChange}
           onOpenGameScores={onOpenGameScores}
+          onStartReplay={onStartReplay}
+          actionsDisabled={actionsDisabled}
         />
       </div>
     </aside>

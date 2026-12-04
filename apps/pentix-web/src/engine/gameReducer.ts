@@ -74,6 +74,15 @@ export { MAX_LEVEL, MIN_LEVEL }
  */
 export const GAME_OVER_COOLDOWN_MS = 700
 
+/**
+ * One step of the replay prepare countdown. It matches the game-over cooldown,
+ * so a replay start and a restart feel alike.
+ */
+export const REPLAY_COUNTDOWN_STEP_MS = 700
+
+/** The first value of the replay countdown, which runs down to `1`. */
+export const REPLAY_COUNTDOWN_FROM = 3
+
 export interface GameSettings {
   readonly rotateDirection: RotateDirection
   readonly showNextPiece: boolean
@@ -94,6 +103,16 @@ export interface DemoBoardState {
   readonly id: string
   readonly engineId: DemoEngineId
   readonly session: PentixGameSession
+  /** The column of this board's seed mino, so a replay import reproduces it. */
+  readonly seedColumn: number
+  /** The codes this board applied, recorded only while a replay runs. */
+  readonly log: PlayerActionLog
+}
+
+/** The stored game that one board set replays, with its opening level. */
+export interface ReplayCycle {
+  readonly gameId: string
+  readonly level: number
 }
 
 export interface GameState {
@@ -112,6 +131,8 @@ export interface GameState {
   readonly demoBoards: readonly DemoBoardState[]
   /** The action log of the current player session, empty outside one. */
   readonly playerLog: PlayerActionLog
+  /** The stored game that this board set replays, or `undefined` outside one. */
+  readonly replay?: ReplayCycle
 }
 
 /**
@@ -128,6 +149,13 @@ export type GameAction =
   | { type: 'demo' }
   | { type: 'restart' }
   | { type: 'demoRestart' }
+  | {
+      type: 'replay'
+      /** The stored game to play, with its whole piece sequence. */
+      game: PentixGame
+      /** The opening level of the stored session. */
+      level: number
+    }
   | { type: 'gameOverCooldownElapsed' }
   | { type: 'pause' }
   | { type: 'resume' }
@@ -282,24 +310,37 @@ export { withSeededDemoMino } from '#pentix/core'
  * Creates one `PentixGame` and the whole board set that plays it, so the main
  * session and every demo board draw from the same piece list. The main session
  * gets the demo's seeded mino only when it is a demo session. Every demo board
- * always does.
+ * always does, and it keeps its own seed column and its own log.
  */
 function createBoardSet(
   deps: GameDependencies,
   startingLevel: number,
   mainEngineId: DemoEngineId,
   seedMainSession: boolean,
+  replayGame?: PentixGame,
 ): BoardSet {
-  const game = createPentixGame({
-    id: deps.createId(),
-    selectPieceId: deps.selectPieceId,
-  })
+  const game =
+    replayGame ??
+    createPentixGame({
+      id: deps.createId(),
+      selectPieceId: deps.selectPieceId,
+    })
   const session = createSessionForGame(game, deps, startingLevel)
-  const demoBoards = demoBoardEngineIds().map((engineId, index) => ({
-    id: demoBoardId(index),
-    engineId,
-    session: withSeededDemoMino(createSessionForGame(game, deps, startingLevel)),
-  }))
+  const demoBoards = demoBoardEngineIds().map((engineId, index) => {
+    const seedColumn = seedColumnFor(game)
+    const boardSession = withSeededDemoMino(
+      createSessionForGame(game, deps, startingLevel),
+      seedColumn,
+    )
+
+    return {
+      id: demoBoardId(index),
+      engineId,
+      session: boardSession,
+      seedColumn,
+      log: emptyPlayerLog(boardSession.statistics.level),
+    }
+  })
 
   return {
     game,
@@ -307,6 +348,11 @@ function createBoardSet(
     session: seedMainSession ? withSeededDemoMino(session) : session,
     demoBoards: Object.freeze(demoBoards),
   }
+}
+
+/** Returns one random seed column of `game`, so a board opens somewhere new. */
+function seedColumnFor(game: PentixGame): number {
+  return Math.floor(Math.random() * game.board.width)
 }
 
 /** True while the game-over screen is still armed against stray input. */
@@ -341,20 +387,26 @@ function recordPlayerAction(
 
 /**
  * Starts a new session on the main board and a fresh session on every demo
- * board, all from one new game: the whole board set starts in parallel. The main
+ * board, all from one game: the whole board set starts in parallel. The main
  * board keeps the demo engine it currently plays, so a swapped-in engine survives
  * the player's next game, and only a demo session gets the seeded mino.
+ *
+ * A replay start supplies its stored game and level, so every board plays that
+ * sequence. Every other start builds a new game and clears the replay value.
  */
 function startSession(
   state: GameState,
   deps: GameDependencies,
   phase: 'demo' | 'playing',
+  target?: ReplayStartTarget,
 ): GameState {
+  const level = clampLevel(target?.level ?? state.settings.startingLevel)
   const { game, mainEngineId, session, demoBoards } = createBoardSet(
     deps,
-    state.settings.startingLevel,
+    level,
     state.mainEngineId,
     phase === 'demo',
+    target?.game,
   )
   return {
     ...state,
@@ -371,11 +423,33 @@ function startSession(
       phase === 'playing'
         ? emptyPlayerLog(session.statistics.level)
         : state.playerLog,
+    replay:
+      target === undefined
+        ? undefined
+        : Object.freeze({
+            gameId: target.game.id,
+            level: session.statistics.level,
+          }),
   }
 }
 
 function startGame(state: GameState, deps: GameDependencies): GameState {
   return startSession(state, deps, 'playing')
+}
+
+/** One stored game that a board set replays, with the level it opened on. */
+interface ReplayStartTarget {
+  readonly game: PentixGame
+  readonly level: number
+}
+
+/** Starts the whole board set on one stored game, at that game's level. */
+function startReplay(
+  state: GameState,
+  deps: GameDependencies,
+  target: ReplayStartTarget,
+): GameState {
+  return startSession(state, deps, 'playing', target)
 }
 
 function startDemo(state: GameState, deps: GameDependencies): GameState {
@@ -448,6 +522,27 @@ function activeDemoBoard(
 }
 
 /**
+ * Appends one applied code of a demo board to that board's own log. A board
+ * records only while the state carries a replay, and a code that the board
+ * blocked leaves the log alone.
+ */
+function recordBoardCode(
+  log: PlayerActionLog,
+  before: PentixGameSession,
+  after: PentixGameSession,
+  code: SessionAction | null,
+): PlayerActionLog {
+  if (code === null || after === before) {
+    return log
+  }
+
+  return Object.freeze({
+    openingLevel: log.openingLevel,
+    pieces: appendPieceCode(log.pieces, before, code),
+  })
+}
+
+/**
  * Commits a step that belongs to one demo board: the shared piece list is merged
  * and only that slot's session is replaced. The phase and every other board stay
  * as they are, so a finished rail board keeps its final board.
@@ -456,12 +551,27 @@ function applyDemoBoardAdvance(
   state: GameState,
   boardId: string,
   result: AdvancePentixGameSessionResult,
+  code: SessionAction | null,
 ): GameState {
   return {
     ...state,
     game: mergePentixGame(state.game, result.game),
     demoBoards: state.demoBoards.map((entry) =>
-      entry.id === boardId ? { ...entry, session: result.session } : entry,
+      entry.id === boardId
+        ? {
+            ...entry,
+            session: result.session,
+            log:
+              state.replay === undefined
+                ? entry.log
+                : recordBoardCode(
+                    entry.log,
+                    entry.session,
+                    result.session,
+                    code,
+                  ),
+          }
+        : entry,
     ),
   }
 }
@@ -544,6 +654,12 @@ export function createGameReducer(deps: GameDependencies) {
         }
         return startGame(state, deps)
 
+      case 'replay':
+        return startReplay(state, deps, {
+          game: action.game,
+          level: action.level,
+        })
+
       case 'demo':
         if (isGameOverCoolingDown(state)) {
           return state
@@ -587,6 +703,7 @@ export function createGameReducer(deps: GameDependencies) {
           state,
           board.id,
           gameSessionEngine.tick(board.session, state.game, deps.selectPieceId),
+          SESSION_ACTIONS.tick,
         )
       }
 
@@ -628,6 +745,7 @@ export function createGameReducer(deps: GameDependencies) {
             action.action,
             deps.selectPieceId,
           ),
+          action.action,
         )
       }
 

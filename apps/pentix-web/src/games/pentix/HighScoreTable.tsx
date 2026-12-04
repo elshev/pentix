@@ -25,6 +25,10 @@ interface HighScoreTableProps {
     row: HighScoreRow,
     trigger: HTMLButtonElement,
   ) => void
+  /** Starts the replay of the game of one stored row. */
+  readonly onStartReplay: (row: HighScoreRow) => void
+  /** True while a player game runs, so no row offers an action. */
+  readonly actionsDisabled: boolean
 }
 
 /**
@@ -39,6 +43,8 @@ export function HighScoreTable({
   showAiScores,
   onShowAiScoresChange,
   onOpenGameScores,
+  onStartReplay,
+  actionsDisabled,
 }: HighScoreTableProps) {
   const line = scoreStateLine(state, rows.length, PANEL_STATE_TEXTS)
   const currentRowRef = useRef<HTMLTableRowElement>(null)
@@ -68,6 +74,8 @@ export function HighScoreTable({
           currentRow={currentRow}
           label="High scores"
           onOpenGameScores={onOpenGameScores}
+          onStartReplay={onStartReplay}
+          actionsDisabled={actionsDisabled}
           currentRowRef={currentRowRef}
         />
       </div>

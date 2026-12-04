@@ -1,8 +1,11 @@
 /**
  * Sends one finished player session to the server under the player token. The
  * call runs once per session id at `game-over`, and a failure only writes one
- * warning. A successful import calls `onImported`, so a visible high-score
- * table can read again. A `401` calls `onRejected`, so the page drops the token.
+ * warning. A successful store calls `onImported`, so a visible high-score table
+ * can read again. A `401` calls `onRejected`, so the page drops the token.
+ *
+ * A replay names its stored game, so the server lands the session on that game
+ * and applies the replacement rule.
  */
 import { useEffect, useRef } from 'react'
 
@@ -16,9 +19,9 @@ import type { GameState } from '../../engine/gameReducer.ts'
 import { clientLogger } from '../../logging/clientLogger.ts'
 
 /**
- * Watches the phase, the session id, and the token. A signed-in player session
- * that reaches `game-over` sends one import. A guest, a demo, a demo board, and
- * a repeat render send none.
+ * Watches the phase, the session id, the token, and the replay value. A player
+ * session that reaches `game-over` sends one import. A guest, a demo, and a demo
+ * board send none.
  */
 export function useSessionImport(
   state: GameState,
@@ -29,7 +32,7 @@ export function useSessionImport(
   const sentSessionId = useRef<string | undefined>(undefined)
   const importedCallback = useRef(onImported)
   const rejectedCallback = useRef(onRejected)
-  const { phase, session, playerLog, game } = state
+  const { phase, session, playerLog, game, replay } = state
 
   useEffect(() => {
     importedCallback.current = onImported
@@ -52,11 +55,17 @@ export function useSessionImport(
     void importSession(
       fetch,
       endpoint,
-      buildSessionImportBody(game, playerLog),
+      buildSessionImportBody(
+        game,
+        playerLog,
+        replay === undefined ? {} : { gameId: replay.gameId },
+      ),
       token,
     )
-      .then(() => {
-        importedCallback.current?.()
+      .then((answer) => {
+        if (answer.stored) {
+          importedCallback.current?.()
+        }
       })
       .catch((error: unknown) => {
         if (error instanceof SessionImportFailure && error.status === 401) {
@@ -65,6 +74,6 @@ export function useSessionImport(
 
         clientLogger.warn('Session import failed', { endpoint })
       })
-  }, [phase, session.id, playerLog, game, token])
+  }, [phase, session.id, playerLog, game, replay, token])
 }
 

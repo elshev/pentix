@@ -74,6 +74,7 @@ Allowed status values:
 | 2026-12-03 | [refactor-pentix-server](../../openspec/changes/archive/2026-12-03-refactor-pentix-server/design.md) | One owner per shared server rule: route parts, a route map keyed by the route config, the API version in `pentix-core`, one score order, and one fixture set for the suite | Accepted |
 | 2026-12-03 | [refactor-pentix-client](../../openspec/changes/archive/2026-12-03-refactor-pentix-client/design.md) | One owner per shared client rule: the request helper, the endpoint owner, the environment read, the client id, the phase predicates, the level bounds, the piece geometry, the score surface, and one fixture set for the suite | Accepted |
 | 2026-12-03 | [add-extra-levels](../../openspec/changes/archive/2026-12-03-add-extra-levels/design.md) | Extra levels `1` to `3` at `500`, `1000`, and `1500` pieces, a draw limited by mino count, the `9.1` to `9.3` label, and no stored field | Accepted |
+| 2026-12-04 | [replay-high-score-games](../../openspec/changes/archive/2026-12-04-replay-high-score-games/design.md) | Replay target read keyed by session id, replay import naming its stored game, one-result-per-user replacement rule, and one overlay with a `3`/`2`/`1` countdown | Accepted |
 
 
 

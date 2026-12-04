@@ -5,11 +5,16 @@ import {
   DEFAULT_BOARD_SIZE,
   PIECE_CATALOG,
   USER_TYPES,
+  createPentixGame,
+  decodePieceIds,
   demoEngineRegistry,
   delphi5DemoEngine,
+  encodeBoardCells,
+  encodePieceIds,
   encodeTimestamp,
   extraLevelForBlockCount,
   formatUtcDateInZone,
+  getPieceDefinition,
   getPieceDefinitionById,
   GAME_HIGH_SCORE_ROW_COUNT,
 } from '#pentix/core'
@@ -17,10 +22,13 @@ import {
 import { buildRenderGrid, getActiveCells } from '../apps/pentix-web/src/engine/projection.ts'
 import {
   DEFAULT_SETTINGS,
+  GAME_OVER_COOLDOWN_MS,
   MAIN_BOARD_ID,
   MAX_DEMO_BOARDS,
   MAX_LEVEL,
   MIN_LEVEL,
+  REPLAY_COUNTDOWN_FROM,
+  REPLAY_COUNTDOWN_STEP_MS,
   createGameReducer,
   createInitialState,
   isDemoCycleOver,
@@ -38,7 +46,7 @@ import {
   describeDemoBoardEvent,
   describeGameEvent,
 } from '../apps/pentix-web/src/engine/logEvents.ts'
-import { mapKeyToAction, isTextEntryTarget } from '../apps/pentix-web/src/engine/keyMap.ts'
+import { mapKeyToAction, isTextEntryTarget, readGameKey } from '../apps/pentix-web/src/engine/keyMap.ts'
 import {
   DEFAULT_LOCAL_DATE_FORMAT,
   browserTimeZone,
@@ -57,8 +65,14 @@ import {
   gameHighScoreEndpoint,
   highScoreEndpoint,
   highScoreListType,
+  replayTargetEndpoint,
   sessionImportEndpoint,
 } from '../apps/pentix-web/src/api/endpoint.ts'
+import {
+  decodeReplayTarget,
+  fetchReplayTarget,
+} from '../apps/pentix-web/src/api/replayTarget.ts'
+import { replayStartState } from '../apps/pentix-web/src/games/pentix/replayStartState.ts'
 import {
   buildSessionImportBody,
   importSession,
@@ -87,6 +101,8 @@ import {
   latestHumanSessionId,
 } from '../apps/pentix-web/src/api/highScores.ts'
 import {
+  PLAY_GLYPH,
+  scoreActionsDisabled,
   scoreRowClassName,
   scoreRowName,
   withCurrentPlayerRow,
@@ -237,6 +253,126 @@ test('start begins a fresh session at the configured starting level', () => {
   assert.equal(started.session.statistics.level, 5)
   assert.notEqual(started.session.id, initial.session.id)
 })
+test('a replay starts the board set on the stored game', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const initial = createInitialState(deps, 'demo', settings({ startingLevel: 9 }))
+  const storedGame = createPentixGame({
+    id: 'stored-game',
+    selectPieceId: () => 6,
+  })
+
+  const replayed = reducer(initial, {
+    type: 'replay',
+    game: storedGame,
+    level: 4,
+  })
+
+  assert.equal(replayed.phase, 'playing')
+  assert.equal(replayed.game.id, 'stored-game')
+  assert.deepEqual([...replayed.game.pieceIds], [...storedGame.pieceIds])
+  assert.equal(
+    getPieceDefinition(replayed.session.activePiece.key).id,
+    6,
+  )
+  assert.equal(replayed.session.statistics.level, 4)
+  assert.deepEqual(replayed.replay, { gameId: 'stored-game', level: 4 })
+  assert.notEqual(replayed.gravityEpoch, initial.gravityEpoch)
+
+  for (const board of replayed.demoBoards) {
+    assert.equal(board.session.statistics.level, 4)
+    assert.equal(getPieceDefinition(board.session.activePiece.key).id, 6)
+    assert.ok(board.seedColumn >= 0)
+    assert.ok(board.seedColumn < replayed.game.board.width)
+    assert.deepEqual(board.log.pieces, [])
+  }
+})
+
+test('a new game clears the replay value', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const storedGame = createPentixGame({
+    id: 'stored-game',
+    selectPieceId: () => 6,
+  })
+  const replayed = reducer(createInitialState(deps, 'demo'), {
+    type: 'replay',
+    game: storedGame,
+    level: 4,
+  })
+
+  const restarted = reducer(replayed, { type: 'restart' })
+  assert.equal(restarted.replay, undefined)
+  assert.notEqual(restarted.game.id, 'stored-game')
+
+  const demo = reducer(restarted, { type: 'demo' })
+  assert.equal(demo.replay, undefined)
+})
+
+test('a replay outlasts the stored sequence and extends it', () => {
+  const deps = createDeps([3])
+  const reducer = createGameReducer(deps)
+  const storedGame = createPentixGame({
+    id: 'stored-game',
+    selectPieceId: () => 6,
+  })
+  let state = reducer(createInitialState(deps, 'demo'), {
+    type: 'replay',
+    game: storedGame,
+    level: 9,
+  })
+
+  for (
+    let step = 0;
+    step < 40 && state.game.pieceIds.length <= storedGame.pieceIds.length;
+    step += 1
+  ) {
+    state = reducer(state, { type: 'drop' })
+    state = reducer(state, { type: 'tick' })
+  }
+
+  assert.ok(state.game.pieceIds.length > storedGame.pieceIds.length)
+  assert.deepEqual(
+    [...state.game.pieceIds.slice(0, storedGame.pieceIds.length)],
+    [...storedGame.pieceIds],
+  )
+})
+
+test('a rail board records its codes only during a replay', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const storedGame = createPentixGame({
+    id: 'stored-game',
+    selectPieceId: () => 6,
+  })
+  const replayed = reducer(createInitialState(deps, 'demo'), {
+    type: 'replay',
+    game: storedGame,
+    level: 9,
+  })
+  const board = replayed.demoBoards[0]
+
+  const ticked = reducer(replayed, { type: 'demoTick', boardId: board.id })
+  const nextBoard = ticked.demoBoards[0]
+  assert.notEqual(nextBoard.session, board.session)
+  assert.equal(nextBoard.log.pieces.length, 1)
+  assert.equal(nextBoard.log.pieces[0].actions, 'T')
+  assert.equal(nextBoard.log.openingLevel, 9)
+
+  // an attract cycle records nothing
+  const attract = createInitialState(deps, 'demo')
+  const attractTick = reducer(attract, {
+    type: 'demoTick',
+    boardId: attract.demoBoards[0].id,
+  })
+  assert.deepEqual(attractTick.demoBoards[0].log.pieces, [])
+
+  // a new board set opens a new log
+  const restarted = reducer(ticked, { type: 'restart' })
+  assert.deepEqual(restarted.demoBoards[0].log.pieces, [])
+})
+
+
 
 test('rotate follows the configured direction and the toggle flips it', () => {
   const deps = createDeps([6])
@@ -2974,6 +3110,256 @@ test('the high-score endpoint names the requested table set', () => {
   assert.equal(configuredServerOrigin(), '')
   assert.equal(highScoreListType(false), 'human')
   assert.equal(highScoreListType(true), 'both')
+})
+
+test('the replay target endpoint names the stored row', () => {
+  assert.equal(
+    replayTargetEndpoint('http://127.0.0.1:3100', 'session-1'),
+    'http://127.0.0.1:3100/v1/high-scores/session-1/replay',
+  )
+  assert.equal(
+    replayTargetEndpoint('http://127.0.0.1:3100/', 'session-1'),
+    'http://127.0.0.1:3100/v1/high-scores/session-1/replay',
+  )
+  assert.equal(
+    replayTargetEndpoint('', 'session-1'),
+    '/v1/high-scores/session-1/replay',
+  )
+  assert.equal(
+    replayTargetEndpoint('http://127.0.0.1:3100', 'a/b'),
+    'http://127.0.0.1:3100/v1/high-scores/a%2Fb/replay',
+  )
+})
+
+/** One compact game body as the replay target read answers it. */
+function replayTargetWireBody(overrides = {}) {
+  const game = createPentixGame({ id: 'game-1', selectPieceId: () => 3 })
+
+  return {
+    sessionId: 'session-1',
+    game: {
+      id: game.id,
+      name: game.name,
+      width: game.board.width,
+      height: game.board.height,
+      cells: encodeBoardCells(game.board),
+      availablePieceIds: encodePieceIds(game.availablePieceIds),
+      pieceIds: encodePieceIds(game.pieceIds),
+    },
+    level: 4,
+    ...overrides,
+  }
+}
+
+test('a replay target decodes its game and its level', () => {
+  const body = replayTargetWireBody()
+  const target = decodeReplayTarget(body)
+
+  assert.equal(target.gameId, 'game-1')
+  assert.equal(target.level, 4)
+  assert.deepEqual(
+    [...target.game.pieceIds],
+    decodePieceIds(body.game.pieceIds),
+  )
+  assert.deepEqual(
+    [...target.game.availablePieceIds],
+    decodePieceIds(body.game.availablePieceIds),
+  )
+  assert.equal(target.game.board.width, DEFAULT_BOARD_SIZE.width)
+  assert.equal(target.game.board.height, DEFAULT_BOARD_SIZE.height)
+})
+
+test('a replay target without a level answers none', () => {
+  const body = replayTargetWireBody()
+  delete body.level
+
+  assert.equal('level' in decodeReplayTarget(body), false)
+})
+
+test('a bad replay target fails the read', async () => {
+  const body = replayTargetWireBody()
+
+  assert.throws(() => decodeReplayTarget('not-a-body'), /not an object/)
+  assert.throws(
+    () => decodeReplayTarget({ ...body, game: 'not-a-game' }),
+    /holds no game/,
+  )
+  assert.throws(
+    () => decodeReplayTarget({ ...body, game: { ...body.game, id: '' } }),
+    /holds no game id/,
+  )
+  assert.throws(
+    () => decodeReplayTarget({ ...body, level: 11 }),
+    /level outside the range/,
+  )
+  assert.throws(
+    () => decodeReplayTarget({ ...body, game: { ...body.game, cells: 'zzz' } }),
+    /cell/i,
+  )
+  assert.throws(
+    () =>
+      decodeReplayTarget({
+        ...body,
+        game: { ...body.game, pieceIds: 'zzz' },
+      }),
+    /piece id/i,
+  )
+
+  await assert.rejects(
+    fetchReplayTarget(async () => ({ status: 404, json: async () => body })),
+    /answered status 404/,
+  )
+  const target = await fetchReplayTarget(async () => ({
+    status: 200,
+    json: async () => body,
+  }))
+  assert.equal(target.gameId, 'game-1')
+})
+
+test('the replay overlay joins one load and one countdown', () => {
+  const target = { gameId: 'game-1', game: createPentixGame({ id: 'game-1' }) }
+
+  assert.deepEqual(replayStartState('loading', undefined, 0), {
+    status: 'loading',
+  })
+  assert.deepEqual(replayStartState('ready', target, REPLAY_COUNTDOWN_FROM), {
+    status: 'countdown',
+    target,
+    value: REPLAY_COUNTDOWN_FROM,
+  })
+  assert.deepEqual(replayStartState('failed', undefined, 0), {
+    status: 'failed',
+  })
+  // the answer that started the countdown ends the overlay after the last step
+  assert.equal(replayStartState('ready', target, 0), undefined)
+  assert.equal(replayStartState('idle', undefined, 0), undefined)
+
+  // one step matches the game-over cooldown, and the countdown starts at three
+  assert.equal(REPLAY_COUNTDOWN_STEP_MS, GAME_OVER_COOLDOWN_MS)
+  assert.equal(REPLAY_COUNTDOWN_FROM, 3)
+})
+
+test('the play glyph is one short value', () => {
+  assert.equal(typeof PLAY_GLYPH, 'string')
+  assert.equal(PLAY_GLYPH.length, 1)
+  assert.equal(PLAY_GLYPH.trim(), PLAY_GLYPH)
+})
+
+test('a replay import body names the stored game and its engine', () => {
+  const deps = createDeps([0])
+  const game = createPentixGame({ id: 'stored-game', selectPieceId: () => 3 })
+  const log = {
+    openingLevel: 4,
+    pieces: [{ pieceId: 3, actions: 'HT' }],
+  }
+
+  assert.deepEqual(buildSessionImportBody(game, log), {
+    openingLevel: 4,
+    pieceIds: [...game.pieceIds],
+    pieces: ['HT'],
+  })
+
+  assert.deepEqual(
+    buildSessionImportBody(game, log, { gameId: 'stored-game' }),
+    {
+      openingLevel: 4,
+      pieceIds: [...game.pieceIds],
+      pieces: ['HT'],
+      gameId: 'stored-game',
+    },
+  )
+
+  const rail = buildSessionImportBody(game, log, {
+    gameId: 'stored-game',
+    engineId: 'delphi5',
+    seedColumn: 7,
+  })
+  assert.equal(rail.gameId, 'stored-game')
+  assert.equal(rail.engineId, 'delphi5')
+  assert.equal(rail.seedColumn, 7)
+})
+
+test('a replay import accepts 200 and 201 and refuses another status', async () => {
+  const answer = {
+    sessionId: 'session-1',
+    score: 100,
+    clearedLines: 1,
+    blocks: 2,
+    stored: false,
+  }
+
+  for (const status of [200, 201]) {
+    const stored = await importSession(
+      async () => ({ status, json: async () => answer }),
+      '/v1/session-imports',
+      { openingLevel: 1, pieceIds: [0, 0], pieces: ['H'] },
+    )
+    assert.equal(stored.sessionId, 'session-1')
+    assert.equal(stored.stored, false)
+  }
+
+  await assert.rejects(
+    importSession(
+      async () => ({ status: 400, json: async () => answer }),
+      '/v1/session-imports',
+      { openingLevel: 1, pieceIds: [0, 0], pieces: ['H'] },
+    ),
+    (error) =>
+      error instanceof SessionImportFailure && error.status === 400,
+  )
+
+  // a rail body sends no authorization header
+  let headers
+  await importSession(
+    async (_endpoint, init) => {
+      headers = init.headers
+      return { status: 201, json: async () => answer }
+    },
+    '/v1/session-imports',
+    { openingLevel: 1, pieceIds: [0, 0], pieces: ['H'], engineId: 'delphi5' },
+  )
+  assert.equal('authorization' in headers, false)
+})
+
+test('a pending replay start blocks the game keys', () => {
+  const running = { textEntry: false, enabled: true }
+  const pending = { textEntry: false, enabled: false }
+
+  // the mapping alone would start a game from these phases
+  assert.deepEqual(mapKeyToAction('Enter', 'game-over'), { type: 'start' })
+  assert.deepEqual(mapKeyToAction(' ', 'game-over'), { type: 'demo' })
+  assert.deepEqual(mapKeyToAction(' ', 'demo'), { type: 'start' })
+
+  for (const [key, phase] of [
+    ['Enter', 'game-over'],
+    [' ', 'game-over'],
+    [' ', 'demo'],
+    ['Enter', 'demo-over'],
+    ['r', 'playing'],
+    ['ArrowLeft', 'playing'],
+  ]) {
+    assert.deepEqual(readGameKey(key, phase, running), {
+      swallow: true,
+      action: mapKeyToAction(key, phase),
+    })
+    // the key is still swallowed, so the page never scrolls under the board
+    assert.deepEqual(readGameKey(key, phase, pending), { swallow: true })
+  }
+
+  // a text field keeps its keys, and an unmapped key is left alone
+  assert.deepEqual(
+    readGameKey('Enter', 'game-over', { textEntry: true, enabled: true }),
+    { swallow: false },
+  )
+  assert.deepEqual(readGameKey('x', 'playing', running), { swallow: false })
+})
+
+test('a running player game disables the stored row actions', () => {
+  assert.equal(scoreActionsDisabled('playing'), true)
+  assert.equal(scoreActionsDisabled('paused'), true)
+  assert.equal(scoreActionsDisabled('demo'), false)
+  assert.equal(scoreActionsDisabled('demo-over'), false)
+  assert.equal(scoreActionsDisabled('game-over'), false)
 })
 
 test('a compact human entry becomes one row', () => {

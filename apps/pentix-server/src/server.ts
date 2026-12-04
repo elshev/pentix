@@ -298,6 +298,14 @@ export class PentixGameLifecycle {
   }
 
   /**
+   * Retains a game that another service already stored, such as a stored game
+   * that a replay extended. The caller owns the repository write.
+   */
+  retainGame(game: PentixGame): void {
+    this.games.set(game.id, game)
+  }
+
+  /**
    * Retains a session that another service already stored, such as a finished
    * demo session. The caller owns the repository write, so this method touches
    * no storage.
@@ -311,6 +319,19 @@ export class PentixGameLifecycle {
     this.sessions.set(session.id, session)
     this.sessionLogs.set(log.sessionId, log)
     this.indexSession(session)
+  }
+
+  /**
+   * Drops one retained session, its log, and its place in the game index. The
+   * replacement rule calls it after it deleted the stored rows of that session.
+   */
+  forgetSession(sessionId: string): void {
+    const session = this.sessions.get(sessionId)
+    this.sessions.delete(sessionId)
+    this.sessionLogs.delete(sessionId)
+    if (session !== undefined) {
+      this.sessionIdsByGame.get(session.gameId)?.delete(sessionId)
+    }
   }
 
   async createUser(name: string): Promise<User> {

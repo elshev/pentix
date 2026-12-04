@@ -55,6 +55,11 @@ export interface GameSessionRepository {
   create(log: SessionActionLog): Promise<void>
   /** Persists changes to an existing session log, inserting it when absent. */
   save(log: SessionActionLog): Promise<void>
+  /**
+   * Deletes the one session log of that id. An absent id answers without an
+   * error, because a caller never needs to know whether the row was there.
+   */
+  delete(sessionId: string): Promise<void>
 }
 
 /**
@@ -69,6 +74,11 @@ export interface HighScoreRepository {
   submit(entry: HighScoreEntry, tableLimit: number): Promise<void>
   /** Replaces every row with the supplied rows and applies `tableLimit` per type. */
   replace(entries: readonly HighScoreEntry[], tableLimit: number): Promise<void>
+  /**
+   * Deletes the one row of that session id. An absent id answers without an
+   * error, so the replacement rule needs no read before the delete.
+   */
+  delete(sessionId: string): Promise<void>
 }
 
 /**

@@ -105,3 +105,42 @@ export function mapKeyToAction(
       return undefined
   }
 }
+
+/** What the game listener does with one keydown. */
+export interface GameKeyDecision {
+  /** True when the listener swallows the key, so the page keeps its place. */
+  readonly swallow: boolean
+  /** The action to dispatch, or `undefined` when the key starts nothing. */
+  readonly action?: GameAction
+}
+
+/** The two facts that the listener needs about one keydown. */
+export interface GameKeyContext {
+  /** True when the key landed in a field that owns its own text. */
+  readonly textEntry: boolean
+  /** False while a pending replay start owns the board stage. */
+  readonly enabled: boolean
+}
+
+/**
+ * Decides one keydown for the game listener. A text field keeps its own keys. A
+ * key that the mapping knows is always swallowed, so the page never scrolls under
+ * the board. A pending replay start blocks the action itself, so Space and Enter
+ * start nothing while the countdown runs.
+ */
+export function readGameKey(
+  key: string,
+  phase: GamePhase,
+  context: GameKeyContext,
+): GameKeyDecision {
+  if (context.textEntry) {
+    return { swallow: false }
+  }
+
+  const action = mapKeyToAction(key, phase)
+  if (action === undefined) {
+    return { swallow: false }
+  }
+
+  return context.enabled ? { swallow: true, action } : { swallow: true }
+}

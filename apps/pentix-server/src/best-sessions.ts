@@ -11,7 +11,7 @@ import {
   achievedAtFromSessionId,
   type HighScoreService,
 } from './high-scores.js'
-import type { GameSessionRecord, PentixGameLifecycle } from './server.js'
+import type { GameSessionRecord } from './server.js'
 import { compareRankedRows } from './ranking.js'
 
 /** The best-session count a score read uses when it names none. */
@@ -45,6 +45,11 @@ export interface ReplaySession extends BestSessionSummary {
 export interface RankedGameSession {
   readonly record: GameSessionRecord
   readonly achievedAt: string
+}
+
+/** The lifecycle read that the rankings need. */
+export interface GameSessionSource {
+  listGameSessions(gameId: string): readonly GameSessionRecord[]
 }
 
 function compareRankedSessions(
@@ -89,7 +94,7 @@ function toActions(
  * session id otherwise. A session with neither date is skipped.
  */
 export function rankAllGameSessions(
-  lifecycle: PentixGameLifecycle,
+  lifecycle: GameSessionSource,
   highScores: HighScoreService,
   gameId: string,
 ): readonly RankedGameSession[] {
@@ -120,7 +125,7 @@ export function rankAllGameSessions(
  * skipped.
  */
 export function rankGameSessions(
-  lifecycle: PentixGameLifecycle,
+  lifecycle: GameSessionSource,
   highScores: HighScoreService,
   gameId: string,
   bestSessionCount: number,

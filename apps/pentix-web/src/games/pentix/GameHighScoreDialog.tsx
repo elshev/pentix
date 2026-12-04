@@ -1,6 +1,7 @@
 /** The modal game high-score dialog: one game, at most twenty rows. */
 import { useEffect, useRef } from 'react'
 
+import { PLAY_GLYPH, SCORE_ACTION_DISABLED_TITLE } from './highScoreRows.ts'
 import { ScoreFilter } from './ScoreFilter.tsx'
 import { ScoreStateLine } from './ScoreStateLine.tsx'
 import {
@@ -15,8 +16,14 @@ interface GameHighScoreDialogProps {
   readonly scores: GameHighScoreRead
   /** The button that opened the dialog. Focus returns here on close. */
   readonly returnFocusTo: HTMLElement | null
+  /** The name of the row that opened the dialog, for the `Play` label. */
+  readonly replayName: string
   readonly showAiScores: boolean
   readonly onShowAiScoresChange: (next: boolean) => void
+  /** True while a player game runs, so the dialog offers no replay. */
+  readonly actionsDisabled: boolean
+  /** Starts the replay of this game. One game serves every row, so one control. */
+  readonly onStartReplay: () => void
   readonly onClose: () => void
 }
 
@@ -27,12 +34,18 @@ interface GameHighScoreDialogProps {
 export function GameHighScoreDialog({
   scores,
   returnFocusTo,
+  replayName,
   showAiScores,
   onShowAiScoresChange,
+  actionsDisabled,
+  onStartReplay,
   onClose,
 }: GameHighScoreDialogProps) {
   const { state, rows } = scores
   const closeRef = useRef<HTMLButtonElement>(null)
+  // A `Play` press starts a game behind the replay overlay, so focus must not
+  // return to the row button that could then take a stray key press.
+  const skipFocusReturn = useRef(false)
   const line = scoreStateLine(state, rows.length, GAME_STATE_TEXTS)
 
   useEffect(() => {
@@ -44,7 +57,9 @@ export function GameHighScoreDialog({
     closeRef.current?.focus()
 
     return () => {
-      previous?.focus()
+      if (!skipFocusReturn.current) {
+        previous?.focus()
+      }
     }
   }, [returnFocusTo])
 
@@ -62,6 +77,12 @@ export function GameHighScoreDialog({
       document.removeEventListener('keydown', handleKeyDown)
     }
   }, [onClose])
+  function startReplay(): void {
+    skipFocusReturn.current = true
+    onStartReplay()
+  }
+
+
 
   return (
     <div className="game-scores">
@@ -75,14 +96,28 @@ export function GameHighScoreDialog({
           <h2 className="game-scores__title" id="game-scores-title">
             Game high scores
           </h2>
-          <button
-            ref={closeRef}
-            type="button"
-            className="game-scores__close"
-            onClick={onClose}
-          >
-            Close
-          </button>
+          <div className="game-scores__actions">
+            <button
+              type="button"
+              className="game-scores__close game-scores__play"
+              aria-label={`Replay the game of ${replayName}`}
+              title={
+                actionsDisabled ? SCORE_ACTION_DISABLED_TITLE : undefined
+              }
+              disabled={actionsDisabled}
+              onClick={startReplay}
+            >
+              <span aria-hidden="true">{PLAY_GLYPH}</span> Play
+            </button>
+            <button
+              ref={closeRef}
+              type="button"
+              className="game-scores__close"
+              onClick={onClose}
+            >
+              Close
+            </button>
+          </div>
         </div>
         <ScoreFilter
           showAiScores={showAiScores}

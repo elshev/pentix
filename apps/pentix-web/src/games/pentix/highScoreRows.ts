@@ -1,3 +1,18 @@
+/** The one play glyph of a stored row, so both tables show the same icon. */
+export const PLAY_GLYPH = '▶'
+
+/** The one title of a stored-row action that a running game blocks. */
+export const SCORE_ACTION_DISABLED_TITLE = 'Finish the game to use this action'
+
+/**
+ * True while a player game owns the board, so a stored row offers no `Scores`
+ * and no `Play` action. A replay would replace the running session without a
+ * word, and a game read covers the board that the player is watching.
+ */
+export function scoreActionsDisabled(phase: GamePhase): boolean {
+  return isPlayerPhase(phase)
+}
+
 /**
  * The row placement of the high-score table: the answer rows keep their order,
  * and the running player joins them at the rank that the current score earns.

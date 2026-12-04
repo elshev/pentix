@@ -1,4 +1,4 @@
-/** Pentix game screen wiring the board, HUD, controls, settings, and game loop. */
+﻿/** Pentix game screen wiring the board, HUD, controls, settings, and game loop. */
 import { extraLevelForBlockCount, utcDateFromMillis, utcMillisNow } from '#pentix/core'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
@@ -23,14 +23,20 @@ import { RightPanel, type RightPanelId } from './RightPanel.tsx'
 import { Settings } from './Settings.tsx'
 import { GameHighScoreDialog } from './GameHighScoreDialog.tsx'
 import { GameOverOverlay } from './GameOverOverlay.tsx'
-import { showsCurrentPlayerRow } from './highScoreRows.ts'
+import { ReplayOverlay } from './ReplayOverlay.tsx'
+import {
+  scoreActionsDisabled,
+  showsCurrentPlayerRow,
+} from './highScoreRows.ts'
 import { useDemoController } from './useDemoController.ts'
+import { useDemoSessionImport } from './useDemoSessionImport.ts'
 import { useGameEventLog } from './useGameEventLog.ts'
 import { useGameHighScores } from './useGameHighScores.ts'
 import { useGameLoop } from './useGameLoop.ts'
 import { useHighScores } from './useHighScores.ts'
 import { useKeyboardControls } from './useKeyboardControls.ts'
 import { useOneShotTimer } from './useOneShotTimer.ts'
+import { useReplayStart } from './useReplayStart.ts'
 import { useSessionImport } from './useSessionImport.ts'
 
 /** The one action each timer fires. A module value keeps the timer stable. */
@@ -203,6 +209,50 @@ export function Game({
     setGameScoresRow(undefined)
   }
 
+  // A replay start reads the stored game, counts down, and then opens the whole
+  // board set on that game. The dialog closes first, because the overlay covers
+  // the stage and the dialog covers the page.
+  const replayStart = useReplayStart((target) => {
+    setGameScoresRow(undefined)
+    dispatch({
+      type: 'replay',
+      game: target.game,
+      level: target.level ?? settings.startingLevel,
+    })
+  })
+
+  function startReplay(row: HighScoreRow): void {
+    replayStart.start(row.sessionId)
+  }
+
+  // A running player game owns the board, so the stored rows offer no `Scores`
+  // and no `Play` action until it ends.
+  const rowActionsDisabled = scoreActionsDisabled(phase)
+  // A pending start owns the board stage, so the game-over card, the paused card,
+  // and the demo badges stay out of it.
+  const replayState = replayStart.state
+  const replayPending = replayState !== undefined
+
+  // Escape ends a pending start and starts nothing.
+  useEffect(() => {
+    if (replayStart.state === undefined) {
+      return undefined
+    }
+
+    function handleKeyDown(event: KeyboardEvent): void {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        replayStart.cancel()
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [replayStart])
+
   function toggleStats() {
     if (statsOpen) {
       setStatsOpen(false)
@@ -232,20 +282,22 @@ export function Game({
     mainEngineId,
     dispatch,
   )
-  useKeyboardControls(phase, dispatch)
+  useKeyboardControls(phase, dispatch, !replayPending)
   // A finished game sends its import, and a visible table reads again once the
   // row is stored, so the new score appears without a page reload. A guest sends
   // nothing, and a refused token returns the page to the guest header.
-  useSessionImport(
-    state,
-    token,
-    () => {
-      if (rightPanel === 'high-scores') {
-        scores.read(showAiScores)
-      }
-    },
-    onAuthRejected,
-  )
+  const refreshScores = () => {
+    if (rightPanel === 'high-scores') {
+      scores.read(showAiScores)
+    }
+    if (gameScoresRow !== undefined) {
+      gameScores.read(gameScoresRow.sessionId, showAiScores)
+    }
+  }
+  useSessionImport(state, token, refreshScores, onAuthRejected)
+  // A replay cycle also records each rail session, so a better rail result
+  // replaces its stored one.
+  useDemoSessionImport(state, refreshScores)
   useOneShotTimer(
     phase === 'game-over' && !gameOverReady,
     GAME_OVER_COOLDOWN_MS,
@@ -277,7 +329,13 @@ export function Game({
           />
           <div className="game__stage">
             <BoardView session={session} />
-            {phase === 'paused' && !statsOpen && (
+            {replayState === undefined ? null : (
+              // A pending replay start owns the stage: the game-over card and the
+              // paused card would otherwise stack over the countdown and take
+              // their clicks.
+              <ReplayOverlay state={replayState} onClose={replayStart.cancel} />
+            )}
+            {replayPending || phase !== 'paused' || statsOpen ? null : (
               <div className="overlay">
                 <Overlay
                   title="Paused"
@@ -286,7 +344,7 @@ export function Game({
                 />
               </div>
             )}
-            {phase === 'game-over' && (
+            {replayPending || phase !== 'game-over' ? null : (
               <GameOverOverlay
                 ready={gameOverReady}
                 dispatch={dispatch}
@@ -294,12 +352,12 @@ export function Game({
                 onLoginRequired={onLoginRequired}
               />
             )}
-            {phase === 'demo' && (
-              <p className="demo-badge">Demo — press Space to play</p>
+            {!replayPending && phase === 'demo' && (
+              <p className="demo-badge">Demo вЂ” press Space to play</p>
             )}
-            {phase === 'demo-over' && (
+            {!replayPending && phase === 'demo-over' && (
               <p className="demo-badge">
-                Demo over — press Space for the next demo
+                Demo over вЂ” press Space for the next demo
               </p>
             )}
           </div>
@@ -329,17 +387,26 @@ export function Game({
           showAiScores={showAiScores}
           onShowAiScoresChange={changeShowAiScores}
           onOpenGameScores={openGameScores}
+          onStartReplay={startReplay}
+          actionsDisabled={rowActionsDisabled}
         />
       </div>
       {gameScoresRow === undefined ? null : (
         <GameHighScoreDialog
           scores={gameScores}
           returnFocusTo={gameScoresTrigger}
+          replayName={gameScoresRow.name}
           showAiScores={showAiScores}
           onShowAiScoresChange={changeShowAiScores}
+          actionsDisabled={rowActionsDisabled}
+          onStartReplay={() => {
+            setGameScoresRow(undefined)
+            startReplay(gameScoresRow)
+          }}
           onClose={closeGameScores}
         />
       )}
     </section>
   )
 }
+
