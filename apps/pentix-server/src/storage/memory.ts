@@ -81,6 +81,9 @@ export function createInMemoryStorage(): PentixStorage {
     async save(log: SessionActionLog): Promise<void> {
       sessions.set(log.sessionId, log)
     },
+    async delete(sessionId: string): Promise<void> {
+      sessions.delete(sessionId)
+    },
   }
 
   const highScoreRows = new Map<string, HighScoreEntry>()
@@ -164,6 +167,9 @@ export function createInMemoryStorage(): PentixStorage {
         highScoreRows.set(entry.sessionId, entry)
       }
       trimHighScores(tableLimit)
+    },
+    async delete(sessionId: string): Promise<void> {
+      highScoreRows.delete(sessionId)
     },
   }
 

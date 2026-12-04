@@ -22,6 +22,7 @@ import {
   HighScoreSessionSummarySchema,
   PentixGameSchema,
   PentixGameSessionSchema,
+  ReplayTargetSchema,
   SessionImportSchema,
   UserListSchema,
   UserSchema,
@@ -33,6 +34,11 @@ import {
 import { DEFAULT_BEST_SESSION_COUNT } from '../apps/pentix-server/dist/best-sessions.js'
 import { buildGameReplay } from '../apps/pentix-server/dist/game-replays.js'
 import { buildHighScoreDetail } from '../apps/pentix-server/dist/high-score-details.js'
+import { buildReplayTarget } from '../apps/pentix-server/dist/replay-targets.js'
+import {
+  bestFinishedSessionOfUser,
+  recordReplayedSession,
+} from '../apps/pentix-server/dist/replayed-sessions.js'
 import { buildGameHighScores } from '../apps/pentix-server/dist/game-high-scores.js'
 import { createInMemoryStorage } from '../apps/pentix-server/dist/storage/memory.js'
 import {
@@ -915,6 +921,83 @@ test('SQLite repositories round-trip users, games, and session logs', async () =
     reopened.close()
   }
 })
+test('a repository delete drops one session log and one score row', async () => {
+  const temp = await createTempDataFile()
+  const inMemory = createInMemoryStorage()
+  const sqlite = createSqliteStorage({ dataFile: temp.dataFile })
+
+  const user = createUser({ id: uuidv7(), name: 'Ada' })
+  const game = createPentixGame({
+    id: uuidv7(),
+    name: 'Delete',
+    selectPieceId: () => 3,
+  })
+  const firstLog = {
+    sessionId: uuidv7(),
+    userId: user.id,
+    gameId: game.id,
+    pieces: [{ pieceId: 3, actions: 'H' }],
+  }
+  const secondLog = {
+    sessionId: uuidv7(),
+    userId: user.id,
+    gameId: game.id,
+    pieces: [{ pieceId: 3, actions: 'L' }],
+  }
+  const firstRow = {
+    sessionId: firstLog.sessionId,
+    userId: user.id,
+    name: 'Ada',
+    type: 'human',
+    score: 900,
+    achievedAt: '2026-11-28T10:15:00.000Z',
+  }
+  const secondRow = { ...firstRow, sessionId: secondLog.sessionId, score: 800 }
+
+  const stores = [inMemory, sqlite]
+  try {
+    for (const storage of stores) {
+      await storage.users.create(user)
+      await storage.games.create(game)
+      await storage.sessions.create(firstLog)
+      await storage.sessions.create(secondLog)
+      await storage.highScores.submit(firstRow, HIGH_SCORE_TABLE_SIZE)
+      await storage.highScores.submit(secondRow, HIGH_SCORE_TABLE_SIZE)
+    }
+
+    for (const storage of stores) {
+      await storage.sessions.delete(firstLog.sessionId)
+      await storage.highScores.delete(firstLog.sessionId)
+
+      // an absent id answers without an error
+      await storage.sessions.delete(uuidv7())
+      await storage.highScores.delete(uuidv7())
+    }
+
+    for (const storage of stores) {
+      assert.deepEqual(await storage.sessions.load(), { sessions: [secondLog] })
+      const rows = await storage.highScores.load()
+      assert.deepEqual(
+        rows.entries.map((entry) => entry.sessionId),
+        [secondLog.sessionId],
+      )
+    }
+  } finally {
+    inMemory.close()
+    sqlite.close()
+  }
+
+  const raw = new DatabaseSync(temp.dataFile)
+  try {
+    assert.equal(
+      raw.prepare('PRAGMA user_version').get().user_version,
+      STORAGE_SCHEMA_VERSION,
+    )
+  } finally {
+    raw.close()
+  }
+})
+
 test('a new SQLite file uses WAL and normal synchronization', async () => {
   const temp = await createTempDataFile()
   const storage = createSqliteStorage({ dataFile: temp.dataFile })
@@ -2837,7 +2920,7 @@ test('GET /openapi.json serves the documented API', async () => {
     assert.deepEqual(apiDocument.servers, [
       { url: handle.url, description: 'This server' },
     ])
-    assert.equal(Object.keys(apiDocument.paths).length, 17)
+    assert.equal(Object.keys(apiDocument.paths).length, 18)
 
     for (const path of Object.keys(apiDocument.paths)) {
       assert.ok(
@@ -3053,7 +3136,7 @@ test('every route config has exactly one handler', () => {
 
 test('every route key carries the /v1 prefix', () => {
   const keys = listPentixRouteKeys()
-  assert.equal(keys.length, 18)
+  assert.equal(keys.length, 19)
 
   for (const key of keys) {
     const path = key.split(' ')[1]
@@ -3137,6 +3220,10 @@ test('the document documents the session import operation', async () => {
       'pieces',
     ])
     assert.equal('name' in requestSchema.properties, false)
+    for (const optional of ['gameId', 'engineId', 'seedColumn']) {
+      assert.ok(requestSchema.properties[optional])
+      assert.equal(requestSchema.required.includes(optional), false)
+    }
     assert.ok(
       operation.parameters.some(
         (parameter) =>
@@ -3145,7 +3232,7 @@ test('the document documents the session import operation', async () => {
       ),
     )
 
-    for (const status of ['201', '400', '401', '403', '409']) {
+    for (const status of ['200', '201', '400', '401', '403', '404', '409']) {
       assert.ok(operation.responses[status])
     }
 
@@ -3158,7 +3245,9 @@ test('the document documents the session import operation', async () => {
       'clearedLines',
       'score',
       'sessionId',
+      'stored',
     ])
+    assert.ok(responseSchema.properties.replacedSessionId)
   })
 })
 
@@ -4671,6 +4760,220 @@ test('a failed import write answers 500 and stores no row', async () => {
     base.close()
   }
 })
+test('a replay import lands on the stored game', async () => {
+  await withServerHandle(() => startTestServer(), async (handle) => {
+    const account = await registerTestAccount(handle, 'Ada')
+    const body = buildFinishedImportBody()
+    const created = SessionImportSchema.parse(
+      await (
+        await postAs(
+          handle.url,
+          apiPath('/session-imports'),
+          body,
+          account.token,
+        )
+      ).json(),
+    )
+    assert.equal(created.stored, true)
+
+    const target = ReplayTargetSchema.parse(
+      (
+        await getJson(
+          handle.url,
+          apiPath(`/high-scores/${created.sessionId}/replay`),
+        )
+      ).body,
+    )
+    const replayBody = { ...body, gameId: target.game.id }
+    assert.deepEqual(decodePieceIds(target.game.pieceIds), [...body.pieceIds])
+
+    // an equal replay writes nothing
+    const equal = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      replayBody,
+      account.token,
+    )
+    assert.equal(equal.status, 200)
+    const equalAnswer = SessionImportSchema.parse(await equal.json())
+    assert.equal(equalAnswer.stored, false)
+    assert.equal(equalAnswer.replacedSessionId, undefined)
+    assert.notEqual(equalAnswer.sessionId, created.sessionId)
+
+    // a body whose sequence differs from the stored one answers 400
+    const wrongIds = [
+      (body.pieceIds[0] + 1) % PIECE_CATALOG.length,
+      ...body.pieceIds.slice(1),
+    ]
+    const mismatch = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      { ...replayBody, pieceIds: wrongIds },
+      account.token,
+    )
+    assert.equal(mismatch.status, 400)
+    assert.deepEqual(await mismatch.json(), {
+      message: 'Replay piece ids do not match the stored game.',
+    })
+
+    // a longer sequence changes nothing while the replay scores no higher
+    const longerIds = [...body.pieceIds, 0, 0]
+    const longer = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      { ...replayBody, pieceIds: longerIds },
+      account.token,
+    )
+    assert.equal(longer.status, 200)
+    const unchanged = ReplayTargetSchema.parse(
+      (
+        await getJson(
+          handle.url,
+          apiPath(`/high-scores/${created.sessionId}/replay`),
+        )
+      ).body,
+    )
+    assert.deepEqual(decodePieceIds(unchanged.game.pieceIds), [...body.pieceIds])
+
+    // a stored replay that outlasts the stored sequence extends the game
+    const better = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      { ...replayBody, pieceIds: longerIds, openingLevel: 9 },
+      account.token,
+    )
+    assert.equal(better.status, 201)
+    const betterAnswer = SessionImportSchema.parse(await better.json())
+    assert.equal(betterAnswer.stored, true)
+    // the stored replay replaces the older session of that user and game
+    assert.equal(betterAnswer.replacedSessionId, created.sessionId)
+    const extended = ReplayTargetSchema.parse(
+      (
+        await getJson(
+          handle.url,
+          apiPath(`/high-scores/${betterAnswer.sessionId}/replay`),
+        )
+      ).body,
+    )
+    assert.deepEqual(decodePieceIds(extended.game.pieceIds), longerIds)
+
+    // an unknown game answers 404
+    const unknownGame = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      { ...body, gameId: UNKNOWN_UUID_V7 },
+      account.token,
+    )
+    assert.equal(unknownGame.status, 404)
+
+    // an engine body needs a game, and a seed fits the board width
+    const noGame = await postAs(
+      handle.url,
+      apiPath('/session-imports'),
+      { ...body, engineId: 'delphi5' },
+      account.token,
+    )
+    assert.equal(noGame.status, 400)
+
+    const badSeed = await post(
+      handle.url,
+      apiPath('/session-imports'),
+      {
+        ...body,
+        gameId: target.game.id,
+        engineId: 'delphi5',
+        seedColumn: target.game.width,
+      },
+    )
+    assert.equal(badSeed.status, 400)
+
+    const unknownEngine = await post(handle.url, apiPath('/session-imports'), {
+      ...body,
+      gameId: target.game.id,
+      engineId: 'no-such-engine',
+      seedColumn: 0,
+    })
+    assert.equal(unknownEngine.status, 404)
+    assert.deepEqual(await unknownEngine.json(), {
+      message: 'Demo engine no-such-engine was not found.',
+    })
+  })
+})
+
+test('a demo replay import names its engine and needs no token', async () => {
+  const storage = createInMemoryStorage()
+  const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 0 })
+  await storage.games.create(game)
+  const handle = await startPentixServer({
+    host: '127.0.0.1',
+    port: 0,
+    context: { storage, selectPieceId: () => 0 },
+  })
+
+  try {
+    const engine = demoEngineRegistry
+      .list()
+      .find((entry) => entry.id === 'delphi5')
+    assert.ok(engine)
+
+    const seedColumn = 0
+    const played = playDemoSession({
+      engine,
+      game,
+      session: createDemoSession({
+        id: uuidv7(),
+        userId: uuidv7(),
+        game,
+        level: DEFAULT_DEMO_STARTING_LEVEL,
+        seedColumn,
+      }),
+    })
+    assert.equal(played.session.status, 'game-over')
+    assert.ok(played.game.pieceIds.length > played.log.pieces.length)
+
+    const body = {
+      openingLevel: DEFAULT_DEMO_STARTING_LEVEL,
+      pieceIds: [...played.game.pieceIds],
+      pieces: played.log.pieces.map((piece) => piece.actions),
+      gameId: game.id,
+      engineId: 'delphi5',
+      seedColumn,
+    }
+
+    // no Authorization header: the player is the AI user of the engine
+    const response = await post(handle.url, apiPath('/session-imports'), body)
+    assert.equal(response.status, 201)
+    const stored = SessionImportSchema.parse(await response.json())
+    assert.equal(stored.stored, true)
+
+    const aiTable = HighScoreListSchema.parse(
+      (await getJson(handle.url, apiPath('/high-scores?type=ai'))).body,
+    )
+    const aiRow = aiTable.scores.find(
+      (entry) => entry[0] === stored.sessionId,
+    )
+    assert.ok(aiRow)
+    assert.equal(aiRow[1], 'Delphi 5')
+    assert.equal(aiRow[4], 'ai')
+
+    const humanTable = HighScoreListSchema.parse(
+      (await getJson(handle.url, apiPath('/high-scores?type=human'))).body,
+    )
+    assert.deepEqual(humanTable.scores, [])
+
+    // the stored log carries the seed column of the rail board
+    const storedLog = (await storage.sessions.load()).sessions.find(
+      (log) => log.sessionId === stored.sessionId,
+    )
+    assert.equal(storedLog.seedColumn, seedColumn)
+    assert.equal(storedLog.level, DEFAULT_DEMO_STARTING_LEVEL)
+  } finally {
+    await handle.close()
+    storage.close()
+  }
+})
+
+
 
 test('the score reads change no stored row', async () => {
   const base = createInMemoryStorage()
@@ -5877,6 +6180,235 @@ test('GET /v1/high-scores/{sessionId}/game answers the game list', async () => {
     )
     assert.equal(activeRead.status, 404)
   })
+})
+test('GET /v1/high-scores/{sessionId}/replay answers the game of one row', async () => {
+  await withServerHandle(() => startTestServer(), async (handle) => {
+    const account = await registerTestAccount(handle, 'Ada')
+    const imported = SessionImportSchema.parse(
+      await (
+        await postAs(
+          handle.url,
+          apiPath('/session-imports'),
+          buildFinishedImportBody(),
+          account.token,
+        )
+      ).json(),
+    )
+
+    const { status, body } = await getJson(
+      handle.url,
+      apiPath(`/high-scores/${imported.sessionId}/replay`),
+    )
+    assert.equal(status, 200)
+    const target = ReplayTargetSchema.parse(body)
+    assert.equal(target.sessionId, imported.sessionId)
+    assert.equal(target.level, 1)
+
+    // the body carries the whole sequence and no action log
+    const detail = HighScoreDetailSchema.parse(
+      (
+        await getJson(
+          handle.url,
+          apiPath(`/high-scores/${imported.sessionId}`),
+        )
+      ).body,
+    )
+    const storedReplay = GameReplaySchema.parse(
+      (
+        await getJson(
+          handle.url,
+          apiPath(`/games/${detail.gameId}/replays`),
+        )
+      ).body,
+    )
+    assert.equal(target.game.id, detail.gameId)
+    assert.equal(target.game.pieceIds, storedReplay.game.pieceIds)
+    assert.ok(decodePieceIds(target.game.pieceIds).length >= 2)
+    assert.equal('actions' in body, false)
+    assert.equal('bestSessions' in body, false)
+    assert.equal('board' in body.game, false)
+    assert.equal('type' in body, false)
+
+    const badId = await getJson(
+      handle.url,
+      apiPath('/high-scores/not-a-uuid/replay'),
+    )
+    assert.equal(badId.status, 400)
+
+    const unknown = await getJson(
+      handle.url,
+      apiPath(`/high-scores/${UNKNOWN_UUID_V7}/replay`),
+    )
+    assert.equal(unknown.status, 404)
+    assert.deepEqual(unknown.body, {
+      message: `High score session ${UNKNOWN_UUID_V7} was not found.`,
+    })
+  })
+})
+
+test('a replay target answers no level when the stored log holds none', async () => {
+  const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
+  const userId = uuidv7()
+  const sessionId = uuidv7()
+  const log = {
+    sessionId,
+    userId,
+    gameId: game.id,
+    pieces: [{ pieceId: 3, actions: 'H' }],
+  }
+  const lifecycle = {
+    findStoredSession: (id) =>
+      id === sessionId
+        ? {
+            session: {
+              id: sessionId,
+              userId,
+              gameId: game.id,
+              status: 'game-over',
+              statistics: {
+                score: 100,
+                level: 1,
+                clearedLines: 0,
+                blocks: 0,
+                actions: { moves: 0, rotates: 0, drops: 0 },
+              },
+            },
+            log,
+            game,
+          }
+        : undefined,
+  }
+
+  const target = buildReplayTarget(lifecycle, sessionId)
+  assert.ok(target)
+  assert.equal('level' in target, false)
+  assert.equal(target.game.id, game.id)
+  assert.deepEqual(decodePieceIds(target.game.pieceIds), [...game.pieceIds])
+
+  assert.equal(buildReplayTarget(lifecycle, uuidv7()), undefined)
+})
+
+
+
+test('a replay replaces the best session of its user and game', async () => {
+  const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
+  const ada = createUser({ id: uuidv7(), name: 'Ada' })
+  const grace = createUser({ id: uuidv7(), name: 'Grace' })
+
+  /** Builds one finished replay of `game` for one user. */
+  function replayOf(user, score) {
+    const sessionId = uuidv7()
+    return {
+      session: {
+        id: sessionId,
+        userId: user.id,
+        gameId: game.id,
+        status: 'game-over',
+        statistics: {
+          score,
+          level: 9,
+          clearedLines: 0,
+          blocks: 0,
+          actions: { moves: 0, rotates: 0, drops: 0 },
+        },
+      },
+      log: {
+        sessionId,
+        userId: user.id,
+        gameId: game.id,
+        level: 9,
+        pieces: [{ pieceId: 3, actions: 'H' }],
+      },
+      game,
+      user,
+    }
+  }
+
+  /** A lifecycle view over the records that the rule retains and forgets. */
+  function fakeLifecycle() {
+    const byId = new Map()
+    return {
+      records: byId,
+      listGameSessions: (gameId) =>
+        [...byId.values()].filter((entry) => entry.session.gameId === gameId),
+      retainSession: (session, log, gameRow) => {
+        byId.set(session.id, { session, log, game: gameRow })
+      },
+      forgetSession: (sessionId) => {
+        byId.delete(sessionId)
+      },
+    }
+  }
+
+  const storage = createInMemoryStorage()
+  const highScores = new HighScoreService(storage.highScores)
+  await highScores.load()
+  const lifecycle = fakeLifecycle()
+  const dependencies = { storage, highScores, lifecycle }
+
+  try {
+    await storage.games.create(game)
+    await storage.users.create(ada)
+    await storage.users.create(grace)
+
+    // another user's finished result stays out of the rule
+    const graceRecord = replayOf(grace, 1200)
+    await recordReplayedSession(dependencies, graceRecord)
+
+    const first = replayOf(ada, 900)
+    const firstResult = await recordReplayedSession(dependencies, first)
+    assert.deepEqual(firstResult, { stored: true })
+
+    // an equal score stores nothing
+    const equal = replayOf(ada, 900)
+    assert.deepEqual(await recordReplayedSession(dependencies, equal), {
+      stored: false,
+    })
+    assert.equal((await storage.sessions.load()).sessions.length, 2)
+
+    // a lower score stores nothing either
+    const lower = replayOf(ada, 300)
+    assert.deepEqual(await recordReplayedSession(dependencies, lower), {
+      stored: false,
+    })
+    assert.equal((await storage.sessions.load()).sessions.length, 2)
+
+    // a higher score replaces the older log and its row
+    const better = replayOf(ada, 1200)
+    const betterResult = await recordReplayedSession(dependencies, better)
+    assert.deepEqual(betterResult, {
+      stored: true,
+      replacedSessionId: first.session.id,
+    })
+
+    const storedSessionIds = (await storage.sessions.load()).sessions.map(
+      (log) => log.sessionId,
+    )
+    assert.deepEqual(
+      storedSessionIds.sort(),
+      [graceRecord.session.id, better.session.id].sort(),
+    )
+    assert.equal(highScores.find(first.session.id), undefined)
+    assert.equal(highScores.find(better.session.id).score, 1200)
+    assert.equal(highScores.find(graceRecord.session.id).score, 1200)
+    assert.equal(lifecycle.records.has(first.session.id), false)
+    assert.equal(lifecycle.records.has(better.session.id), true)
+
+    const best = bestFinishedSessionOfUser(
+      lifecycle,
+      highScores,
+      game.id,
+      ada.id,
+    )
+    assert.equal(best.sessionId, better.session.id)
+    assert.equal(best.score, 1200)
+    assert.equal(
+      bestFinishedSessionOfUser(lifecycle, highScores, game.id, uuidv7()),
+      undefined,
+    )
+  } finally {
+    storage.close()
+  }
 })
 
 test('a stored game with no finished session answers an empty replay', async () => {

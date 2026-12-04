@@ -42,7 +42,7 @@ Avoid: score card, score page, row expansion.
 
 **Compact high-score row** — One entry of the `GET /v1/high-scores` list. It is one array of five positions. Position `0` is the session id as a UUIDv7 string. Position `1` is the name, and position `2` is the score. Position `3` is the achievement date as base64 of its `6`-byte big-endian Unix millisecond count. Position `4` is the user type, `human` or `ai`. `encodeTimestamp` and `decodeTimestamp` in `packages/pentix-core/src/compact-values.ts` convert the date. The entry carries no property name.
 
-**High-score panel** (`RightPanel`) — The right column of the game screen. A two-button toggle offers `Demo boards` or `High scores`, and exactly one panel shows at a time. The hidden panel stays mounted, so the rail keeps auto-playing. The table lists every row of one `GET /v1/high-scores` read plus the current-player row, and its `AI` checkbox selects `type=human` or `type=both`.
+**High-score panel** (`RightPanel`) — The right column of the game screen. A two-button toggle offers `Demo boards` or `High scores`, and exactly one panel shows at a time. The hidden panel stays mounted, so the rail keeps auto-playing. The table lists every row of one `GET /v1/high-scores` read plus the current-player row, and its `AI` checkbox selects `type=human` or `type=both`. Each stored row carries one `Scores` button and one `Play` button, and the `Play` button starts the replay of that row's game. A running player game disables both buttons, because a replay would replace the session that the player watches.
 Avoid: score board, leaderboard panel, tab bar.
 Avoid: score tuple, short row.
 
@@ -55,7 +55,7 @@ Avoid: last row, best row, newest row.
 **Game high scores** (`GET /v1/high-scores/{sessionId}/game`) — The best finished sessions of one game, ranked by score descending, then `achievedAt`, then the session id. The read keeps one row per user, which is that user's best result, and caps the list at `GAME_HIGH_SCORE_ROW_COUNT` (`20`). The response carries `gameId`, `type`, and five-position entries. `buildGameHighScores` in `apps/pentix-server/src/game-high-scores.ts` builds it.
 Avoid: game leaderboard, game table, per-game scores.
 
-**Game high-score dialog** (`GameHighScoreDialog`) — The modal dialog that lists one game's `Game high scores`. A `Scores` button on a stored row opens it. It carries the `Game high scores` heading, a `Close` button, the shared `AI` checkbox, and the same rank, name, score, and date columns as the panel. It holds no current-player row. `useGameHighScores` in `apps/pentix-web/src/games/pentix/` owns its read and keeps the `gameId`.
+**Game high-score dialog** (`GameHighScoreDialog`) — The modal dialog that lists one game's `Game high scores`. A `Scores` button on a stored row opens it. It carries the `Game high scores` heading, a `Close` button, the shared `AI` checkbox, and the same rank, name, score, and date columns as the panel. Its header carries one `Play` button, because every row names one game and one replay serves them all. It holds no current-player row. `useGameHighScores` in `apps/pentix-web/src/games/pentix/` owns its read and keeps the `gameId`.
 Avoid: popup, dropdown, game panel.
 
 **Loading overlay** (`LoadingOverlay`, `beginLoading`) — The app-wide layer over the page while at least one load runs. `beginLoading(message)` raises the load count and answers the stop function, and the last stop hides the layer. The layer carries `role` `status` and `aria-live` `polite`, blocks pointer input, and pauses no game timer. The store lives in `apps/pentix-web/src/loading/loadingStore.ts`.
@@ -66,6 +66,18 @@ Avoid: spinner icon, loader, throbber.
 
 **Game replay** (`GameReplay`) — One stored game with the best finished sessions of that game and their per-piece action strings. `GET /v1/games/{gameId}/replays` returns it. `game.board` is one row-major `0`/`1` line, `game.pieceIds` is base64 with one byte per id, and entry `j` of `bestSessions[i].actions` applies to `game.pieceIds[j]`. The list orders by score descending, then `achievedAt`, then the session id, and `bestSessionCount` caps it.
 Avoid: replay file, playback page.
+
+**Replay target** (`ReplayTarget`) — The compact game of one stored high-score row, with the opening level of that row. `GET /v1/high-scores/{sessionId}/replay` returns it through `buildReplayTarget` in `apps/pentix-server/src/replay-targets.ts`. The body holds `sessionId`, `game`, and the optional `level`, and it holds no action log. `game.pieceIds` holds the whole piece sequence and `game.cells` holds the opening board. The read answers from lifecycle memory and changes no row.
+Avoid: replay file, replay payload, game dump.
+
+**Score replacement** (`recordReplayedSession`) — The rule that one user keeps one result per game. A finished replay of a stored game is stored when that user holds no finished session of that game. A higher score replaces the older session, so the server stores the new log and its row and then deletes the older log and row. A lower score stores nothing. An equal score also stores nothing, and the answer then carries `stored` `false`. The rule lives in `apps/pentix-server/src/replayed-sessions.ts`.
+Avoid: overwrite, dedupe, prune.
+
+**Replay cycle** (`ReplayCycle`) — The one board set that replays a stored game. `GameState.replay` holds its `gameId` and `level` while the cycle runs. Every demo board of the cycle records its own action log and imports it when its session ends. A `start`, a `restart`, and a `demo` build a board set with no replay value, and the rail then records nothing.
+Avoid: replay run, replay session, replay mode.
+
+**Replay overlay** (`ReplayOverlay`) — The one surface over the board stage between a press of `Play` and the first piece. It shows `Loading…` while the replay read runs, then the countdown `3`, `2`, and `1` at `REPLAY_COUNTDOWN_STEP_MS` (`700`) each. The game starts when the countdown leaves `1`, so no key press is needed, and `Escape` ends the overlay and starts nothing. It carries `role` `status`, and it pauses no game timer.
+Avoid: splash screen, countdown dialog, loading layer.
 
 **Compact game row** (`games`) — One `games` row of the SQLite store. It holds `id`, `name`, `width`, and `height`. It also holds one row-major `0`/`1` board line and both piece id lists as base64 bytes, with one byte per id. The board line holds occupancy only, so a reloaded occupied cell carries no piece key.
 Avoid: JSON game row, board blob, piece snapshot.
@@ -164,6 +176,9 @@ Avoid: piece record, move list.
 Avoid: history, recording, transcript.
 
 **Session import** (`POST /v1/session-imports`) — One finished browser game sent to the server with a bearer token as an opening level, the game piece ids, and one action string per played piece. The server takes the player from the token, replays the log, stores the game and the session, and submits the human high-score row. The body carries no board, no score, and no name.
+
+The body may also carry `gameId`, so the log replays a stored game. The score replacement rule then decides whether the server stores the replay. A body with `engineId` names a demo engine, so its player is the AI user of that engine. Such a body needs no token and also carries `seedColumn`. The server replays the rail session and applies the same rule. The answer carries `stored`, and it carries `replacedSessionId` when the replay replaced a session.
+
 Avoid: session upload, game upload, sync.
 
 **Replay** (`replayPentixGameSession`) — The reconstruction of a session by folding the recorded actions through the deterministic engine.

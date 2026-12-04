@@ -6,6 +6,8 @@ import {
   CORRELATION_ID_MAX_LENGTH,
   GAME_HIGH_SCORE_ROW_COUNT,
   LOG_LEVELS,
+  MAX_GAME_LEVEL,
+  MIN_GAME_LEVEL,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   PIECE_CATALOG,
@@ -42,6 +44,7 @@ import {
   type ReplaySession,
 } from '../best-sessions.js'
 import type { GameReplay, GameReplayGameView } from '../game-replays.js'
+import type { ReplayTarget } from '../replay-targets.js'
 import type {
   HighScoreDetail,
   HighScoreDetailStatistics,
@@ -229,6 +232,19 @@ const MAX_IMPORTED_PIECE_COUNT = 399
 /** One finished browser session as the import accepts it. */
 export const SessionImportRequestSchema = z
   .object({
+    gameId: UuidV7Schema.optional()
+      .describe('The stored game that this finished session replays.')
+      .openapi({ example: UUID_V7_EXAMPLE }),
+    engineId: EngineIdSchema.optional()
+      .describe('The demo engine that played this finished session.')
+      .openapi({ example: 'delphi5' }),
+    seedColumn: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe('The column of the seeded demo mino of this session.')
+      .openapi({ example: 5 }),
     openingLevel: z
       .number()
       .int()
@@ -265,6 +281,13 @@ export const SessionImportSchema = z
     score: NonNegativeCountSchema,
     clearedLines: NonNegativeCountSchema,
     blocks: NonNegativeCountSchema,
+    stored: z
+      .boolean()
+      .describe('True when the store holds the session of this import.')
+      .openapi({ example: true }),
+    replacedSessionId: UuidV7Schema.optional().describe(
+      'The session that this replay replaced, when it replaced one.',
+    ),
   })
   .openapi('SessionImport')
 
@@ -412,6 +435,32 @@ export const CompactPentixGameSchema = z
 
 /** The documented game body. It carries the compact fields, not a snapshot. */
 export const PentixGameSchema = CompactPentixGameSchema
+
+/** Path parameters for one replay target read. */
+export const ReplayTargetParamsSchema = uuidPathParam(
+  'sessionId',
+  'High score session id',
+).openapi('ReplayTargetParams')
+
+const REPLAY_LEVEL_MESSAGE = `Replay level must be an integer from ${MIN_GAME_LEVEL} to ${MAX_GAME_LEVEL}.`
+
+/**
+ * One stored row reduced to the game of a replay. The body carries no action log
+ * and no board line, because `game.pieceIds` and `game.cells` hold both values.
+ */
+export const ReplayTargetSchema = z
+  .object({
+    sessionId: UuidV7Schema,
+    game: CompactPentixGameSchema,
+    level: z
+      .number()
+      .int(REPLAY_LEVEL_MESSAGE)
+      .min(MIN_GAME_LEVEL, REPLAY_LEVEL_MESSAGE)
+      .max(MAX_GAME_LEVEL, REPLAY_LEVEL_MESSAGE)
+      .optional()
+      .openapi({ example: 9 }),
+  })
+  .openapi('ReplayTarget') satisfies z.ZodType<ReplayTarget>
 
 /** Path parameters for one game replay request. */
 export const GameReplayParamsSchema = uuidPathParam(

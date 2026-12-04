@@ -783,6 +783,12 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
       )`,
   )
   const deleteAllHighScores = database.prepare('DELETE FROM high_scores')
+  const deleteSessionById = database.prepare(
+    'DELETE FROM game_sessions WHERE id = ?',
+  )
+  const deleteHighScoreById = database.prepare(
+    'DELETE FROM high_scores WHERE session_id = ?',
+  )
 
   const selectCredentialHash = database.prepare(
     'SELECT password_hash FROM users WHERE id = ?',
@@ -895,6 +901,9 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
     async save(log: SessionActionLog): Promise<void> {
       writeSessionLog(upsertSession, log)
     },
+    async delete(sessionId: string): Promise<void> {
+      deleteSessionById.run(sessionId)
+    },
   }
 
   const highScores: HighScoreRepository = {
@@ -921,6 +930,9 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
           deleteHighScoreOverflow.run(type, tableLimit)
         }
       })
+    },
+    async delete(sessionId: string): Promise<void> {
+      deleteHighScoreById.run(sessionId)
     },
   }
 

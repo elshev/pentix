@@ -1,7 +1,13 @@
 /**
- * Imports one finished browser session: replay its action log, store the game
- * and the session, and submit its score. The player comes from the bearer token
- * of the request, so the body carries no name and a guest writes nothing.
+ * Imports one finished browser session: replay its action log, store the session,
+ * and submit its score.
+ *
+ * A body without `gameId` creates its own game, as the first import of a browser
+ * game does. A body with `gameId` replays a stored game, so the session lands on
+ * that game and follows the replacement rule of `replayed-sessions.ts`.
+ *
+ * A body with `engineId` names a demo engine, so its player is the AI user of that
+ * engine and the request needs no token.
  */
 import {
   createNoopLogger,
@@ -13,9 +19,13 @@ import {
   type SessionActionLog,
   type User,
 } from '#pentix/core'
-import type { SessionRetainer } from './demo-runs.js'
 import type { HighScoreService } from './high-scores.js'
-import { HttpError, HttpStatus } from './http.js'
+import { HttpError, HttpStatus, notFoundFor } from './http.js'
+import {
+  recordReplayedSession,
+  type ReplayedSessionResult,
+} from './replayed-sessions.js'
+import type { PentixGameLifecycle } from './server.js'
 import type { PentixStorage } from './storage/repositories.js'
 
 /** One finished game as the browser sends it. */
@@ -23,26 +33,27 @@ export interface SessionImportRequest {
   readonly openingLevel: number
   readonly pieceIds: readonly number[]
   readonly pieces: readonly string[]
+  /** The stored game that this session replays, when it replays one. */
+  readonly gameId?: string
+  /** The demo engine that played this session, when a rail board sent it. */
+  readonly engineId?: string
+  /** The column of the seeded demo mino, when a rail board sent it. */
+  readonly seedColumn?: number
 }
 
 /** The stored result of one import. */
-export interface SessionImportResult {
+export interface SessionImportResult extends ReplayedSessionResult {
   readonly sessionId: string
   readonly score: number
   readonly clearedLines: number
   readonly blocks: number
 }
 
-/** The lifecycle work that an import needs. */
-export interface SessionImportLifecycle {
-  retainSession: SessionRetainer
-}
-
 /** Everything one import may touch. */
 export interface SessionImportDependencies {
   readonly storage: PentixStorage
   readonly highScores: HighScoreService
-  readonly lifecycle: SessionImportLifecycle
+  readonly lifecycle: PentixGameLifecycle
   readonly createId: () => string
   /** The server logger. Defaults to a logger that writes nothing. */
   readonly logger?: ILogger
@@ -70,6 +81,78 @@ export function buildImportedGame(
     selectPieceId,
   )
 }
+/** The one message of a body whose piece list does not match the stored game. */
+const REPLAY_PIECE_MISMATCH = 'Replay piece ids do not match the stored game.'
+
+/**
+ * Extends one stored game to the body piece ids. The stored ids must be a prefix
+ * of the body list, so a replay never changes the sequence that it names. A body
+ * that holds the stored list answers the stored game unchanged.
+ */
+export function withReplayPieceIds(
+  game: PentixGame,
+  pieceIds: readonly number[],
+): PentixGame {
+  if (pieceIds.length < game.pieceIds.length) {
+    throw new HttpError(HttpStatus.badRequest400, REPLAY_PIECE_MISMATCH)
+  }
+
+  for (let index = 0; index < game.pieceIds.length; index += 1) {
+    if (pieceIds[index] !== game.pieceIds[index]) {
+      throw new HttpError(HttpStatus.badRequest400, REPLAY_PIECE_MISMATCH)
+    }
+  }
+  if (pieceIds.length === game.pieceIds.length) {
+    return game
+  }
+
+  let extended = game
+  for (let index = game.pieceIds.length; index < pieceIds.length; index += 1) {
+    const nextId = pieceIds[index]
+    extended = ensurePentixGamePieceAtIndex(extended, index, () => nextId)
+  }
+
+  return extended
+}
+
+/**
+ * Returns the player of one import. A body without `engineId` takes the user of
+ * its bearer token, which must be human. A body with `engineId` takes the AI user
+ * of that engine, so it needs no token.
+ */
+function resolvePlayer(
+  lifecycle: PentixGameLifecycle,
+  request: SessionImportRequest,
+  user: User | undefined,
+): User {
+  if (request.engineId === undefined) {
+    if (user === undefined) {
+      throw new HttpError(
+        HttpStatus.unauthorized401,
+        'Authentication is required.',
+      )
+    }
+    if (user.type !== 'human') {
+      throw new HttpError(
+        HttpStatus.forbidden403,
+        'An AI user cannot import a browser session.',
+      )
+    }
+
+    return user
+  }
+
+  const engineUserId = lifecycle.getEngineUserId(request.engineId)
+  const player =
+    engineUserId === undefined ? undefined : lifecycle.getUser(engineUserId)
+  if (player === undefined) {
+    throw notFoundFor('Demo engine', request.engineId)
+  }
+
+  return player
+}
+
+
 
 /**
  * Imports one finished session and answers its stored values. A replay that
@@ -79,7 +162,7 @@ export function buildImportedGame(
 export async function importFinishedSession(
   dependencies: SessionImportDependencies,
   request: SessionImportRequest,
-  user: User,
+  user: User | undefined,
 ): Promise<SessionImportResult> {
   if (request.pieces.length >= request.pieceIds.length) {
     throw new HttpError(
@@ -87,14 +170,60 @@ export async function importFinishedSession(
       'pieceIds must hold one id more than the number of pieces.',
     )
   }
+  if (request.engineId !== undefined && request.gameId === undefined) {
+    throw new HttpError(
+      HttpStatus.badRequest400,
+      'A demo replay must name the game it replays.',
+    )
+  }
+  if (
+    request.engineId !== undefined &&
+    request.seedColumn === undefined
+  ) {
+    throw new HttpError(
+      HttpStatus.badRequest400,
+      'A demo replay must name its seed column.',
+    )
+  }
+  if (request.seedColumn !== undefined && request.engineId === undefined) {
+    throw new HttpError(
+      HttpStatus.badRequest400,
+      'Seed column requires an engine id.',
+    )
+  }
 
-  const game = buildImportedGame(dependencies.createId(), request.pieceIds)
+  const player = resolvePlayer(dependencies.lifecycle, request, user)
+  const storedGame =
+    request.gameId === undefined
+      ? undefined
+      : dependencies.lifecycle.getGame(request.gameId)
+  if (request.gameId !== undefined && storedGame === undefined) {
+    throw notFoundFor('PentixGame', request.gameId)
+  }
+
+  const game =
+    storedGame === undefined
+      ? buildImportedGame(dependencies.createId(), request.pieceIds)
+      : withReplayPieceIds(storedGame, request.pieceIds)
+  if (
+    request.seedColumn !== undefined &&
+    request.seedColumn >= game.board.width
+  ) {
+    throw new HttpError(
+      HttpStatus.badRequest400,
+      `Seed column must be an integer from 0 to ${game.board.width - 1}.`,
+    )
+  }
+
   const sessionId = dependencies.createId()
   const log: SessionActionLog = Object.freeze({
     sessionId,
-    userId: user.id,
+    userId: player.id,
     gameId: game.id,
     level: request.openingLevel,
+    ...(request.seedColumn === undefined
+      ? {}
+      : { seedColumn: request.seedColumn }),
     pieces: Object.freeze(
       request.pieces.map((actions, index) =>
         Object.freeze({ pieceId: request.pieceIds[index], actions }),
@@ -110,21 +239,39 @@ export async function importFinishedSession(
     )
   }
 
-  await dependencies.storage.games.create(game)
-  await dependencies.storage.sessions.create(log)
-  await dependencies.highScores.submit({
-    sessionId,
-    userId: user.id,
-    name: user.name,
-    type: user.type,
-    score: session.statistics.score,
-  })
-  dependencies.lifecycle.retainSession(session, log, game)
+  // A new game lands before its session. A stored game extends through the
+  // replacement rule, so a replay that stores nothing changes no row.
+  if (storedGame === undefined) {
+    await dependencies.storage.games.create(game)
+  }
+
+  const recorded = await recordReplayedSession(
+    {
+      storage: dependencies.storage,
+      highScores: dependencies.highScores,
+      lifecycle: dependencies.lifecycle,
+      ...(dependencies.logger === undefined
+        ? {}
+        : { logger: dependencies.logger }),
+    },
+    {
+      session,
+      log,
+      game,
+      user: player,
+      ...(storedGame === undefined || game === storedGame
+        ? {}
+        : { extendedGame: game }),
+    },
+  )
   const logger = dependencies.logger ?? createNoopLogger()
   logger.info('Session finished', {
     sessionId,
-    userId: user.id,
+    userId: player.id,
+    gameId: game.id,
     score: session.statistics.score,
+    stored: recorded.stored,
+    ...(request.engineId === undefined ? {} : { engineId: request.engineId }),
   })
 
   return Object.freeze({
@@ -132,5 +279,9 @@ export async function importFinishedSession(
     score: session.statistics.score,
     clearedLines: session.statistics.clearedLines,
     blocks: session.statistics.blocks,
+    stored: recorded.stored,
+    ...(recorded.replacedSessionId === undefined
+      ? {}
+      : { replacedSessionId: recorded.replacedSessionId }),
   })
 }

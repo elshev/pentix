@@ -3,18 +3,27 @@ import type { Ref } from 'react'
 
 import type { HighScoreRow } from '../../api/highScores.ts'
 import { formatLocalDateTime, LOCAL_DATE_FORMAT } from '../../time/format.ts'
-import { scoreRowClassName, scoreRowName } from './highScoreRows.ts'
+import {
+  PLAY_GLYPH,
+  SCORE_ACTION_DISABLED_TITLE,
+  scoreRowClassName,
+  scoreRowName,
+} from './highScoreRows.ts'
 
 interface ScoreRowProps {
   readonly row: HighScoreRow
   readonly rank: number
   readonly isCurrent: boolean
   readonly isLatest: boolean
+  /** True while a player game runs, so the row offers no action. */
+  readonly actionsDisabled?: boolean
   /** When present, the row carries the `Scores` action of the panel table. */
   readonly onOpenGameScores?: (
     row: HighScoreRow,
     trigger: HTMLButtonElement,
   ) => void
+  /** When present, the row carries the `Play` action of a stored row. */
+  readonly onStartReplay?: (row: HighScoreRow) => void
   readonly rowRef?: Ref<HTMLTableRowElement>
 }
 
@@ -23,9 +32,15 @@ export function ScoreRow({
   rank,
   isCurrent,
   isLatest,
+  actionsDisabled = false,
   onOpenGameScores,
+  onStartReplay,
   rowRef,
 }: ScoreRowProps) {
+  const disabledTitle = actionsDisabled
+    ? SCORE_ACTION_DISABLED_TITLE
+    : undefined
+
   return (
     <tr
       ref={rowRef}
@@ -44,11 +59,29 @@ export function ScoreRow({
               type="button"
               className="scores__row-button"
               aria-label={`Game scores for ${row.name}`}
+              title={disabledTitle}
+              disabled={actionsDisabled}
               onClick={(event) =>
                 onOpenGameScores(row, event.currentTarget)
               }
             >
               Scores
+            </button>
+          )}
+        </td>
+      )}
+      {onStartReplay === undefined ? null : (
+        <td className="scores__play">
+          {isCurrent ? null : (
+            <button
+              type="button"
+              className="scores__row-button scores__play-button"
+              aria-label={`Replay the game of ${row.name}`}
+              title={disabledTitle}
+              disabled={actionsDisabled}
+              onClick={() => onStartReplay(row)}
+            >
+              <span aria-hidden="true">{PLAY_GLYPH}</span>
             </button>
           )}
         </td>

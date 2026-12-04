@@ -196,6 +196,27 @@ export class HighScoreService implements HighScoreRecorder {
   }
 
   /**
+   * Deletes one stored row, then rebuilds the memory tables from the rows that
+   * remain. The replacement rule calls it for the older row of a replayed game.
+   */
+  async remove(sessionId: string): Promise<void> {
+    try {
+      await this.repository.delete(sessionId)
+    } catch (error) {
+      this.logger.error('High score delete failed', error, { sessionId })
+      throw error
+    }
+    this.setTables(
+      orderTables(
+        [...this.entriesById.values()].filter(
+          (entry) => entry.sessionId !== sessionId,
+        ),
+        HIGH_SCORE_TABLE_SIZE,
+      ),
+    )
+  }
+
+  /**
    * Returns the requested tables in one stored order. A `both` read orders the
    * union of the two tables with the one rank rule, so one list holds every row.
    */

@@ -18,6 +18,10 @@ interface ScoreTableProps {
     row: HighScoreRow,
     trigger: HTMLButtonElement,
   ) => void
+  /** When present, the table carries the `Play` column and its action. */
+  readonly onStartReplay?: (row: HighScoreRow) => void
+  /** True while a player game runs, so no row offers an action. */
+  readonly actionsDisabled?: boolean
   readonly currentRowRef?: Ref<HTMLTableRowElement>
 }
 
@@ -26,6 +30,8 @@ export function ScoreTable({
   currentRow,
   label,
   onOpenGameScores,
+  onStartReplay,
+  actionsDisabled = false,
   currentRowRef,
 }: ScoreTableProps) {
   const placedRows = withCurrentPlayerRow(rows, currentRow)
@@ -48,6 +54,11 @@ export function ScoreTable({
               Game
             </th>
           )}
+          {onStartReplay === undefined ? null : (
+            <th scope="col" className="scores__play">
+              Play
+            </th>
+          )}
         </tr>
       </thead>
       <tbody>
@@ -59,7 +70,9 @@ export function ScoreTable({
             isCurrent={isCurrent}
             isLatest={!isCurrent && row.sessionId === latestSessionId}
             rowRef={isCurrent ? currentRowRef : undefined}
+            actionsDisabled={actionsDisabled}
             onOpenGameScores={onOpenGameScores}
+            onStartReplay={onStartReplay}
           />
         ))}
       </tbody>

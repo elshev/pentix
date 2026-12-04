@@ -7,6 +7,9 @@ import { originEndpoint } from './request.ts'
 /** The high-score list path. */
 export const HIGH_SCORE_PATH = versionedPath('/high-scores')
 
+/** The replay target suffix of one stored high-score row. */
+const REPLAY_TARGET_SUFFIX = '/replay'
+
 /** The finished-session import path. */
 export const SESSION_IMPORT_PATH = versionedPath('/session-imports')
 
@@ -53,6 +56,17 @@ export function gameHighScoreEndpoint(
   return originEndpoint(
     origin,
     `${HIGH_SCORE_PATH}/${encodeURIComponent(sessionId)}/game?type=${type}`,
+  )
+}
+
+/** Returns the replay target endpoint for one origin and one session id. */
+export function replayTargetEndpoint(
+  origin: string,
+  sessionId: string,
+): string {
+  return originEndpoint(
+    origin,
+    `${HIGH_SCORE_PATH}/${encodeURIComponent(sessionId)}${REPLAY_TARGET_SUFFIX}`,
   )
 }
 

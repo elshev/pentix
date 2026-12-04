@@ -12,6 +12,7 @@ import {
 import { buildGameHighScores } from '../game-high-scores.js'
 import { buildGameReplay } from '../game-replays.js'
 import { buildHighScoreDetail } from '../high-score-details.js'
+import { buildReplayTarget } from '../replay-targets.js'
 import type { HighScoreService } from '../high-scores.js'
 import { HttpStatus, notFoundFor } from '../http.js'
 import { checkUuid } from '../request.js'
@@ -55,6 +56,8 @@ import {
   PentixGameSchema,
   PentixGameSessionSchema,
   RegisterRequestSchema,
+  ReplayTargetParamsSchema,
+  ReplayTargetSchema,
   SessionImportRequestSchema,
   SessionImportSchema,
   StartDemoRunRequestSchema,
@@ -66,7 +69,7 @@ import {
 /** One finished-session import, as the route calls it. */
 export type SessionImporter = (
   request: SessionImportRequest,
-  user: User,
+  user: User | undefined,
 ) => Promise<SessionImportResult>
 
 /** The services that every handler reads. */
@@ -371,6 +374,23 @@ const getGameHighScoresRoute = createRoute({
   },
 })
 
+const getReplayTargetRoute = createRoute({
+  method: 'get',
+  path: versionedPath('/high-scores/{sessionId}/replay'),
+  tags: ['High scores'],
+  summary: 'Read the game of one stored row to replay it',
+  request: { params: ReplayTargetParamsSchema },
+  responses: {
+    200: {
+      description:
+        'The compact game of the stored session, its piece sequence, and its opening level.',
+      content: jsonContent(ReplayTargetSchema),
+    },
+    400: errorResponse('The session id is invalid.'),
+    404: errorResponse('The session, its log, or its game was not found.'),
+  },
+})
+
 const importFinishedSessionRoute = createRoute({
   method: 'post',
   path: versionedPath('/session-imports'),
@@ -383,6 +403,11 @@ const importFinishedSessionRoute = createRoute({
     },
   },
   responses: {
+    200: {
+      description:
+        'The replay scored no higher than the stored result, so the store wrote no row.',
+      content: jsonContent(SessionImportSchema),
+    },
     201: {
       description: 'The stored session and its derived values.',
       content: jsonContent(SessionImportSchema),
@@ -390,6 +415,7 @@ const importFinishedSessionRoute = createRoute({
     400: errorResponse('The body or its piece ids are outside a rule.'),
     401: errorResponse('The bearer token is missing or invalid.'),
     403: errorResponse('The token names an AI user.'),
+    404: errorResponse('The named game or demo engine was not found.'),
     409: errorResponse('The replay does not end the session.'),
   },
 })
@@ -433,6 +459,7 @@ export const PENTIX_ROUTE_CONFIGS = [
   listHighScoresRoute,
   getHighScoreDetailRoute,
   getGameHighScoresRoute,
+  getReplayTargetRoute,
   importFinishedSessionRoute,
   submitClientLogsRoute,
 ] as const
@@ -661,14 +688,32 @@ const ROUTE_HANDLERS = new Map<PentixRouteConfig, PentixHandlerFactory>([
       })
     })],
 
+  [getReplayTargetRoute, ({ lifecycle }) =>
+    asRouteHandler<typeof getReplayTargetRoute>((c) => {
+      const { sessionId } = c.req.valid('param')
+      const target = buildReplayTarget(lifecycle, sessionId)
+      if (target === undefined) {
+        throw notFoundFor('High score session', sessionId)
+      }
+
+      return writeJson(c, HttpStatus.ok200, target)
+    })],
+
   [importFinishedSessionRoute, ({ auth, sessionImports }) =>
     asRouteHandler<typeof importFinishedSessionRoute>(async (c) => {
-      const session = await auth.resolveHuman(c.req.header('authorization'))
+      const body = c.req.valid('json')
+      // A demo body names its engine, so its player is the AI user of that engine
+      // and the request needs no token. Any other body takes the token user.
+      const user =
+        body.engineId === undefined
+          ? (await auth.resolveHuman(c.req.header('authorization'))).user
+          : undefined
+      const result = await sessionImports(body, user)
 
       return writeJson(
         c,
-        HttpStatus.created201,
-        await sessionImports(c.req.valid('json'), session.user),
+        result.stored ? HttpStatus.created201 : HttpStatus.ok200,
+        result,
       )
     })],
 

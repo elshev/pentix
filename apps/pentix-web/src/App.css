@@ -597,6 +597,43 @@
   font-weight: 700;
 }
 
+/* The replay start: one cover over the board stage from the press of `Play` to
+   the first piece. It joins the load of the stored game and the prepare
+   countdown, so the two delays read as one surface. */
+.replay-overlay {
+  position: absolute;
+  inset: 8px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: rgba(5, 9, 18, 0.88);
+  backdrop-filter: blur(2px);
+}
+
+.replay-overlay__card {
+  display: grid;
+  gap: 0.9rem;
+  justify-items: center;
+  text-align: center;
+}
+
+.replay-overlay__message {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+/* The countdown value: large, fixed width, so the board does not jump. */
+.replay-overlay__count {
+  margin: 0;
+  min-width: 3ch;
+  font-size: 4.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #f7c75f;
+}
+
 .status-line {
   margin: 0;
   text-align: center;
@@ -713,6 +750,19 @@
   width: 4.4rem;
 }
 
+/* The replay action: one play glyph in its own column, after `Game`. */
+.scores__play {
+  width: 2.2rem;
+  text-align: center;
+}
+
+.scores__play-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+}
+
 .scores__row-button {
   padding: 0.05rem 0.3rem;
   border-radius: 6px;
@@ -733,6 +783,13 @@
 .scores__row-button:focus-visible {
   outline: 2px solid #f7c75f;
   outline-offset: 1px;
+}
+
+/* A running player game owns the board, so its stored rows offer no action. */
+.scores__row-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  border-color: rgba(125, 211, 252, 0.2);
 }
 
 /* The game popup sits over the page, above the high-score panel. The table
@@ -771,6 +828,13 @@
   margin: 0;
   font-size: 1.2rem;
   letter-spacing: 0.04em;
+}
+
+/* The dialog runs one control per game, so `Play` and `Close` share the header. */
+.game-scores__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .game-scores__close {

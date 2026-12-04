@@ -1,37 +1,40 @@
-/**
+﻿/**
  * Global keydown listener that dispatches the mapped game action. A key that a
  * text field owns belongs to that field, so a name and a password keep every
  * character, and Enter submits the form instead of starting a game.
+ *
+ * `enabled` is false while a pending replay start owns the board stage: the
+ * mapped key is still swallowed, and it starts and moves nothing.
  */
 import { useEffect } from 'react'
 import type { Dispatch } from 'react'
 
 import type { GameAction, GamePhase } from '../../engine/gameReducer.ts'
-import { isTextEntryTarget, mapKeyToAction } from '../../engine/keyMap.ts'
+import { isTextEntryTarget, readGameKey } from '../../engine/keyMap.ts'
 
 export function useKeyboardControls(
   phase: GamePhase,
   dispatch: Dispatch<GameAction>,
+  enabled = true,
 ): void {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target
-      if (
-        target instanceof HTMLElement &&
-        isTextEntryTarget(target.tagName, target.isContentEditable)
-      ) {
-        return
+      const decision = readGameKey(event.key, phase, {
+        textEntry:
+          target instanceof HTMLElement &&
+          isTextEntryTarget(target.tagName, target.isContentEditable),
+        enabled,
+      })
+      if (decision.swallow) {
+        event.preventDefault()
       }
-
-      const action = mapKeyToAction(event.key, phase)
-      if (action === undefined) {
-        return
+      if (decision.action !== undefined) {
+        dispatch(decision.action)
       }
-      event.preventDefault()
-      dispatch(action)
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [phase, dispatch])
+  }, [phase, dispatch, enabled])
 }
