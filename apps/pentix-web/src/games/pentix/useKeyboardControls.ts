@@ -3,6 +3,9 @@
  * text field owns belongs to that field, so a name and a password keep every
  * character, and Enter submits the form instead of starting a game.
  *
+ * An open modal view keeps every key, so Enter and Space reach the popup and
+ * start nothing behind it.
+ *
  * `enabled` is false while a pending replay start owns the board stage: the
  * mapped key is still swallowed, and it starts and moves nothing.
  */
@@ -11,6 +14,7 @@ import type { Dispatch } from 'react'
 
 import type { GameAction, GamePhase } from '../../engine/gameReducer.ts'
 import { isTextEntryTarget, readGameKey } from '../../engine/keyMap.ts'
+import { hasOpenModal } from '../../modal/modalStore.ts'
 
 export function useKeyboardControls(
   phase: GamePhase,
@@ -25,6 +29,7 @@ export function useKeyboardControls(
           target instanceof HTMLElement &&
           isTextEntryTarget(target.tagName, target.isContentEditable),
         enabled,
+        modalOpen: hasOpenModal(),
       })
       if (decision.swallow) {
         event.preventDefault()

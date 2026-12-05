@@ -535,7 +535,9 @@ A `Play` click SHALL start the replay of the game of that row through `score-rep
 
 ### Requirement: The dialog lists one game's best results
 
-`GameHighScoreDialog` SHALL render while `Game` holds a target row. The dialog SHALL carry `role` `dialog`, `aria-modal` `true`, and `aria-labelledby` for its heading `Game high scores`. It SHALL hold one `Close` button. It SHALL close on `Close` and on Escape. It SHALL move focus to `Close` when it opens and back to the target button when it closes. The page and the board SHALL stay mounted.
+`GameHighScoreDialog` SHALL render while `Game` holds a target row. The dialog SHALL render its card through the `Modal` view of `modal-view`, and that view SHALL carry `role` `dialog`, `aria-modal` `true`, and `aria-labelledby` for its heading `Game high scores`. It SHALL hold one `Close` button and SHALL give that button to the view as its initial focus. It SHALL close on `Close` and on Escape through the view. The view SHALL move focus to `Close` when the dialog opens and back to the target button when it closes. The page and the board SHALL stay mounted.
+
+While the dialog is open, the game key listener SHALL dispatch no action, so `Enter`, `Space`, and the digit keys start nothing behind the dialog.
 
 Each open SHALL send one `GET <origin>/v1/high-scores/<sessionId>/game?type=<type>`. `type` SHALL be `human` while the shared `AI` checkbox is off and `both` while it is on. `gameHighScoreEndpoint(origin, sessionId, type)` in `apps/pentix-web/src/api/endpoint.ts` SHALL build that URL, and that module SHALL keep the origin rule.
 
@@ -567,6 +569,9 @@ The dialog SHALL NOT pause the main board, the attract demo, or a demo board.
 
 - **GIVEN** an open dialog with the `AI` checkbox off and a human answer
 - **WHEN** the player selects `AI`
+- **THEN** the client sends one `type=both` read
+- **AND** the table lists the human and AI rows of the answer
+- **AND** the shared checkbox is also on
 
 #### Scenario: The dialog shows at most twenty rows
 
@@ -623,6 +628,21 @@ The dialog SHALL NOT pause the main board, the attract demo, or a demo board.
 - **WHEN** the player presses Escape
 - **THEN** the dialog closes
 - **AND** focus returns to the `Scores` button that opened it
+
+#### Scenario: A hotkey starts nothing behind the dialog
+
+- **GIVEN** an open dialog over a game-over board
+- **WHEN** the player presses Enter
+- **THEN** the client starts no game
+- **AND** the board stays in the game-over phase
+- **AND** the dialog stays open
+
+#### Scenario: A stacked dialog keeps the game dialog
+
+- **GIVEN** an open game dialog with an open authentication dialog over it
+- **WHEN** the player presses Escape
+- **THEN** the authentication dialog closes
+- **AND** the game dialog stays open
 
 #### Scenario: The game keeps running behind the dialog
 

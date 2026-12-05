@@ -1,11 +1,13 @@
 /**
  * The one authentication dialog. It holds the register and the login form, and
  * a switch that changes the form without losing the typed name. Register asks
- * for the password twice.
+ * for the password twice. The modal view supplies the focus rules, the Escape
+ * key, and the popup layer.
  */
 import { PASSWORD_MAX_LENGTH, USER_NAME_MAX_LENGTH } from '#pentix/core'
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 
+import { Modal } from '../modal/Modal.tsx'
 import {
   authFormProblem,
   PASSWORD_MISMATCH_MESSAGE,
@@ -47,10 +49,6 @@ export function AuthDialog({
   const [localError, setLocalError] = useState<string | undefined>(undefined)
   const nameRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => {
-    nameRef.current?.focus()
-  }, [])
-
   function submit() {
     if (busy) {
       return
@@ -73,19 +71,14 @@ export function AuthDialog({
   const message = localError ?? error
 
   return (
-    <div
-      className="dialog"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="auth-dialog-title"
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          onClose()
-        }
-      }}
+    <Modal
+      titleId="auth-dialog-title"
+      cardClass="dialog__card"
+      onClose={onClose}
+      initialFocus={nameRef}
     >
       <form
-        className="dialog__card"
+        className="dialog__form"
         onSubmit={(event) => {
           event.preventDefault()
           submit()
@@ -171,6 +164,6 @@ export function AuthDialog({
             : 'No account yet? Register'}
         </button>
       </form>
-    </div>
+    </Modal>
   )
 }
