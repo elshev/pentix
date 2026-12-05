@@ -42,7 +42,7 @@ Avoid: score card, score page, row expansion.
 
 **Compact high-score row** — One entry of the `GET /v1/high-scores` list. It is one array of five positions. Position `0` is the session id as a UUIDv7 string. Position `1` is the name, and position `2` is the score. Position `3` is the achievement date as base64 of its `6`-byte big-endian Unix millisecond count. Position `4` is the user type, `human` or `ai`. `encodeTimestamp` and `decodeTimestamp` in `packages/pentix-core/src/compact-values.ts` convert the date. The entry carries no property name.
 
-**High-score panel** (`RightPanel`) — The right column of the game screen. A two-button toggle offers `Demo boards` or `High scores`, and exactly one panel shows at a time. The hidden panel stays mounted, so the rail keeps auto-playing. The table lists every row of one `GET /v1/high-scores` read plus the current-player row, and its `AI` checkbox selects `type=human` or `type=both`. Each stored row carries one `Scores` button and one `Play` button, and the `Play` button starts the replay of that row's game. A running player game disables both buttons, because a replay would replace the session that the player watches.
+**High-score panel** (`RightPanel`) — The right column of the game screen. A two-button toggle offers `Demo boards` or `High scores`, and exactly one panel shows at a time. `High scores` is the default and reads on the first paint. The hidden panel stays mounted, so the rail keeps auto-playing. The table lists every row of one `GET /v1/high-scores` read plus the current-player row, and its `AI` checkbox selects `type=human` or `type=both`. Each stored row carries one `...` button and one `Play` button, and a double-click on the row opens the same game high scores as the `...` button. The `Play` button starts the replay of that row's game. The two action columns carry no visible header. An AI row uses a gray text gradient. A running player game disables both buttons, because a replay would replace the session that the player watches.
 Avoid: score board, leaderboard panel, tab bar.
 Avoid: score tuple, short row.
 
@@ -55,7 +55,7 @@ Avoid: last row, best row, newest row.
 **Game high scores** (`GET /v1/high-scores/{sessionId}/game`) — The best finished sessions of one game, ranked by score descending, then `achievedAt`, then the session id. The read keeps one row per user, which is that user's best result, and caps the list at `GAME_HIGH_SCORE_ROW_COUNT` (`20`). The response carries `gameId`, `type`, and five-position entries. `buildGameHighScores` in `apps/pentix-server/src/game-high-scores.ts` builds it.
 Avoid: game leaderboard, game table, per-game scores.
 
-**Game high-score dialog** (`GameHighScoreDialog`) — The modal dialog that lists one game's `Game high scores`. A `Scores` button on a stored row opens it. It renders through the `Modal` view. It carries the `Game high scores` heading, a `Close` button, the shared `AI` checkbox, and the same rank, name, score, and date columns as the panel. Its header carries one `Play` button, because every row names one game and one replay serves them all. It holds no current-player row. `useGameHighScores` in `apps/pentix-web/src/games/pentix/` owns its read and keeps the `gameId`.
+**Game high-score dialog** (`GameHighScoreDialog`) — The modal dialog that lists one game's `Game high scores`. A `...` button on a stored row, or a double-click on the row, opens it. It renders through the `Modal` view. It carries the `Game high scores` heading, a `Close` button, the shared `AI` checkbox, and the same rank, name, score, and date columns as the panel. It reads `type=both` once per open and filters the cached rows locally when the checkbox changes. Its header carries one `Play` button, because every row names one game and one replay serves them all. It holds no current-player row. `useGameHighScores` in `apps/pentix-web/src/games/pentix/` owns its read and keeps the `gameId`.
 Avoid: popup, dropdown, game panel.
 
 **Modal view** (`Modal`, `modalStore`) — The one popup layer of the page. A popup renders through `Modal` in `apps/pentix-web/src/modal/Modal.tsx`, so the popup is modal by default. The layer carries the overlay, the card, `role` `dialog`, `aria-modal`, and the heading label. It also carries the focus entry, the Tab trap, the Escape close, and the focus return. `modalStore.ts` holds the open order, the `modalCount`, and the `topId`, and Escape closes the topmost open view only. While `modalCount` is above zero, `readGameKey` answers no action, so Enter and Space start nothing behind the popup.
@@ -178,9 +178,9 @@ Avoid: piece record, move list.
 **Session action log** (`SessionActionLog`) — The ordered per-piece action log of one session. It is the durable representation of the session. A demo log also carries its opening `level` and its `seedColumn`, so replay reproduces the seeded mino and the starting level. A live human log carries neither field, and an imported human log carries `level` so its replay scores at the level the local game opened on.
 Avoid: history, recording, transcript.
 
-**Session import** (`POST /v1/session-imports`) — One finished browser game sent to the server with a bearer token as an opening level, the game piece ids, and one action string per played piece. The server takes the player from the token, replays the log, stores the game and the session, and submits the human high-score row. The body carries no board, no score, and no name.
+**Session import** (`POST /v1/session-imports`) — One finished browser game sent to the server as an opening level, the game piece ids, and one action string per played piece. A human body carries a bearer token, and the server takes the player from that token. The server replays the log, stores the game and the session, and submits the high-score row. The body carries no board, no score, and no name.
 
-The body may also carry `gameId`, so the log replays a stored game. The score replacement rule then decides whether the server stores the replay. A body with `engineId` names a demo engine, so its player is the AI user of that engine. Such a body needs no token and also carries `seedColumn`. The server replays the rail session and applies the same rule. The answer carries `stored`, and it carries `replacedSessionId` when the replay replaced a session.
+The body may also carry `gameId`, so the log replays a stored game. The score replacement rule then decides whether the server stores the replay. A body with `engineId` names a demo engine, so its player is the AI user of that engine. Such a body needs no token and carries `seedColumn`. With `gameId` it replays the stored game. Without `gameId` it creates a game for that AI session and submits its AI high-score row. A rail session of a player board set sends such a body even outside a replay. The answer carries `stored`, and it carries `replacedSessionId` when the replay replaced a session.
 
 Avoid: session upload, game upload, sync.
 
@@ -214,6 +214,9 @@ Avoid: screensaver, idle mode, auto play.
 Avoid: sidebar, engine list, panel.
 
 **Demo board** (`demo-slot-N`) — One board on the rail that one registered engine owns. Each board keeps its own session, statistics, and piece index.
+
+**Board-set origin** (`BoardSetOrigin`) — The value `player` or `demo` that says whether the current board set started from a player game or an attract demo. A `start`, `restart`, or `replay` action makes it `player`. An attract demo makes it `demo`. A player origin makes each rail board record its action log and send one AI import when it finishes. An attract demo records nothing.
+Avoid: game mode, board mode, session origin.
 Avoid: rail panel, mini game.
 
 **Demo run** — One server demo batch that `POST /v1/demo-runs` starts. Every registered engine plays every game of the run. The run record stays in memory, while each finished demo session log is durable.
@@ -245,13 +248,16 @@ Avoid: API revision, schema version, version number.
 **Password credential** (`users.password_hash`) — The one stored secret of a human user, as a salted `scrypt` hash in the form `scrypt$<N>$<r>$<p>$<salt>$<key>`. `createPasswordHash` writes it and `verifyPassword` checks a password against it in `apps/pentix-server/src/credentials.ts`. No answer, no log record, and no user JSON carries it, and an AI user or a legacy user holds null.
 Avoid: password field, login secret, credential blob.
 
+**Password-manager metadata** (`AUTH_FIELD_METADATA`) — The stable ids, names, and `autocomplete` values of the login and register fields in `apps/pentix-web/src/auth/authForm.ts`. The name field is `username`, the password field is `current-password` or `new-password`, and the repeat-password field is `off` with the `data-1p-ignore`, `data-bwignore`, `data-lpignore`, and `data-protonpass-ignore` attributes. A manager may fill and save the first two fields. It ignores the repeat field.
+Avoid: autofill tag, autocomplete hint, password manager settings.
+
 **Authentication session** (`auth_tokens`) — One signed-in browser, stored as one row of the token hash, the `user_id`, the creation date, and the expiry date. The token value lives `AUTH_TOKEN_LIFETIME_DAYS` (`730`) days, and the store keeps only its SHA-256 value. A logout deletes one row, and a second browser holds its own row.
 Avoid: login, user session, auth record.
 
 **Bearer token** — The value `ptx_` plus `43` base64url characters that a browser sends in `Authorization: Bearer <token>`. The server accepts it on `POST /v1/session-imports`, `POST /v1/auth/logout`, and `GET /v1/auth/session`. A missing, malformed, unknown, or expired value answers `401`.
 Avoid: API key, access key, auth header value.
 
-**Guest** — A page that holds no valid bearer token. A guest plays every mode and sends no session import, so a guest game writes no user, no session log, and no high-score row. The header shows one `Log in` button, the dialog carries the switch to the register form, and the current-player row carries `PLAYER_NAME`.
+**Guest** — A page that holds no valid bearer token. A guest plays every mode and sends no player session import. A guest player game therefore writes no human user, no player session log, and no human high-score row. The rail sessions of that player board set still send their AI imports, so the AI table can gain rows. The header shows one `Log in` button, the dialog carries the switch to the register form, and the current-player row carries `PLAYER_NAME`.
 Avoid: anonymous user, visitor, public user.
 
 **Login throttle** (`LoginThrottle`) — The in-memory window that refuses a login after `MAX_LOGIN_FAILURE_COUNT` failures of one name inside `LOGIN_FAILURE_WINDOW_MINUTES`, in `apps/pentix-server/src/auth.ts`. The answer carries `429 Too Many Requests` with `Retry-After` in whole seconds. A successful login clears the window, the map holds at most `MAX_LOGIN_FAILURE_NAME_COUNT` names, and a restart clears every window.

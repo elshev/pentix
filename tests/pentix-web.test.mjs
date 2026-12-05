@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
 import {
@@ -73,6 +74,11 @@ import {
   fetchReplayTarget,
 } from '../apps/pentix-web/src/api/replayTarget.ts'
 import { replayStartState } from '../apps/pentix-web/src/games/pentix/replayStartState.ts'
+import { DEFAULT_RIGHT_PANEL } from '../apps/pentix-web/src/games/pentix/rightPanel.ts'
+import {
+  restartActionLabel,
+  restartActionTitle,
+} from '../apps/pentix-web/src/games/pentix/gameOverLabels.ts'
 import {
   buildSessionImportBody,
   importSession,
@@ -91,8 +97,10 @@ import {
   submitCredentials,
 } from '../apps/pentix-web/src/api/auth.ts'
 import {
+  AUTH_FIELD_METADATA,
   authFormProblem,
   PASSWORD_MISMATCH_MESSAGE,
+  passwordAutoComplete,
 } from '../apps/pentix-web/src/auth/authForm.ts'
 import {
   decodeHighScoreList,
@@ -101,10 +109,15 @@ import {
   latestHumanSessionId,
 } from '../apps/pentix-web/src/api/highScores.ts'
 import {
+  canOpenGameScores,
+  GAME_SCORE_READ_TYPE,
   PLAY_GLYPH,
+  SCORE_ACTION_HEADERS,
+  SCORE_OPEN_LABEL,
   scoreActionsDisabled,
   scoreRowClassName,
   scoreRowName,
+  visibleGameScoreRows,
   withCurrentPlayerRow,
   showsCurrentPlayerRow,
 } from '../apps/pentix-web/src/games/pentix/highScoreRows.ts'
@@ -345,37 +358,69 @@ test('a replay outlasts the stored sequence and extends it', () => {
   )
 })
 
-test('a rail board records its codes only during a replay', () => {
+test('a board set remembers whether the player or the demo started it', () => {
   const deps = createDeps([0])
   const reducer = createGameReducer(deps)
+  const demo = createInitialState(deps, 'demo')
+
+  assert.equal(demo.boardSetOrigin, 'demo')
+  assert.equal(reducer(demo, { type: 'start' }).boardSetOrigin, 'player')
+  assert.equal(reducer(demo, { type: 'demo' }).boardSetOrigin, 'demo')
+  // A game-over initial state belongs to a player, not to the attract demo.
+  assert.equal(createInitialState(deps, 'game-over').boardSetOrigin, 'player')
+
+  const replayed = reducer(demo, {
+    type: 'replay',
+    game: createPentixGame({ id: 'stored-game', selectPieceId: () => 6 }),
+    level: 9,
+  })
+  assert.equal(replayed.boardSetOrigin, 'player')
+})
+
+test('a rail board records its codes during a player board set', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const demo = createInitialState(deps, 'demo')
+
+  // a fresh player game records the rail board's gravity and actions
+  const playing = reducer(demo, { type: 'start' })
+  const playerBoard = playing.demoBoards[0]
+  const playerTick = reducer(playing, {
+    type: 'demoTick',
+    boardId: playerBoard.id,
+  })
+  const nextBoard = playerTick.demoBoards[0]
+  assert.notEqual(nextBoard.session, playerBoard.session)
+  assert.equal(nextBoard.log.pieces.length, 1)
+  assert.equal(nextBoard.log.pieces[0].actions, 'T')
+  assert.equal(nextBoard.log.openingLevel, playing.session.statistics.level)
+
+  // a replay records its codes too
   const storedGame = createPentixGame({
     id: 'stored-game',
     selectPieceId: () => 6,
   })
-  const replayed = reducer(createInitialState(deps, 'demo'), {
+  const replayed = reducer(demo, {
     type: 'replay',
     game: storedGame,
     level: 9,
   })
-  const board = replayed.demoBoards[0]
-
-  const ticked = reducer(replayed, { type: 'demoTick', boardId: board.id })
-  const nextBoard = ticked.demoBoards[0]
-  assert.notEqual(nextBoard.session, board.session)
-  assert.equal(nextBoard.log.pieces.length, 1)
-  assert.equal(nextBoard.log.pieces[0].actions, 'T')
-  assert.equal(nextBoard.log.openingLevel, 9)
+  const replayTick = reducer(replayed, {
+    type: 'demoTick',
+    boardId: replayed.demoBoards[0].id,
+  })
+  assert.equal(replayTick.demoBoards[0].log.pieces[0].actions, 'T')
+  assert.equal(replayTick.demoBoards[0].log.openingLevel, 9)
 
   // an attract cycle records nothing
-  const attract = createInitialState(deps, 'demo')
-  const attractTick = reducer(attract, {
+  const attractTick = reducer(demo, {
     type: 'demoTick',
-    boardId: attract.demoBoards[0].id,
+    boardId: demo.demoBoards[0].id,
   })
   assert.deepEqual(attractTick.demoBoards[0].log.pieces, [])
 
   // a new board set opens a new log
-  const restarted = reducer(ticked, { type: 'restart' })
+  const restarted = reducer(playerTick, { type: 'restart' })
   assert.deepEqual(restarted.demoBoards[0].log.pieces, [])
 })
 
@@ -3252,6 +3297,61 @@ test('the play glyph is one short value', () => {
   assert.equal(PLAY_GLYPH.trim(), PLAY_GLYPH)
 })
 
+test('the row action label is compact and the headers are accessible only', () => {
+  assert.equal(SCORE_OPEN_LABEL, '...')
+  assert.deepEqual(SCORE_ACTION_HEADERS, {
+    game: 'Game scores',
+    play: 'Replay game',
+  })
+})
+
+test('a stored row opens its game scores only while it has an action', () => {
+  assert.equal(canOpenGameScores(false, false), true)
+  assert.equal(canOpenGameScores(true, false), false)
+  assert.equal(canOpenGameScores(false, true), false)
+  assert.equal(canOpenGameScores(true, true), false)
+})
+
+test('the AI row uses a gray gradient and the action columns stay compact', () => {
+  const css = readFileSync(
+    new URL('../apps/pentix-web/src/App.css', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(css, /\.scores__row--ai td \{[\s\S]*?linear-gradient/)
+  assert.match(css, /\.scores__game \{\s*width: 2\.2rem;/)
+  assert.match(css, /\.scores__play \{\s*width: 2\.2rem;/)
+})
+
+test('the game dialog caches both types and filters them locally', () => {
+  assert.equal(GAME_SCORE_READ_TYPE, 'both')
+
+  const rows = Object.freeze([
+    highScoreRowFixture({ sessionId: 'ai-1', type: 'ai' }),
+    highScoreRowFixture({ sessionId: 'human-1' }),
+    highScoreRowFixture({ sessionId: 'ai-2', type: 'ai' }),
+  ])
+
+  const humanRows = visibleGameScoreRows(rows, false)
+  assert.deepEqual(
+    humanRows.map((row) => row.sessionId),
+    ['human-1'],
+  )
+  assert.equal(visibleGameScoreRows(rows, true), rows)
+  assert.equal(GAME_HIGH_SCORE_ROW_COUNT, 20)
+})
+
+test('the high-score table is the first panel', () => {
+  assert.equal(DEFAULT_RIGHT_PANEL, 'high-scores')
+})
+
+test('a replay game over offers a new game rather than play again', () => {
+  assert.equal(restartActionLabel(false), 'Play again')
+  assert.equal(restartActionLabel(true), 'New game')
+  assert.equal(restartActionTitle(false), 'Play again (Enter)')
+  assert.equal(restartActionTitle(true), 'New game (Enter)')
+})
+
 test('a replay import body names the stored game and its engine', () => {
   const deps = createDeps([0])
   const game = createPentixGame({ id: 'stored-game', selectPieceId: () => 3 })
@@ -3284,6 +3384,14 @@ test('a replay import body names the stored game and its engine', () => {
   assert.equal(rail.gameId, 'stored-game')
   assert.equal(rail.engineId, 'delphi5')
   assert.equal(rail.seedColumn, 7)
+
+  const freshRail = buildSessionImportBody(game, log, {
+    engineId: 'delphi5',
+    seedColumn: 7,
+  })
+  assert.equal('gameId' in freshRail, false)
+  assert.equal(freshRail.engineId, 'delphi5')
+  assert.equal(freshRail.seedColumn, 7)
 })
 
 test('a replay import accepts 200 and 201 and refuses another status', async () => {
@@ -4211,6 +4319,34 @@ test('the register form asks for the password twice', () => {
     authFormProblem('login', { name: '  ', password: 'x', confirmation: '' }),
     'empty',
   )
+})
+
+test('the credential fields carry stable password-manager metadata', () => {
+  assert.deepEqual(AUTH_FIELD_METADATA.name, {
+    id: 'auth-name',
+    name: 'username',
+    autoComplete: 'username',
+  })
+  assert.equal(AUTH_FIELD_METADATA.password.id, 'auth-password')
+  assert.equal(AUTH_FIELD_METADATA.password.name, 'password')
+  assert.equal(passwordAutoComplete('login'), 'current-password')
+  assert.equal(passwordAutoComplete('register'), 'new-password')
+
+  assert.equal(
+    AUTH_FIELD_METADATA.confirmation.id,
+    'auth-password-confirmation',
+  )
+  assert.equal(
+    AUTH_FIELD_METADATA.confirmation.name,
+    'passwordConfirmation',
+  )
+  assert.equal(AUTH_FIELD_METADATA.confirmation.autoComplete, 'off')
+  assert.deepEqual(AUTH_FIELD_METADATA.confirmation.ignoreAttributes, {
+    'data-1p-ignore': 'true',
+    'data-bwignore': 'true',
+    'data-lpignore': 'true',
+    'data-protonpass-ignore': 'true',
+  })
 })
 
 test('a long answer keeps every row', () => {

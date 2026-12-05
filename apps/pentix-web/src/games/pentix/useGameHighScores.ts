@@ -1,13 +1,13 @@
 /**
- * The one game high-score read of the dialog. A read starts when a row opens and
- * when its `AI` checkbox changes; an older answer never replaces a newer one.
+ * The one game high-score read of the dialog. A read starts when a row opens; an
+ * older answer never replaces a newer one. The dialog caches both user types and
+ * filters them locally, so its `AI` checkbox starts no read.
  */
 import { useRef } from 'react'
 
 import {
   configuredServerOrigin,
   gameHighScoreEndpoint,
-  highScoreListType,
 } from '../../api/endpoint.ts'
 import {
   fetchGameHighScores,
@@ -16,6 +16,7 @@ import {
 } from '../../api/highScores.ts'
 import {
   EMPTY_SCORE_ROWS,
+  GAME_SCORE_READ_TYPE,
 } from './highScoreRows.ts'
 import { GAME_LOADING_MESSAGE } from './scoreStateTexts.ts'
 import {
@@ -31,7 +32,7 @@ export interface GameHighScoreRead {
   /** The game of the newest good answer, or `undefined` before one arrives. */
   readonly gameId: string | undefined
   /** Starts one read of the game that the session id names. */
-  read(sessionId: string, showAiScores: boolean): void
+  read(sessionId: string): void
 }
 
 /**
@@ -44,21 +45,20 @@ export function useGameHighScores(): GameHighScoreRead {
   })
   const targetSessionId = useRef<string | undefined>(undefined)
 
-  function read(sessionId: string, showAiScores: boolean): void {
+  function read(sessionId: string): void {
     if (targetSessionId.current !== sessionId) {
       targetSessionId.current = sessionId
       scoreRead.clear()
     }
 
-    const type = highScoreListType(showAiScores)
     const endpoint = gameHighScoreEndpoint(
       configuredServerOrigin(),
       sessionId,
-      type,
+      GAME_SCORE_READ_TYPE,
     )
     scoreRead.read(
       scoreAnswerRequest(
-        () => fetchGameHighScores(fetch, endpoint, type),
+        () => fetchGameHighScores(fetch, endpoint, GAME_SCORE_READ_TYPE),
         'Game high scores load failed',
         { endpoint, sessionId },
       ),

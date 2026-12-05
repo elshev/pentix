@@ -7,7 +7,8 @@
  * that game and follows the replacement rule of `replayed-sessions.ts`.
  *
  * A body with `engineId` names a demo engine, so its player is the AI user of that
- * engine and the request needs no token.
+ * engine and the request needs no token. Such a body may omit `gameId`; the AI
+ * session then gets a game of its own.
  */
 import {
   createNoopLogger,
@@ -168,12 +169,6 @@ export async function importFinishedSession(
     throw new HttpError(
       HttpStatus.badRequest400,
       'pieceIds must hold one id more than the number of pieces.',
-    )
-  }
-  if (request.engineId !== undefined && request.gameId === undefined) {
-    throw new HttpError(
-      HttpStatus.badRequest400,
-      'A demo replay must name the game it replays.',
     )
   }
   if (

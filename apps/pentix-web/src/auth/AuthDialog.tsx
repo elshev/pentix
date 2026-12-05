@@ -9,8 +9,10 @@ import { useRef, useState } from 'react'
 
 import { Modal } from '../modal/Modal.tsx'
 import {
+  AUTH_FIELD_METADATA,
   authFormProblem,
   PASSWORD_MISMATCH_MESSAGE,
+  passwordAutoComplete,
 } from './authForm.ts'
 import type { AuthMode } from './useAuth.ts'
 
@@ -87,24 +89,32 @@ export function AuthDialog({
         <h2 className="dialog__title" id="auth-dialog-title">
           {TITLES[mode]}
         </h2>
-        <label className="dialog__field">
+        <label
+          className="dialog__field"
+          htmlFor={AUTH_FIELD_METADATA.name.id}
+        >
           <span>Name</span>
           <input
             ref={nameRef}
+            id={AUTH_FIELD_METADATA.name.id}
             type="text"
-            name="name"
-            autoComplete="username"
+            name={AUTH_FIELD_METADATA.name.name}
+            autoComplete={AUTH_FIELD_METADATA.name.autoComplete}
             maxLength={USER_NAME_MAX_LENGTH}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </label>
-        <label className="dialog__field">
+        <label
+          className="dialog__field"
+          htmlFor={AUTH_FIELD_METADATA.password.id}
+        >
           <span>Password</span>
           <input
+            id={AUTH_FIELD_METADATA.password.id}
             type="password"
-            name="password"
-            autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+            name={AUTH_FIELD_METADATA.password.name}
+            autoComplete={passwordAutoComplete(mode)}
             maxLength={PASSWORD_MAX_LENGTH}
             value={password}
             onChange={(event) => {
@@ -114,12 +124,17 @@ export function AuthDialog({
           />
         </label>
         {mode === 'register' && (
-          <label className="dialog__field">
+          <label
+            className="dialog__field"
+            htmlFor={AUTH_FIELD_METADATA.confirmation.id}
+          >
             <span>Repeat password</span>
             <input
+              id={AUTH_FIELD_METADATA.confirmation.id}
               type="password"
-              name="passwordConfirmation"
-              autoComplete="new-password"
+              name={AUTH_FIELD_METADATA.confirmation.name}
+              autoComplete={AUTH_FIELD_METADATA.confirmation.autoComplete}
+              {...AUTH_FIELD_METADATA.confirmation.ignoreAttributes}
               maxLength={PASSWORD_MAX_LENGTH}
               value={confirmation}
               onChange={(event) => {

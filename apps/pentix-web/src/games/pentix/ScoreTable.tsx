@@ -5,7 +5,10 @@ import {
   latestHumanSessionId,
   type HighScoreRow,
 } from '../../api/highScores.ts'
-import { withCurrentPlayerRow } from './highScoreRows.ts'
+import {
+  SCORE_ACTION_HEADERS,
+  withCurrentPlayerRow,
+} from './highScoreRows.ts'
 import { ScoreRow } from './ScoreRow.tsx'
 
 interface ScoreTableProps {
@@ -50,14 +53,18 @@ export function ScoreTable({
           </th>
           <th scope="col">Date</th>
           {onOpenGameScores === undefined ? null : (
-            <th scope="col" className="scores__game">
-              Game
-            </th>
+            <th
+              scope="col"
+              className="scores__game"
+              aria-label={SCORE_ACTION_HEADERS.game}
+            />
           )}
           {onStartReplay === undefined ? null : (
-            <th scope="col" className="scores__play">
-              Play
-            </th>
+            <th
+              scope="col"
+              className="scores__play"
+              aria-label={SCORE_ACTION_HEADERS.play}
+            />
           )}
         </tr>
       </thead>

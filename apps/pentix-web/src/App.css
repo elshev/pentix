@@ -719,7 +719,26 @@
 }
 
 .scores__row--ai {
-  color: #7dd3fc;
+  color: #cbd5e1;
+}
+
+/* The AI row keeps a neutral gray gradient over the text, so it reads as the
+   quieter origin beside the human ink and the amber current-player row. The
+   supports block leaves the solid gray fallback in place when text clipping is
+   not available, and the action buttons reset their own fill. */
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  .scores__row--ai td {
+    background-image: linear-gradient(90deg, #e5e7eb, #6b7280);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+  }
+
+  .scores__row--ai .scores__row-button {
+    color: #cbd5e1;
+    -webkit-text-fill-color: currentColor;
+  }
 }
 
 .scores__row--current {
@@ -745,12 +764,13 @@
   text-align: right;
 }
 
-/* The row action: one compact button that opens the game of that row. */
+/* The row action: one compact button that opens the game of that row. The
+   visible label is `...`, so the column only has to fit that label. */
 .scores__game {
-  width: 4.4rem;
+  width: 2.2rem;
 }
 
-/* The replay action: one play glyph in its own column, after `Game`. */
+/* The replay action: one play glyph in its own column, after the game column. */
 .scores__play {
   width: 2.2rem;
   text-align: center;

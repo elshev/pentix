@@ -2,7 +2,11 @@
 import { useRef } from 'react'
 
 import { Modal } from '../../modal/Modal.tsx'
-import { PLAY_GLYPH, SCORE_ACTION_DISABLED_TITLE } from './highScoreRows.ts'
+import {
+  PLAY_GLYPH,
+  SCORE_ACTION_DISABLED_TITLE,
+  visibleGameScoreRows,
+} from './highScoreRows.ts'
 import { ScoreFilter } from './ScoreFilter.tsx'
 import { ScoreStateLine } from './ScoreStateLine.tsx'
 import {
@@ -44,11 +48,12 @@ export function GameHighScoreDialog({
   onClose,
 }: GameHighScoreDialogProps) {
   const { state, rows } = scores
+  const visibleRows = visibleGameScoreRows(rows, showAiScores)
   const closeRef = useRef<HTMLButtonElement>(null)
   // A `Play` press starts a game behind the replay overlay, so focus must not
   // return to the row button that could then take a stray key press.
   const skipFocusReturn = useRef(false)
-  const line = scoreStateLine(state, rows.length, GAME_STATE_TEXTS)
+  const line = scoreStateLine(state, visibleRows.length, GAME_STATE_TEXTS)
 
   function startReplay(): void {
     skipFocusReturn.current = true
@@ -96,7 +101,7 @@ export function GameHighScoreDialog({
       <ScoreStateLine text={line} />
       <div className="game-scores__scroll">
         <div className="scores__scroll">
-          <ScoreTable rows={rows} label="Game high scores" />
+          <ScoreTable rows={visibleRows} label="Game high scores" />
         </div>
       </div>
     </Modal>

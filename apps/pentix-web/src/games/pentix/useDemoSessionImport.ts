@@ -1,8 +1,9 @@
 /**
- * Sends the finished session of each demo board to the server while the board
- * set replays a stored game. The body names the game, the engine, and the seed
- * column of that board, so the server replays it, lands it on that game, and
- * applies the same replacement rule that it applies to the player.
+ * Sends the finished session of each demo board to the server. The body names the
+ * engine and the seed column of that board. When the board set replays a stored
+ * game it also names the game, so the server lands the session on that game.
+ * When the board set is a fresh player game it omits the game id, so the server
+ * creates a game for that AI session.
  *
  * One board sends one import per session id. A failure writes one warning and
  * leaves every timer running.
@@ -21,8 +22,8 @@ import type { GameState } from '../../engine/gameReducer.ts'
 import { clientLogger } from '../../logging/clientLogger.ts'
 
 /**
- * Watches the replay value and the demo boards. A finished rail session sends
- * one import, and a board that finishes outside a replay sends none.
+ * Watches the board-set origin and the demo boards. A finished rail session of a
+ * player board set sends one import; an attract demo sends none.
  */
 export function useDemoSessionImport(
   state: GameState,
@@ -30,14 +31,14 @@ export function useDemoSessionImport(
 ): void {
   const sentSessionIds = useRef(new Set<string>())
   const importedCallback = useRef(onImported)
-  const { replay, game, demoBoards } = state
+  const { replay, game, demoBoards, boardSetOrigin } = state
 
   useEffect(() => {
     importedCallback.current = onImported
   }, [onImported])
 
   useEffect(() => {
-    if (replay === undefined) {
+    if (boardSetOrigin !== 'player') {
       return
     }
 
@@ -55,7 +56,7 @@ export function useDemoSessionImport(
         fetch,
         endpoint,
         buildSessionImportBody(game, board.log, {
-          gameId: replay.gameId,
+          ...(replay === undefined ? {} : { gameId: replay.gameId }),
           engineId: board.engineId,
           seedColumn: board.seedColumn,
         }),
@@ -73,5 +74,5 @@ export function useDemoSessionImport(
           })
         })
     }
-  }, [replay, game, demoBoards])
+  }, [boardSetOrigin, replay, game, demoBoards])
 }

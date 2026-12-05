@@ -71,11 +71,17 @@ The browser keeps the token in `localStorage` under `pentix.auth.token`, so a
 reload, a tab close, and a browser restart keep the player signed in. One
 `GET /v1/auth/session` at page start validates the value. A `401` deletes it, and
 a network failure keeps it for the next start. A page without a valid token is a
-guest: it plays every mode, sends no `POST /v1/session-imports`, and shows
-`Sign in to save your score` at game over. The header holds one `Log in` button
-for a guest, and the player name with `Log out` for a signed-in player. Both
-forms live in one dialog, and the switch to the register form sits inside it. An
-external identity provider is a later change, and the `design.md` of
+guest: it plays every mode, sends no player `POST /v1/session-imports`, and shows
+`Sign in to save your score` at game over. The rail sessions of that player board
+set still send their AI imports, so the AI table can gain rows. The header holds
+one `Log in` button for a guest, and the player name with `Log out` for a signed-in
+player. Both forms live in one dialog, and the switch to the register form sits
+inside it. `AUTH_FIELD_METADATA` in `apps/pentix-web/src/auth/authForm.ts` gives
+each field its stable id, name, and `autocomplete` value. The name field is
+`username`. The password field is `current-password` or `new-password`. The
+repeat-password field is `off` with the four vendor ignore attributes. A password
+manager fills and saves the first two fields but not the repeat field.
+An external identity provider is a later change, and the `design.md` of
 `add-player-authentication` lists the operator work that each provider needs.
 
 ## Game And Session Lifecycle
@@ -168,11 +174,15 @@ The SQLite reader accepts only a value that holds the UTC date form `YYYY-MM-DDT
 
 `GET /v1/high-scores/{sessionId}/game` serves one game's best results for the dialog. `apps/pentix-server/src/game-high-scores.ts` ranks the finished sessions of the game of `sessionId`, keeps the first row of each user, and caps the answer at `GAME_HIGH_SCORE_ROW_COUNT` (`20`). The cap follows the user dedupe, so a user with several rows never shrinks the list below the available users. It answers `gameId`, `type`, and the same five-position entries as the list read. A session of a user that is no longer retained counts as `human` and carries the user id as its name.
 
+The browser right panel defaults to `High scores` and reads the list on the first paint. Its row action is one `...` button with the accessible name `Game scores for <name>`, and a double-click on a stored row opens the same dialog. The two action columns carry no visible header. An AI row uses a neutral gray text gradient. Each stored import refreshes the list even while the rail is visible, so the table already holds the new row when the operator selects it.
+
+The game dialog `GameHighScoreDialog` reads `GET /v1/high-scores/{sessionId}/game?type=both` once per open and keeps the at-most-`20` answer. The shared `AI` checkbox filters those cached rows locally, so it sends no second request. `visibleGameScoreRows` in `apps/pentix-web/src/games/pentix/highScoreRows.ts` is the one filter rule. A game that started from a replay shows `New game` at game over, so the restart action is not read as replaying the same stored game.
+
 `GET /v1/games/{gameId}/replays` serves a replay. `apps/pentix-server/src/game-replays.ts` returns `game` with `width`, `height`, one row-major `0`/`1` line in `board`, and a base64 `pieceIds` string with one byte per id. Each entry of `bestSessions` carries the log's `actions` array, and entry `i` belongs to `pieceIds[i]`. An AI entry omits every `T` code, because demo playback adds the tick after each action and after the log ends. A human entry keeps its recorded `T` codes. A client replays an action list against the compact game, or it starts a human game on the same piece sequence with `POST /v1/game-sessions` and `game.id`.
 
 The browser client starts one replay of a stored game from the `Play` button of a stored row. `apps/pentix-server/src/replay-targets.ts` answers that start through `GET /v1/high-scores/{sessionId}/replay`, which carries the compact game and the opening level of the stored log. The body carries no action log, because a log of a long session is the largest value the server holds. The client rebuilds one `PentixGame` from `game.pieceIds` and `game.cells` through `decodePieceIds` and `decodeBoardCells` in `apps/pentix-web/src/api/replayTarget.ts`. `apps/pentix-web/src/games/pentix/useReplayStart.ts` shows one overlay over the board stage while it reads. That overlay shows `Loading…`, then the countdown `3`, `2`, and `1` at `REPLAY_COUNTDOWN_STEP_MS` (`700`) each. The `replay` action of `apps/pentix-web/src/engine/gameReducer.ts` then opens the player session and every rail session on the stored game at that level. Every rail session also keeps its seed column and its own action log.
 
-A finished replay lands on the stored game. `apps/pentix-server/src/replayed-sessions.ts` holds the score replacement rule, which keeps one result per user per game. A replay that scores higher replaces the older session log and its row. A replay that scores equal or lower stores nothing and answers `200` with `stored` `false`. The rule stores the new log and its row before it deletes the older ones, so a failed write never deletes a result. `GameSessionRepository.delete` and `HighScoreRepository.delete` delete those older rows. `HighScoreService.remove` and `PentixGameLifecycle.forgetSession` keep the memory tables in step. A rail board sends its finished session through the same import with `engineId` and `seedColumn`. The server therefore takes the player from that engine's AI user and applies the same rule.
+A finished replay lands on the stored game. `apps/pentix-server/src/replayed-sessions.ts` holds the score replacement rule, which keeps one result per user per game. A replay that scores higher replaces the older session log and its row. A replay that scores equal or lower stores nothing and answers `200` with `stored` `false`. The rule stores the new log and its row before it deletes the older ones, so a failed write never deletes a result. `GameSessionRepository.delete` and `HighScoreRepository.delete` delete those older rows. `HighScoreService.remove` and `PentixGameLifecycle.forgetSession` keep the memory tables in step. Every rail board of a player board set sends its finished session through the same import with `engineId` and `seedColumn`. A replay body also carries `gameId`. A fresh player game omits it, so the server creates a game for that AI session. The server takes the player from that engine's AI user and applies the replacement rule when a stored game is named.
 
 Both reads take their list from `apps/pentix-server/src/best-sessions.ts`. `rankAllGameSessions` keeps the `game-over` sessions of one game and orders them by score descending, then the earlier achievement date, then the session id. `rankGameSessions` caps that list at `bestSessionCount` for the detail and the replay. The date comes from the high-score row when one exists, and from the UUIDv7 timestamp of the session id otherwise. The parameter defaults to `9` and accepts `1` to `32`.
 

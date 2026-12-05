@@ -105,7 +105,7 @@ export interface DemoBoardState {
   readonly session: PentixGameSession
   /** The column of this board's seed mino, so a replay import reproduces it. */
   readonly seedColumn: number
-  /** The codes this board applied, recorded only while a replay runs. */
+  /** The codes this board applied, recorded during a player board set. */
   readonly log: PlayerActionLog
 }
 
@@ -114,6 +114,9 @@ export interface ReplayCycle {
   readonly gameId: string
   readonly level: number
 }
+
+/** Whether the current board set started as a player game or an attract demo. */
+export type BoardSetOrigin = 'demo' | 'player'
 
 export interface GameState {
   readonly phase: GamePhase
@@ -131,6 +134,8 @@ export interface GameState {
   readonly demoBoards: readonly DemoBoardState[]
   /** The action log of the current player session, empty outside one. */
   readonly playerLog: PlayerActionLog
+  /** Whether the board set belongs to a player game or an attract demo. */
+  readonly boardSetOrigin: BoardSetOrigin
   /** The stored game that this board set replays, or `undefined` outside one. */
   readonly replay?: ReplayCycle
 }
@@ -423,6 +428,7 @@ function startSession(
       phase === 'playing'
         ? emptyPlayerLog(session.statistics.level)
         : state.playerLog,
+    boardSetOrigin: phase === 'playing' ? 'player' : 'demo',
     replay:
       target === undefined
         ? undefined
@@ -523,8 +529,8 @@ function activeDemoBoard(
 
 /**
  * Appends one applied code of a demo board to that board's own log. A board
- * records only while the state carries a replay, and a code that the board
- * blocked leaves the log alone.
+ * records during a player board set, and a code that the board blocked leaves
+ * the log alone.
  */
 function recordBoardCode(
   log: PlayerActionLog,
@@ -562,7 +568,7 @@ function applyDemoBoardAdvance(
             ...entry,
             session: result.session,
             log:
-              state.replay === undefined
+              state.boardSetOrigin === 'demo'
                 ? entry.log
                 : recordBoardCode(
                     entry.log,
@@ -641,6 +647,7 @@ export function createInitialState(
     session,
     demoBoards,
     playerLog: emptyPlayerLog(session.statistics.level),
+    boardSetOrigin: isDemoPhase(phase) ? 'demo' : 'player',
   }
 }
 
