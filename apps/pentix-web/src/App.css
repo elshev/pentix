@@ -792,9 +792,10 @@
   border-color: rgba(125, 211, 252, 0.2);
 }
 
-/* The game popup sits over the page, above the high-score panel. The table
-   scrolls inside a bounded box, so twenty rows never grow the page. */
-.game-scores {
+/* The one popup layer. A popup renders through `Modal`, so the overlay, the
+   centering grid, and the dim backdrop live here, and each popup card keeps its
+   own skin. The layer sits over the page and under the loading layer. */
+.modal {
   position: fixed;
   inset: 0;
   z-index: 40;
@@ -805,6 +806,13 @@
   backdrop-filter: blur(2px);
 }
 
+/* The card takes focus only when it holds no focusable control. */
+.modal__card {
+  outline: none;
+}
+
+/* The game popup keeps its own card skin inside the popup layer. The table
+   scrolls inside a bounded box, so twenty rows never grow the page. */
 .game-scores__card {
   display: grid;
   gap: 0.6rem;
@@ -1173,27 +1181,21 @@
   filter: brightness(1.05);
 }
 
-/* The one authentication dialog over the page. */
-.dialog {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: grid;
-  place-items: center;
-  padding: 1rem;
-  background: rgba(4, 8, 16, 0.72);
-  backdrop-filter: blur(3px);
-}
-
+/* The one authentication popup card inside the popup layer. The form holds the
+   row layout, because the card of the layer stays the dialog element. */
 .dialog__card {
-  display: grid;
-  gap: 0.7rem;
   width: min(22rem, 100%);
   padding: 1.2rem;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: linear-gradient(135deg, rgba(17, 25, 40, 0.98), rgba(26, 41, 74, 0.96));
   box-shadow: 0 24px 80px rgba(4, 10, 24, 0.45);
+}
+
+/* The form fills the card and keeps the one row layout of the popup. */
+.dialog__form {
+  display: grid;
+  gap: 0.7rem;
 }
 
 .dialog__title {

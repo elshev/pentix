@@ -120,19 +120,26 @@ export interface GameKeyContext {
   readonly textEntry: boolean
   /** False while a pending replay start owns the board stage. */
   readonly enabled: boolean
+  /** True while a modal view is open, so the modal keeps every key. */
+  readonly modalOpen: boolean
 }
 
 /**
- * Decides one keydown for the game listener. A text field keeps its own keys. A
- * key that the mapping knows is always swallowed, so the page never scrolls under
- * the board. A pending replay start blocks the action itself, so Space and Enter
- * start nothing while the countdown runs.
+ * Decides one keydown for the game listener. A modal view keeps every key. A
+ * text field keeps its own keys. A key that the mapping knows is always
+ * swallowed, so the page never scrolls under the board. A pending replay start
+ * blocks the action itself, so Space and Enter start nothing while the countdown
+ * runs.
  */
 export function readGameKey(
   key: string,
   phase: GamePhase,
   context: GameKeyContext,
 ): GameKeyDecision {
+  if (context.modalOpen) {
+    return { swallow: false }
+  }
+
   if (context.textEntry) {
     return { swallow: false }
   }

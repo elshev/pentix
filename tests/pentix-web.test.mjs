@@ -113,6 +113,13 @@ import {
   loadingSnapshot,
 } from '../apps/pentix-web/src/loading/loadingStore.ts'
 import {
+  closeModal,
+  hasOpenModal,
+  isTopModal,
+  modalSnapshot,
+  openModal,
+} from '../apps/pentix-web/src/modal/modalStore.ts'
+import {
   configuredSentryDsn,
   configuredSentryEnvironment,
   createMicroSentryReporter,
@@ -3322,8 +3329,8 @@ test('a replay import accepts 200 and 201 and refuses another status', async () 
 })
 
 test('a pending replay start blocks the game keys', () => {
-  const running = { textEntry: false, enabled: true }
-  const pending = { textEntry: false, enabled: false }
+  const running = { textEntry: false, enabled: true, modalOpen: false }
+  const pending = { textEntry: false, enabled: false, modalOpen: false }
 
   // the mapping alone would start a game from these phases
   assert.deepEqual(mapKeyToAction('Enter', 'game-over'), { type: 'start' })
@@ -3348,10 +3355,37 @@ test('a pending replay start blocks the game keys', () => {
 
   // a text field keeps its keys, and an unmapped key is left alone
   assert.deepEqual(
-    readGameKey('Enter', 'game-over', { textEntry: true, enabled: true }),
+    readGameKey('Enter', 'game-over', {
+      textEntry: true,
+      enabled: true,
+      modalOpen: false,
+    }),
     { swallow: false },
   )
   assert.deepEqual(readGameKey('x', 'playing', running), { swallow: false })
+})
+
+test('an open modal view keeps every game key', () => {
+  const modalOpen = { textEntry: false, enabled: true, modalOpen: true }
+
+  for (const [key, phase] of [
+    ['Enter', 'game-over'],
+    [' ', 'game-over'],
+    [' ', 'demo'],
+    ['Enter', 'demo-over'],
+    ['7', 'game-over'],
+    ['5', 'playing'],
+    ['r', 'playing'],
+    ['p', 'playing'],
+    ['ArrowLeft', 'playing'],
+    ['ArrowUp', 'paused'],
+    ['+', 'game-over'],
+  ]) {
+    // the mapping alone would start, move, or retune the game from these phases
+    assert.notEqual(mapKeyToAction(key, phase), undefined)
+    // the modal keeps the key, so the page keeps its place and the game no action
+    assert.deepEqual(readGameKey(key, phase, modalOpen), { swallow: false })
+  }
 })
 
 test('a running player game disables the stored row actions', () => {
@@ -3646,6 +3680,68 @@ test('a repeated stop changes nothing', () => {
   stop()
 
   assert.deepEqual(loadingSnapshot(), { isLoading: false, message: '' })
+})
+
+test('one open reports the count and the top', () => {
+  const handle = openModal()
+
+  assert.deepEqual(modalSnapshot(), { modalCount: 1, topId: handle.id })
+  assert.equal(hasOpenModal(), true)
+  assert.equal(isTopModal(handle.id), true)
+
+  handle.close()
+  assert.deepEqual(modalSnapshot(), { modalCount: 0, topId: undefined })
+  assert.equal(hasOpenModal(), false)
+  assert.equal(isTopModal(handle.id), false)
+})
+
+test('the newest of two open views is the top', () => {
+  const lower = openModal()
+  const upper = openModal()
+
+  assert.deepEqual(modalSnapshot(), { modalCount: 2, topId: upper.id })
+
+  upper.close()
+  assert.deepEqual(modalSnapshot(), { modalCount: 1, topId: lower.id })
+
+  lower.close()
+  assert.deepEqual(modalSnapshot(), { modalCount: 0, topId: undefined })
+})
+
+test('a lower close keeps the top view', () => {
+  const lower = openModal()
+  const upper = openModal()
+
+  lower.close()
+
+  assert.deepEqual(modalSnapshot(), { modalCount: 1, topId: upper.id })
+
+  upper.close()
+  assert.deepEqual(modalSnapshot(), { modalCount: 0, topId: undefined })
+})
+
+test('a repeated close changes nothing', () => {
+  const handle = openModal()
+
+  handle.close()
+  handle.close()
+  handle.close()
+
+  assert.deepEqual(modalSnapshot(), { modalCount: 0, topId: undefined })
+  assert.equal(hasOpenModal(), false)
+})
+
+test('a close of an unknown id changes nothing', () => {
+  const handle = openModal()
+  const first = modalSnapshot()
+
+  closeModal(handle.id + 1000)
+
+  assert.deepEqual(modalSnapshot(), first)
+
+  handle.close()
+  closeModal(handle.id)
+  assert.deepEqual(modalSnapshot(), { modalCount: 0, topId: undefined })
 })
 
 

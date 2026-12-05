@@ -1,10 +1,11 @@
 /**
- * DeepSeek v4 Pro Max (2 min of thinking). It enumerates every reachable
- * orientation and target column, lands the piece in each candidate, and
- * simulates the lock and the cleared rows. It ranks placements on cleared
- * rows, drop score, board height, holes, and bumpiness. It returns the fewest
- * rotations and sideways moves that reach the best placement, then one hard
- * drop.
+ * DeepSeek v4 Pro Max (12 min of thinking). It enumerates every orientation and
+ * every target column and replays the caller of each candidate action string. It
+ * scores a placement on the lock points, the drop points, the cleared rows, and
+ * the empty board, then subtracts penalties for covered holes and for a high or
+ * uneven stack. It returns the string with the best score. That string ends at
+ * the hard drop, unless one trailing side step enters a pocket that a straight
+ * drop cannot reach.
  *
  * Authored from docs/demo-engine-task.md and wrapped by the shared adapter.
  * The planning body is kept as authored.
@@ -14,32 +15,29 @@ import { adaptAuthoredPlan } from '../demo-engine-toolkit.js'
 export const id = 'deepseek-v4-pro-max'
 export const name = 'DeepSeek v4 Pro Max'
 export const description =
-  'DeepSeek v4 Pro Max (2 min of thinking): enumerates every reachable orientation and target column, lands the piece in each candidate, and simulates the lock and the cleared rows. It ranks each placement on cleared rows, drop score, board height, holes, and bumpiness, then returns the fewest rotations and sideways moves that reach the best placement followed by one hard drop.'
+  'DeepSeek v4 Pro Max (12 min of thinking): replays every orientation, target column, and trailing side step through a model of the caller, scores the lock points, the drop points, the cleared rows, and the empty board, and subtracts covered holes, stack height, and bumpiness before it returns the shortest winning log.'
 
-// Enumerates each reachable orientation and target column. It lands the piece
-// in each one and simulates the lock and the cleared rows. It scores a
-// placement on its cleared rows, drop score, board height, holes, and
-// bumpiness, then outputs the fewest rotations and sideways moves that reach
-// the best placement followed by one hard drop.
+// The planner enumerates every orientation and every target column.
+// The planner replays each candidate action string through a model of the caller.
+// The planner scores the lock points, the drop points, the cleared rows, and the empty board.
+// The planner subtracts penalties for covered holes and for a high or uneven stack.
+// The planner keeps the best score, then the shortest string, then the fewest kicks.
+// The planner appends one side step only when a straight drop cannot reach the pocket.
 function authoredPlan(
   board: number[][],
   piece: { row: number; column: number }[][],
   position: { row: number; column: number },
 ): string {
-  const height: number = board.length
-  const width: number = height > 0 ? board[0].length : 0
-  if (height === 0 || width === 0 || piece.length === 0) {
+  const height = board.length
+  const width = height > 0 ? board[0].length : 0
+  if (width < 1 || height < 1 || piece.length < 1) {
     return ''
   }
-  const orientations = piece
-  const minos: number = orientations[0].length
+  const orientationCount = piece.length
+  const minos = piece[0].length
 
-  function fits(
-    cells: { row: number; column: number }[],
-    row: number,
-    column: number,
-  ): boolean {
-    for (const cell of cells) {
+  function fits(orientation: number, row: number, column: number): boolean {
+    for (const cell of piece[orientation]) {
       const r = row + cell.row
       const c = column + cell.column
       if (c < 0 || c >= width || r >= height) {
@@ -52,53 +50,117 @@ function authoredPlan(
     return true
   }
 
-  function landingRow(
-    cells: { row: number; column: number }[],
-    column: number,
-  ): number | null {
-    let minOffset = 0
-    for (const cell of cells) {
-      if (cell.row < minOffset) {
-        minOffset = cell.row
-      }
-    }
-    let row = -minOffset
-    if (!fits(cells, row, column)) {
-      return null
-    }
-    while (fits(cells, row + 1, column)) {
-      row += 1
-    }
-    return row
+  function canDrop(orientation: number, row: number, column: number): boolean {
+    return fits(orientation, row + 1, column)
   }
 
-  function columnHeight(b: number[][], column: number): number {
+  function applyAction(
+    state: { orientation: number; row: number; column: number; kicks: number },
+    action: string,
+  ): void {
+    if (action === 'L') {
+      if (fits(state.orientation, state.row, state.column - 1)) {
+        state.column -= 1
+      }
+    } else if (action === 'R') {
+      if (fits(state.orientation, state.row, state.column + 1)) {
+        state.column += 1
+      }
+    } else if (action === 'C' || action === 'A') {
+      const next = action === 'C'
+        ? (state.orientation + 1) % orientationCount
+        : (state.orientation - 1 + orientationCount) % orientationCount
+      if (fits(next, state.row, state.column)) {
+        state.orientation = next
+        return
+      }
+      const shifts = [-1, 1, -2, 2]
+      for (const shift of shifts) {
+        if (fits(next, state.row, state.column + shift)) {
+          state.orientation = next
+          state.column += shift
+          state.kicks += 1
+          return
+        }
+      }
+      if (fits(next, state.row - 1, state.column)) {
+        state.orientation = next
+        state.row -= 1
+        state.kicks += 1
+      }
+    } else if (action === 'H') {
+      while (canDrop(state.orientation, state.row, state.column)) {
+        state.row += 1
+      }
+    }
+  }
+
+  function simulate(
+    actions: string,
+  ): { orientation: number; row: number; column: number; dropRow: number; fell: boolean; kicks: number } {
+    const state = { orientation: 0, row: position.row, column: position.column, kicks: 0 }
+    let dropRow = -1
+    let fell = false
+    let i = 0
+    while (i < actions.length) {
+      const action = actions[i]
+      const beforeRow = state.row
+      applyAction(state, action)
+      if (action === 'H') {
+        dropRow = beforeRow
+        fell = state.row > beforeRow
+      }
+      i += 1
+      if (canDrop(state.orientation, state.row, state.column)) {
+        state.row += 1
+      } else {
+        if (i < actions.length) {
+          // The piece rests here, so one more action applies before the locking tick.
+          const lastAction = actions[i]
+          const beforeLastRow = state.row
+          applyAction(state, lastAction)
+          if (lastAction === 'H') {
+            dropRow = beforeLastRow
+            fell = state.row > beforeLastRow
+          }
+          i += 1
+          if (canDrop(state.orientation, state.row, state.column)) {
+            state.row += 1
+          }
+          while (canDrop(state.orientation, state.row, state.column)) {
+            state.row += 1
+          }
+          return { orientation: state.orientation, row: state.row, column: state.column, dropRow, fell, kicks: state.kicks }
+        }
+        return { orientation: state.orientation, row: state.row, column: state.column, dropRow, fell, kicks: state.kicks }
+      }
+    }
+    while (canDrop(state.orientation, state.row, state.column)) {
+      state.row += 1
+    }
+    return { orientation: state.orientation, row: state.row, column: state.column, dropRow, fell, kicks: state.kicks }
+  }
+
+  function scorePlacement(
+    placement: { orientation: number; row: number; column: number; dropRow: number; fell: boolean },
+  ): number {
+    const copy: number[][] = []
     for (let r = 0; r < height; r += 1) {
-      if (b[r][column] === 1) {
-        return height - r
-      }
+      copy.push(board[r].slice())
     }
-    return 0
-  }
-
-  function settle(
-    cells: { row: number; column: number }[],
-    row: number,
-    column: number,
-  ): { board: number[][]; cleared: number[] } {
-    const b = board.map((r) => r.slice())
-    for (const cell of cells) {
-      const r = row + cell.row
-      const c = column + cell.column
-      if (r >= 0 && c >= 0 && c < width) {
-        b[r][c] = 1
+    for (const cell of piece[placement.orientation]) {
+      const r = placement.row + cell.row
+      const c = placement.column + cell.column
+      if (r < 0 || r >= height || c < 0 || c >= width) {
+        return Number.NEGATIVE_INFINITY
       }
+      copy[r][c] = 1
     }
     const cleared: number[] = []
     for (let r = 0; r < height; r += 1) {
       let full = true
       for (let c = 0; c < width; c += 1) {
-        if (b[r][c] !== 1) {
+        if (copy[r][c] === 0) {
           full = false
           break
         }
@@ -107,99 +169,172 @@ function authoredPlan(
         cleared.push(r)
       }
     }
-    if (cleared.length > 0) {
-      const result: number[][] = []
-      for (let r = 0; r < cleared.length; r += 1) {
-        result.push(new Array<number>(width).fill(0))
-      }
-      for (let r = 0; r < height; r += 1) {
-        if (cleared.indexOf(r) === -1) {
-          result.push(b[r].slice())
-        }
-      }
-      return { board: result, cleared }
+    let score = minos
+    if (placement.fell) {
+      score += Math.floor((minos * (height - placement.dropRow)) / 10)
     }
-    return { board: b, cleared }
-  }
-
-  function evaluate(b: number[][], cleared: number[], dropRow: number): number {
-    let score = 0
-    for (let i = 0; i < cleared.length; i += 1) {
-      const r = cleared[i]
-      score += 20 * (i + 1) * (10 + (height - r))
+    for (let index = 0; index < cleared.length; index += 1) {
+      score += (index + 1) * (10 + (height - cleared[index]))
     }
-    let empty = true
-    for (let r = 0; r < height && empty; r += 1) {
+    const after: number[][] = []
+    for (let r = 0; r < height; r += 1) {
+      if (cleared.indexOf(r) < 0) {
+        after.push(copy[r].slice())
+      }
+    }
+    while (after.length < height) {
+      after.unshift(Array<number>(width).fill(0))
+    }
+    let anyFilled = false
+    for (let r = 0; r < height; r += 1) {
       for (let c = 0; c < width; c += 1) {
-        if (b[r][c] === 1) {
-          empty = false
-          break
+        if (after[r][c] === 1) {
+          anyFilled = true
         }
       }
     }
-    if (empty) {
+    if (!anyFilled) {
       score += 1000
     }
-    score += (minos * (height - dropRow)) / 10
-    const heights = new Array<number>(width).fill(0)
-    for (let c = 0; c < width; c += 1) {
-      heights[c] = columnHeight(b, c)
-    }
-    let aggregate = 0
     let holes = 0
     for (let c = 0; c < width; c += 1) {
-      aggregate += heights[c]
-      let sawBlock = false
+      let covered = false
       for (let r = 0; r < height; r += 1) {
-        if (b[r][c] === 1) {
-          sawBlock = true
-        } else if (sawBlock) {
+        if (after[r][c] === 1) {
+          covered = true
+        } else if (covered) {
           holes += 1
         }
       }
     }
-    let bumpiness = 0
-    for (let c = 0; c < width - 1; c += 1) {
-      bumpiness += Math.abs(heights[c] - heights[c + 1])
+    const altitudes: number[] = []
+    let maxAltitude = 0
+    for (let c = 0; c < width; c += 1) {
+      let altitude = 0
+      for (let r = 0; r < height; r += 1) {
+        if (after[r][c] === 1) {
+          altitude = height - r
+          break
+        }
+      }
+      altitudes.push(altitude)
+      if (altitude > maxAltitude) {
+        maxAltitude = altitude
+      }
     }
-    score -= aggregate * 2
-    score -= holes * 50
-    score -= bumpiness
+    let bumpiness = 0
+    for (let c = 1; c < width; c += 1) {
+      bumpiness += Math.abs(altitudes[c] - altitudes[c - 1])
+    }
+    score -= holes * 12
+    score -= maxAltitude
+    score -= bumpiness * 0.5
     return score
   }
 
+  let bestString = ''
   let bestScore = Number.NEGATIVE_INFINITY
-  let bestPlan = ''
+  let bestLength = Number.POSITIVE_INFINITY
+  let bestKicks = Number.POSITIVE_INFINITY
+  let bestHasSideStep = true
 
-  for (let k = 0; k < orientations.length; k += 1) {
-    const cells = orientations[k]
-    const rotationCount = Math.min(k, orientations.length - k)
+  function consider(
+    actions: string,
+    outcome: { orientation: number; row: number; column: number; dropRow: number; fell: boolean; kicks: number },
+    hasSideStep: boolean,
+  ): void {
+    const score = scorePlacement(outcome)
+    if (score > bestScore) {
+      bestScore = score
+      bestLength = actions.length
+      bestKicks = outcome.kicks
+      bestHasSideStep = hasSideStep
+      bestString = actions
+      return
+    }
+    if (score < bestScore) {
+      return
+    }
+    if (actions.length < bestLength) {
+      bestLength = actions.length
+      bestKicks = outcome.kicks
+      bestHasSideStep = hasSideStep
+      bestString = actions
+      return
+    }
+    if (actions.length > bestLength) {
+      return
+    }
+    if (outcome.kicks < bestKicks) {
+      bestKicks = outcome.kicks
+      bestHasSideStep = hasSideStep
+      bestString = actions
+      return
+    }
+    if (outcome.kicks > bestKicks) {
+      return
+    }
+    if (!hasSideStep && bestHasSideStep) {
+      bestHasSideStep = false
+      bestString = actions
+    }
+  }
+
+  const simple = ['', 'L', 'R', 'C', 'A']
+  for (const actions of simple) {
+    consider(actions, simulate(actions), false)
+  }
+
+  for (let orientation = 0; orientation < orientationCount; orientation += 1) {
+    const forward = orientation
+    const backward = orientationCount - orientation
+    let rotations = ''
+    if (forward <= backward) {
+      rotations = 'C'.repeat(forward)
+    } else {
+      rotations = 'A'.repeat(backward)
+    }
+    const rotated = { orientation: 0, row: position.row, column: position.column, kicks: 0 }
+    for (const action of rotations) {
+      applyAction(rotated, action)
+      if (canDrop(rotated.orientation, rotated.row, rotated.column)) {
+        rotated.row += 1
+      }
+    }
     for (let column = 0; column < width; column += 1) {
-      const row = landingRow(cells, column)
-      if (row === null) {
-        continue
+      const delta = column - rotated.column
+      const moves = delta > 0 ? 'R'.repeat(delta) : 'L'.repeat(-delta)
+      const base = rotations + moves + 'H'
+      consider(base, simulate(base), false)
+      const left = base + 'L'
+      const leftOutcome = simulate(left)
+      const leftColumn = column - 1
+      if (leftOutcome.column === leftColumn && leftOutcome.orientation === orientation) {
+        let straight = position.row
+        while (canDrop(orientation, straight, leftColumn)) {
+          straight += 1
+        }
+        if (straight < leftOutcome.row) {
+          // A side step counts only when a straight drop cannot reach the pocket.
+          consider(left, leftOutcome, true)
+        }
       }
-      const lateralCount = Math.abs(column - position.column)
-      const dropRow = position.row + rotationCount + lateralCount
-      if (dropRow > row) {
-        continue
-      }
-      const settled = settle(cells, row, column)
-      const score = evaluate(settled.board, settled.cleared, dropRow)
-      if (score > bestScore) {
-        bestScore = score
-        const rotateChars =
-          k <= orientations.length - k
-            ? 'C'.repeat(k)
-            : 'A'.repeat(orientations.length - k)
-        const delta = column - position.column
-        const slide = delta < 0 ? 'L'.repeat(-delta) : 'R'.repeat(delta)
-        bestPlan = rotateChars + slide + 'H'
+      const right = base + 'R'
+      const rightOutcome = simulate(right)
+      const rightColumn = column + 1
+      if (rightOutcome.column === rightColumn && rightOutcome.orientation === orientation) {
+        let straight = position.row
+        while (canDrop(orientation, straight, rightColumn)) {
+          straight += 1
+        }
+        if (straight < rightOutcome.row) {
+          consider(right, rightOutcome, true)
+        }
       }
     }
   }
 
-  return bestPlan
+  return bestString
 }
 
 export const plan = adaptAuthoredPlan(authoredPlan)
