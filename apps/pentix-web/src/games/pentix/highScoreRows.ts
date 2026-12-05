@@ -1,8 +1,31 @@
 /** The one play glyph of a stored row, so both tables show the same icon. */
 export const PLAY_GLYPH = '▶'
 
+/** The compact label of the row action that opens one game's high scores. */
+export const SCORE_OPEN_LABEL = '...'
+
+/** The accessible names of the two action columns, which carry no visible text. */
+export const SCORE_ACTION_HEADERS = Object.freeze({
+  game: 'Game scores',
+  play: 'Replay game',
+})
+
 /** The one title of a stored-row action that a running game blocks. */
 export const SCORE_ACTION_DISABLED_TITLE = 'Finish the game to use this action'
+
+/** The one compact read of a game dialog: both user types, filtered locally. */
+export const GAME_SCORE_READ_TYPE = 'both'
+
+/**
+ * True when a stored row may open the high scores of its game. The running
+ * player owns the board, and the current-player row has no stored game yet.
+ */
+export function canOpenGameScores(
+  isCurrent: boolean,
+  actionsDisabled: boolean,
+): boolean {
+  return !isCurrent && !actionsDisabled
+}
 
 /**
  * True while a player game owns the board, so a stored row offers no `Scores`
@@ -54,6 +77,21 @@ export function scoreRowName(row: HighScoreRow, isCurrent: boolean): string {
   const name = row.type === 'ai' ? `AI: ${row.name}` : row.name
 
   return isCurrent ? `${name} (you)` : name
+}
+
+/**
+ * Returns the rows that the game dialog shows. The one `both` answer stays
+ * cached, and the shared checkbox only chooses whether its AI rows are visible.
+ */
+export function visibleGameScoreRows(
+  rows: readonly HighScoreRow[],
+  showAiScores: boolean,
+): readonly HighScoreRow[] {
+  if (showAiScores) {
+    return rows
+  }
+
+  return Object.freeze(rows.filter((row) => row.type === 'human'))
 }
 
 /**

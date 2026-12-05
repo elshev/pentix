@@ -4866,14 +4866,37 @@ test('a replay import lands on the stored game', async () => {
     )
     assert.equal(unknownGame.status, 404)
 
-    // an engine body needs a game, and a seed fits the board width
-    const noGame = await postAs(
-      handle.url,
-      apiPath('/session-imports'),
-      { ...body, engineId: 'delphi5' },
-      account.token,
+    // an engine body without a game creates one, and a seed fits the board width
+    const noGame = await post(handle.url, apiPath('/session-imports'), {
+      ...body,
+      engineId: 'delphi5',
+      seedColumn: 0,
+    })
+    assert.equal(noGame.status, 201)
+    const noGameAnswer = SessionImportSchema.parse(await noGame.json())
+    assert.equal(noGameAnswer.stored, true)
+    const noGameTarget = ReplayTargetSchema.parse(
+      (
+        await getJson(
+          handle.url,
+          apiPath(`/high-scores/${noGameAnswer.sessionId}/replay`),
+        )
+      ).body,
     )
-    assert.equal(noGame.status, 400)
+    assert.notEqual(noGameTarget.game.id, target.game.id)
+    assertUuidV7(noGameTarget.game.id)
+    const aiTable = HighScoreListSchema.parse(
+      (await getJson(handle.url, apiPath('/high-scores?type=ai'))).body,
+    )
+    assert.ok(
+      aiTable.scores.some((entry) => entry[0] === noGameAnswer.sessionId),
+    )
+
+    const noSeed = await post(handle.url, apiPath('/session-imports'), {
+      ...body,
+      engineId: 'delphi5',
+    })
+    assert.equal(noSeed.status, 400)
 
     const badSeed = await post(
       handle.url,

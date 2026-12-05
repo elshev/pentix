@@ -5,10 +5,8 @@ import type { HighScoreRow } from '../../api/highScores.ts'
 import type { DemoBoardState, GameAction } from '../../engine/gameReducer.ts'
 import { DemoBoard } from './DemoBoard.tsx'
 import { HighScoreTable } from './HighScoreTable.tsx'
+import type { RightPanelId } from './rightPanel.ts'
 import type { HighScoreRead } from './useHighScores.ts'
-
-/** The two panels that the right column offers. */
-export type RightPanelId = 'demo-boards' | 'high-scores'
 
 interface RightPanelProps {
   readonly panel: RightPanelId

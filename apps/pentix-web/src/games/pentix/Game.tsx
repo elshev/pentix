@@ -19,7 +19,8 @@ import { clientLogger } from '../../logging/clientLogger.ts'
 import { BoardView } from './BoardView.tsx'
 import { Controls } from './Controls.tsx'
 import { Hud } from './Hud.tsx'
-import { RightPanel, type RightPanelId } from './RightPanel.tsx'
+import { DEFAULT_RIGHT_PANEL, type RightPanelId } from './rightPanel.ts'
+import { RightPanel } from './RightPanel.tsx'
 import { Settings } from './Settings.tsx'
 import { GameHighScoreDialog } from './GameHighScoreDialog.tsx'
 import { GameOverOverlay } from './GameOverOverlay.tsx'
@@ -101,6 +102,7 @@ export function Game({
     session,
     demoBoards,
     playerLog,
+    replay,
   } = state
   const level = session.statistics.level
   const extraLevel = extraLevelForBlockCount(session.statistics.blocks)
@@ -142,10 +144,25 @@ export function Game({
   }, [])
 
   // The right column shows one panel at a time. The rail keeps its timers behind
-  // the table, and the high-score read runs only while the table is selected.
-  const [rightPanel, setRightPanel] = useState<RightPanelId>('demo-boards')
+  // the table. A selection reads the table, and a stored import refreshes it even
+  // while the rail shows.
+  const [rightPanel, setRightPanel] = useState<RightPanelId>(DEFAULT_RIGHT_PANEL)
   const [showAiScores, setShowAiScores] = useState(false)
   const scores = useHighScores()
+  const initialScoreRead = useRef(false)
+  // A dialog toggle changes the shared value without a list read, so the hidden
+  // panel catches up once when the dialog closes.
+  const panelScoresStale = useRef(false)
+
+  // The default panel is the table, so a fresh page reads it once without a
+  // selection click. The handlers below keep their own one-read rule.
+  useEffect(() => {
+    if (initialScoreRead.current) {
+      return
+    }
+    initialScoreRead.current = true
+    scores.read(showAiScores)
+  }, [scores, showAiScores])
 
   // The game dialog reads the best results of the game that owns one stored row.
   // Its AI checkbox shares the panel value, so the two surfaces never disagree.
@@ -172,11 +189,10 @@ export function Game({
       : undefined
 
   function selectPanel(next: RightPanelId) {
-    if (next === rightPanel) {
-      return
+    if (next !== rightPanel) {
+      setRightPanel(next)
+      clientLogger.debug('Right panel changed', { panel: next })
     }
-    setRightPanel(next)
-    clientLogger.debug('Right panel changed', { panel: next })
     if (next === 'high-scores') {
       scores.read(showAiScores)
     }
@@ -191,9 +207,17 @@ export function Game({
     if (rightPanel === 'high-scores') {
       scores.read(next)
     }
-    if (gameScoresRow !== undefined) {
-      gameScores.read(gameScoresRow.sessionId, next)
+  }
+
+  // The dialog filters its cached both answer locally, so its checkbox changes
+  // only the shared value. The panel reads once when the dialog closes.
+  function changeDialogShowAiScores(next: boolean): void {
+    if (next === showAiScores) {
+      return
     }
+    setShowAiScores(next)
+    clientLogger.debug('AI scores shown', { ai: next })
+    panelScoresStale.current = true
   }
 
   function openGameScores(
@@ -202,11 +226,15 @@ export function Game({
   ): void {
     setGameScoresTrigger(trigger)
     setGameScoresRow(row)
-    gameScores.read(row.sessionId, showAiScores)
+    gameScores.read(row.sessionId)
   }
 
   function closeGameScores(): void {
     setGameScoresRow(undefined)
+    if (panelScoresStale.current) {
+      panelScoresStale.current = false
+      scores.read(showAiScores)
+    }
   }
 
   // A replay start reads the stored game, counts down, and then opens the whole
@@ -283,15 +311,14 @@ export function Game({
     dispatch,
   )
   useKeyboardControls(phase, dispatch, !replayPending)
-  // A finished game sends its import, and a visible table reads again once the
-  // row is stored, so the new score appears without a page reload. A guest sends
-  // nothing, and a refused token returns the page to the guest header.
+  // A finished game sends its import, and the score tables refresh once the
+  // row is stored. The list reads even while the rail shows, so the table is
+  // current when the operator selects it. A guest sends nothing, and a refused
+  // token returns the page to the guest header.
   const refreshScores = () => {
-    if (rightPanel === 'high-scores') {
-      scores.read(showAiScores)
-    }
+    scores.read(showAiScores)
     if (gameScoresRow !== undefined) {
-      gameScores.read(gameScoresRow.sessionId, showAiScores)
+      gameScores.read(gameScoresRow.sessionId)
     }
   }
   useSessionImport(state, token, refreshScores, onAuthRejected)
@@ -349,6 +376,7 @@ export function Game({
                 ready={gameOverReady}
                 dispatch={dispatch}
                 isGuest={token === undefined}
+                isReplay={replay !== undefined}
                 onLoginRequired={onLoginRequired}
               />
             )}
@@ -397,10 +425,10 @@ export function Game({
           returnFocusTo={gameScoresTrigger}
           replayName={gameScoresRow.name}
           showAiScores={showAiScores}
-          onShowAiScoresChange={changeShowAiScores}
+          onShowAiScoresChange={changeDialogShowAiScores}
           actionsDisabled={rowActionsDisabled}
           onStartReplay={() => {
-            setGameScoresRow(undefined)
+            closeGameScores()
             startReplay(gameScoresRow)
           }}
           onClose={closeGameScores}

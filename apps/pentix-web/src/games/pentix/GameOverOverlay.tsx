@@ -2,6 +2,7 @@
 import type { Dispatch } from 'react'
 
 import type { GameAction } from '../../engine/gameReducer.ts'
+import { restartActionLabel, restartActionTitle } from './gameOverLabels.ts'
 
 interface GameOverOverlayProps {
   /** True once the cooldown elapsed, so the buttons accept input. */
@@ -9,6 +10,8 @@ interface GameOverOverlayProps {
   readonly dispatch: Dispatch<GameAction>
   /** True while the page holds no bearer token. */
   readonly isGuest: boolean
+  /** True when the finished game started from a high-score replay. */
+  readonly isReplay: boolean
   /** Opens the login dialog from the game-over screen. */
   readonly onLoginRequired: () => void
 }
@@ -21,6 +24,7 @@ export function GameOverOverlay({
   ready,
   dispatch,
   isGuest,
+  isReplay,
   onLoginRequired,
 }: GameOverOverlayProps) {
   return (
@@ -31,11 +35,11 @@ export function GameOverOverlay({
           <button
             type="button"
             className="overlay__button"
-            title="Play again (Enter)"
+            title={restartActionTitle(isReplay)}
             disabled={!ready}
             onClick={() => dispatch({ type: 'restart' })}
           >
-            Play again
+            {restartActionLabel(isReplay)}
           </button>
           <button
             type="button"
