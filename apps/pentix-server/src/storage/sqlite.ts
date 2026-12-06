@@ -14,6 +14,8 @@ import {
   isUserType,
   isUtcDate,
   USER_TYPES_BY_TABLE,
+  type GameSessionResult,
+  type GameSessionStatus,
   type ILogger,
   type PentixGame,
   type SessionActionLog,
@@ -27,9 +29,14 @@ import type {
   GameSessionCollection,
   HighScoreCollection,
   HighScoreEntry,
+  StoredGameSession,
   UserCollection,
 } from './entities.js'
 import { StorageError } from './errors.js'
+import {
+  decodeSessionStatistics,
+  encodeSessionStatistics,
+} from './session-statistics.js'
 import type {
   AuthTokenRepository,
   CredentialRepository,
@@ -111,7 +118,9 @@ CREATE TABLE IF NOT EXISTS game_sessions (
   game_id TEXT NOT NULL,
   level INTEGER,
   seed_column INTEGER,
-  actions TEXT NOT NULL
+  actions TEXT NOT NULL,
+  status TEXT,
+  statistics TEXT
 );
 
 CREATE TABLE IF NOT EXISTS high_scores (
@@ -178,6 +187,8 @@ interface GameSessionRow {
   readonly level: number | null
   readonly seed_column: number | null
   readonly actions: string
+  readonly status: string | null
+  readonly statistics: string | null
   readonly game_row_id: string | null
   readonly game_name: string | null
   readonly game_width: number | null
@@ -547,6 +558,47 @@ function readSessionLog(row: GameSessionRow): SessionActionLog {
   })
 }
 
+/** Reads the finished status of an AI session result. */
+function readResultStatus(value: string | null): GameSessionStatus {
+  if (value !== 'game-over') {
+    throw new StorageError(
+      'Pentix storage contains an invalid AI session result status.',
+    )
+  }
+
+  return value
+}
+
+/** Reads one statistics-only AI session row. */
+function readSessionResult(row: GameSessionRow): StoredGameSession {
+  const label = `game session ${row.id}`
+  const level = readOptionalInteger(row.level, `${label} level`)
+  const seedColumn = readOptionalInteger(row.seed_column, `${label} seed column`)
+  readSessionGame(row)
+
+  return Object.freeze({
+    kind: 'result' as const,
+    result: Object.freeze({
+      id: row.id,
+      userId: row.user_id,
+      gameId: row.game_id,
+      status: readResultStatus(row.status),
+      statistics: decodeSessionStatistics(row.statistics, row.id),
+      ...(level === undefined ? {} : { level }),
+      ...(seedColumn === undefined ? {} : { seedColumn }),
+    }),
+  })
+}
+
+/** Reads one session row as a human log or a statistics-only AI result. */
+function readStoredSession(row: GameSessionRow): StoredGameSession {
+  if (row.statistics !== null) {
+    return readSessionResult(row)
+  }
+
+  return Object.freeze({ kind: 'log' as const, log: readSessionLog(row) })
+}
+
 function readHighScoreRow(row: HighScoreRow): HighScoreEntry {
   const label = `high score ${String(row.session_id)}`
   const type: unknown = row.user_type
@@ -681,6 +733,25 @@ function writeSessionLog(statement: StatementSync, log: SessionActionLog): void 
     log.level ?? null,
     log.seedColumn ?? null,
     actions.join('|'),
+    null,
+    null,
+  )
+}
+
+/** Writes one statistics-only AI session result as one row. */
+function writeSessionResult(
+  statement: StatementSync,
+  result: GameSessionResult,
+): void {
+  statement.run(
+    result.id,
+    result.userId,
+    result.gameId,
+    result.level ?? null,
+    result.seedColumn ?? null,
+    '',
+    result.status,
+    encodeSessionStatistics(result.statistics),
   )
 }
 
@@ -734,6 +805,7 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
 
   const selectSessions = database.prepare(
     `SELECT s.id, s.user_id, s.game_id, s.level, s.seed_column, s.actions,
+            s.status, s.statistics,
             g.id AS game_row_id, g.name AS game_name,
             g.width AS game_width, g.height AS game_height,
             g.board AS game_board,
@@ -744,14 +816,17 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
       ORDER BY s.rowid`,
   )
   const upsertSession = database.prepare(
-    `INSERT INTO game_sessions (id, user_id, game_id, level, seed_column, actions)
-     VALUES (?, ?, ?, ?, ?, ?)
+    `INSERT INTO game_sessions
+       (id, user_id, game_id, level, seed_column, actions, status, statistics)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        user_id = excluded.user_id,
        game_id = excluded.game_id,
        level = excluded.level,
        seed_column = excluded.seed_column,
-       actions = excluded.actions`,
+       actions = excluded.actions,
+       status = excluded.status,
+       statistics = excluded.statistics`,
   )
 
   const selectHighScores = database.prepare(
@@ -893,13 +968,27 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
   const sessions: GameSessionRepository = {
     async load(): Promise<GameSessionCollection> {
       const rows = selectSessions.all() as unknown as readonly GameSessionRow[]
-      return { sessions: rows.map(readSessionLog) }
+      const logs: SessionActionLog[] = []
+      const results: GameSessionResult[] = []
+      for (const row of rows) {
+        const stored = readStoredSession(row)
+        if (stored.kind === 'log') {
+          logs.push(stored.log)
+        } else {
+          results.push(stored.result)
+        }
+      }
+
+      return { sessions: logs, results }
     },
     async create(log: SessionActionLog): Promise<void> {
       writeSessionLog(upsertSession, log)
     },
     async save(log: SessionActionLog): Promise<void> {
       writeSessionLog(upsertSession, log)
+    },
+    async saveResult(result: GameSessionResult): Promise<void> {
+      writeSessionResult(upsertSession, result)
     },
     async delete(sessionId: string): Promise<void> {
       deleteSessionById.run(sessionId)

@@ -241,13 +241,13 @@ A `type` of `both` SHALL answer with one `scores` list that holds the rows of bo
 ### Requirement: Every completion path submits a score
 
 `PentixGameLifecycle` SHALL submit the score after it stores the final session
-log and after a next-piece request ends a session. The HTTP session import SHALL
-store its replay through that lifecycle, so an imported game submits the same
-way. `DemoRunService` SHALL submit the score after it stores each finished
-engine session. The session log write SHALL happen before the score submission.
-A repository failure in the lifecycle SHALL fail the request with `500`. A
-repository failure in a demo run SHALL report the run as `failed` with the
-storage message.
+result. A human result is its action log; an AI result is its statistics-only
+session row. The HTTP session import SHALL store its replay through that
+lifecycle, so an imported game submits the same way. `DemoRunService` SHALL
+submit the score after it stores each finished engine session result. The session
+result write SHALL happen before the score submission. A repository failure in
+the lifecycle SHALL fail the request with `500`. A repository failure in a demo
+run SHALL report the run as `failed` with the storage message.
 
 #### Scenario: An imported game fills the table
 
@@ -263,13 +263,14 @@ storage message.
 - **WHEN** the run finishes
 - **THEN** the AI table holds one row per finished engine session
 - **AND** each row names that engine's AI user
+- **AND** each row follows one statistics-only session result write
 
 #### Scenario: A storage failure fails the request
 
 - **GIVEN** a high-score repository whose `submit` rejects
 - **WHEN** an import or a next-piece request ends a session
 - **THEN** the response status is `500`
-- **AND** the session log is still stored
+- **AND** the session result is still stored
 
 #### Scenario: A storage failure fails the run
 
@@ -285,15 +286,18 @@ storage message.
 `bestSessions`. The body SHALL NOT carry a `game` field.
 
 `statistics` SHALL carry `score`, `level`, `clearedLines`, `blocks`, and
-`actions`. It SHALL NOT carry `pieceCounts`.
+`actions`. It SHALL NOT carry `pieceCounts`. A human session takes those values
+from its replayed action log. A statistics-only AI session takes them from its
+stored result.
 
 `bestSessions` SHALL hold only sessions with status `game-over` whose `gameId`
-matches the row's session. Each entry SHALL carry `sessionId`, `userId`, `name`,
-`type`, `score`, `clearedLines`, `blocks`, and `achievedAt`. An entry SHALL NOT
-carry `actions`, `engineId`, `level`, or `seedColumn`. `name` SHALL be the
-retained user name, or the user id when the user is no longer retained. `type`
-SHALL be the retained user type, or `human` when the user is no longer
-retained.
+matches the row's session. It SHALL include a human session with a stored log
+and an AI session with a stored statistics-only result. Each entry SHALL carry
+`sessionId`, `userId`, `name`, `type`, `score`, `clearedLines`, `blocks`, and
+`achievedAt`. An entry SHALL NOT carry `actions`, `engineId`, `level`, or
+`seedColumn`. `name` SHALL be the retained user name, or the user id when the
+user is no longer retained. `type` SHALL be the retained user type, or `human`
+when the user is no longer retained.
 
 The list SHALL order by `score` descending, then `achievedAt` ascending, then
 `sessionId` ascending. `achievedAt` SHALL be the stored high-score row value
@@ -302,11 +306,11 @@ list SHALL hold at most `bestSessionCount` entries. The optional
 `bestSessionCount` query parameter SHALL default to `9` and SHALL accept an
 integer from `1` to `32`.
 
-A missing high-score row and a row without a stored session log SHALL answer
+A missing high-score row and a row without a stored session result SHALL answer
 `404 Not Found` with a message that names the session id. A session id that is
 not a UUIDv7 value and a `bestSessionCount` outside `1` to `32` SHALL answer
 `400 Bad Request` with a message that names the accepted value. A request SHALL
-NOT create, update, or delete a high-score row, session log, game, or user.
+NOT create, update, or delete a high-score row, session result, game, or user.
 
 #### Scenario: A client expands one row
 
@@ -344,17 +348,25 @@ NOT create, update, or delete a high-score row, session log, game, or user.
 
 #### Scenario: A best-session entry carries no replay data
 
-- **GIVEN** a stored demo session with level `9`, seed column `7`, and a
+- **GIVEN** a stored AI session result with level `9`, seed column `7`, and a
   retained user with engine id `corner-ai`
 - **WHEN** a client reads its high-score detail
 - **THEN** its entry carries `type` `ai`
 - **AND** it carries no `actions`, no `engineId`, no `level`, and no
   `seedColumn`
 
-#### Scenario: A missing row or log answers 404
+#### Scenario: A statistics-only AI row expands
+
+- **GIVEN** an AI high-score row whose session holds statistics and no action log
+- **WHEN** a client sends `GET /v1/high-scores/{sessionId}`
+- **THEN** the response status is `200`
+- **AND** its `statistics` equals the stored statistics without `pieceCounts`
+- **AND** its `bestSessions` includes that session
+
+#### Scenario: A missing row or result answers 404
 
 - **GIVEN** a server whose table holds no row for session `X`, and a row `Y`
-  whose stored log is absent
+  whose stored session result is absent
 - **WHEN** a client reads the detail of `X` or `Y`
 - **THEN** each response status is `404`
 - **AND** the message names the requested session id
@@ -373,15 +385,15 @@ NOT create, update, or delete a high-score row, session log, game, or user.
 
 `scores` SHALL hold the compact entries that the list read defines. Each entry holds five positions: the session id, the name, the score, the base64 achievement date, and the user type. `scores` SHALL hold at most `GAME_HIGH_SCORE_ROW_COUNT` entries, and that constant SHALL be `20`.
 
-The read SHALL resolve the stored session of `sessionId`, and that session SHALL have status `game-over` and a stored log. It SHALL rank every finished session of the same game. The order SHALL be `score` descending, then `achievedAt` ascending, then `sessionId` ascending. It SHALL then keep the rows of the requested type. A `human` read SHALL keep human rows, an `ai` read SHALL keep AI rows, and a `both` read SHALL keep both. A session of a user that is no longer retained SHALL count as `human`. Its name SHALL be the user id, as the detail read does.
+The read SHALL resolve the stored session of `sessionId`, and that session SHALL have status `game-over` and a stored session result. It SHALL rank every finished session of the same game. The order SHALL be `score` descending, then `achievedAt` ascending, then `sessionId` ascending. It SHALL then keep the rows of the requested type. A `human` read SHALL keep human rows, an `ai` read SHALL keep AI rows, and a `both` read SHALL keep both. A session of a user that is no longer retained SHALL count as `human`. Its name SHALL be the user id, as the detail read does.
 
 The read SHALL keep one row per `userId`. It SHALL keep the first row of each user in the ranked list. That row carries the user's best score, and a tie SHALL follow the rank rule. The `20`-row cap SHALL apply after the dedupe.
 
 `achievedAt` SHALL be the stored high-score row value when that row exists, and the UUIDv7 timestamp of the session id otherwise. A session with neither value SHALL be skipped. A missing high-score row for `sessionId` SHALL NOT fail the read, because this ranking reads the sessions.
 
-A missing `type`, a repeated `type`, or another value SHALL answer `400 Bad Request`. Its message SHALL be `High score type must be one of: ai, both, human.` A session id that is not a UUIDv7 value SHALL answer `400 Bad Request`. An unknown session, an unfinished session, a session without a stored log, and a session whose game is absent SHALL answer `404 Not Found`. The message SHALL name the session id.
+A missing `type`, a repeated `type`, or another value SHALL answer `400 Bad Request`. Its message SHALL be `High score type must be one of: ai, both, human.` A session id that is not a UUIDv7 value SHALL answer `400 Bad Request`. An unknown session, an unfinished session, a session without a stored session result, and a session whose game is absent SHALL answer `404 Not Found`. The message SHALL name the session id.
 
-The read SHALL answer from lifecycle memory. It SHALL NOT read a repository, and it SHALL NOT change a stored high-score row, session log, game, or user.
+The read SHALL answer from lifecycle memory. It SHALL NOT read a repository, and it SHALL NOT change a stored high-score row, session result, game, or user. A statistics-only AI session SHALL rank from its stored statistics.
 
 #### Scenario: The game lists its best sessions
 
@@ -438,6 +450,13 @@ The read SHALL answer from lifecycle memory. It SHALL NOT read a repository, and
 - **THEN** the list holds three entries
 - **AND** every entry carries `ai` at position `4`
 
+#### Scenario: A statistics-only AI row ranks
+
+- **GIVEN** a game with one human log and one AI session result without a log
+- **WHEN** a client reads the game with `type=both`
+- **THEN** both entries appear in score order
+- **AND** the AI entry comes from its stored statistics
+
 #### Scenario: A deleted user counts as human
 
 - **GIVEN** a finished session whose user is no longer retained
@@ -454,7 +473,7 @@ The read SHALL answer from lifecycle memory. It SHALL NOT read a repository, and
 
 #### Scenario: An unknown or unfinished session answers 404
 
-- **GIVEN** a server with no session `X`, one active session `A`, and one row whose log is absent `Y`
+- **GIVEN** a server with no session `X`, one active session `A`, and one row whose session result is absent `Y`
 - **WHEN** a client reads the game of `X`, `A`, or `Y`
 - **THEN** each response status is `404`
 - **AND** each message names the requested session id
@@ -481,11 +500,13 @@ The body SHALL carry no action string, no best-session list, and no user value. 
 SHALL carry no `board` field, because the compact `cells` field already holds the
 board. A start read stays small, and the client already holds the row.
 
-`level` SHALL be the opening level of the stored log, and it SHALL be absent when
-the log carries none. Its values SHALL be `0` to `9`, the range of the level
-selector, so the client can open every level that the read answers. A stored level
-outside that range SHALL be clamped into it, because the import body accepts `1` to
-`10` and the selector cannot show a level above `9`.
+`level` SHALL be the opening level of the stored session result. For a human
+session it SHALL be the opening level of the stored log; for an AI session it
+SHALL be the opening level stored beside its statistics. It SHALL be absent when
+the result carries no level. Its values SHALL be `0` to `9`, the range of the
+level selector, so the client can open every level that the read answers. A
+stored level outside that range SHALL be clamped into it, because the import body
+accepts `1` to `10` and the selector cannot show a level above `9`.
 
 `apps/pentix-server/src/replay-targets.ts` SHALL build the body through
 `buildReplayTarget(lifecycle, sessionId)`. The builder SHALL read lifecycle memory
@@ -493,13 +514,13 @@ only. It SHALL read no repository, and it SHALL change no stored row. It SHALL
 answer a session whatever its status, because a high-score row names only a finished
 session.
 
-An unknown session, a session without a stored log, and a session whose game is
-absent SHALL answer `404 Not Found`. The message SHALL name the session id. A
-session id that is not a UUIDv7 value SHALL answer `400 Bad Request`.
+An unknown session, a session without a stored session result, and a session whose
+game is absent SHALL answer `404 Not Found`. The message SHALL name the session id.
+A session id that is not a UUIDv7 value SHALL answer `400 Bad Request`.
 
 #### Scenario: One stored row answers its game
 
-- **GIVEN** a stored row for session `S` on game `G` with a log that opened at level `9`
+- **GIVEN** a stored row for session `S` on game `G` with an opening level of `9`
 - **WHEN** a client sends `GET /v1/high-scores/S/replay`
 - **THEN** the response status is `200`
 - **AND** the body carries `sessionId` `S` and `game.id` `G`
@@ -516,21 +537,22 @@ session id that is not a UUIDv7 value SHALL answer `400 Bad Request`.
 
 #### Scenario: The body carries no action log
 
-- **GIVEN** a stored demo session of a long game with `300` played pieces
+- **GIVEN** a stored AI session of a long game with `300` played pieces
 - **WHEN** a client reads its replay target
 - **THEN** the body holds no `actions` field and no `bestSessions` field
 - **AND** its `game` holds only the compact game form
 
-#### Scenario: A demo row answers its game
+#### Scenario: An AI row answers its game without a log
 
-- **GIVEN** a stored demo session of game `G`
+- **GIVEN** a stored AI session result of game `G` with opening level `9`
 - **WHEN** a client reads its replay target
 - **THEN** the body carries `game.id` `G`
+- **AND** the body carries `level` `9`
 - **AND** the body carries no user value
 
-#### Scenario: A log without a level answers no level
+#### Scenario: A result without a level answers no level
 
-- **GIVEN** a stored session whose log carries no opening level
+- **GIVEN** a stored session result that carries no opening level
 - **WHEN** a client reads its replay target
 - **THEN** the body carries no `level`
 - **AND** the body still carries its `game`
@@ -547,15 +569,17 @@ replay `score` is greater than the score of that session, the replay SHALL repla
 it. A replay `score` that is equal or lower SHALL store nothing, and the store SHALL
 keep every row it held.
 
-A replacement SHALL store the new session log first, then submit its high-score row,
-then delete the older session log and the older high-score row. That order SHALL
+A replacement SHALL store the new session result first, then submit its high-score
+row, then delete the older session result and the older high-score row. A human
+result is its action log; an AI result is its statistics-only row. That order SHALL
 never delete a result before the store holds its replacement. The memory tables SHALL
 follow: the older row SHALL leave `HighScoreService`, and the lifecycle SHALL forget
 the older session.
 
 After a replacement, the store SHALL hold exactly one finished session of `U` for
-`G`, and one high-score row of `U` for the score of that session. A session log of
-another game and another user SHALL NOT change.
+`G`, and one high-score row of `U` for the score of that session. A session result of
+another game and another user SHALL NOT change. An AI replacement SHALL hold
+statistics and SHALL hold no action log.
 
 `GameSessionRepository.delete(sessionId)` and `HighScoreRepository.delete(sessionId)`
 SHALL delete the one row of that id, and each SHALL answer without an error when no
@@ -567,7 +591,15 @@ row holds that id.
 - **WHEN** the replay of `G` by `U` ends with the score `1200`
 - **THEN** the store holds one finished session of `U` on `G`
 - **AND** that session carries the score `1200`
-- **AND** the older session log and its high-score row are gone
+- **AND** the older session result and its high-score row are gone
+
+#### Scenario: An AI replay stores statistics and no log
+
+- **GIVEN** an AI user `U` with a stored result of `G` at score `900`
+- **WHEN** an AI replay of `G` by `U` ends with the score `1200`
+- **THEN** the store holds one statistics-only result of `U` on `G`
+- **AND** it holds no action log for that session
+- **AND** the older result and its high-score row are gone
 
 #### Scenario: An equal replay stores nothing
 

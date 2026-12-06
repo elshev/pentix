@@ -247,21 +247,44 @@ A body that does not reach `game-over` SHALL still answer `409 Conflict` with
 
 ### Requirement: A demo replay import names its engine
 
-The import body SHALL accept the optional `engineId` of a demo session. A body with `engineId` SHALL also carry `seedColumn`. It SHALL carry the optional `gameId` of a stored game. A body with `engineId` SHALL NOT require an `Authorization` header, because the player is the AI user of that engine. The server SHALL NOT read a token of that body.
+The import body SHALL accept the optional `engineId` of a demo session. A body
+with `engineId` SHALL also carry `seedColumn`. It SHALL carry the optional
+`gameId` of a stored game. A body with `engineId` SHALL NOT require an
+`Authorization` header, because the player is the AI user of that engine. The
+server SHALL NOT read a token of that body.
 
-With `gameId`, the body SHALL replay the stored game and SHALL follow the replacement rule of `high-scores` for that AI user. Without `gameId`, the server SHALL build one new game from the body `pieceIds`, store it, and run the AI session on it. The new game SHALL follow the same rules as a human body without `gameId`.
+With `gameId`, the body SHALL replay the stored game and SHALL follow the
+replacement rule of `high-scores` for that AI user. Without `gameId`, the server
+SHALL build one new game from the body `pieceIds`, store it, and run the AI
+session on it. The new game SHALL follow the same rules as a human body without
+`gameId`.
 
-`engineId` SHALL name a registered demo engine that owns a retained AI user. An unknown engine, and an engine without a retained AI user, SHALL answer `404 Not Found` with a message that names the engine id. `seedColumn` SHALL hold an integer from `0` to `width - 1` of the game that the body uses, and any other value SHALL answer `400 Bad Request`. A body without `engineId` SHALL NOT carry `seedColumn`, because a human log stores no seed and the store drops every `T` code of a seeded log.
+`engineId` SHALL name a registered demo engine that owns a retained AI user. An
+unknown engine, and an engine without a retained AI user, SHALL answer
+`404 Not Found` with a message that names the engine id. `seedColumn` SHALL hold
+an integer from `0` to `width - 1` of the game that the body uses, and any other
+value SHALL answer `400 Bad Request`. A body without `engineId` SHALL NOT carry
+`seedColumn`, because a human import stores an action log with no seed.
 
-The log of that body SHALL carry `seedColumn` and `openingLevel`. The replay then reproduces the seeded mino and the opening level of the rail board. With `gameId`, the result SHALL follow the replacement rule. Without `gameId`, the result SHALL store the new game, the session, and one AI high-score row. `POST /v1/client-logs` SHALL keep its own contract, and a demo import SHALL write one `Session finished` record with the engine id.
+The server SHALL derive the finished statistics by replaying the body actions
+with `seedColumn` and `openingLevel` applied. It SHALL store one AI session
+result that carries the session id, the AI user, the game id, the opening level,
+the seed column, the status `game-over`, and those statistics. It SHALL NOT store
+the action log or its action strings. With `gameId`, the result SHALL follow the
+replacement rule. Without `gameId`, the result SHALL store the new game, the
+statistics-only session result, and one AI high-score row. `POST /v1/client-logs`
+SHALL keep its own contract, and a demo import SHALL write one `Session finished`
+record with the engine id.
 
 #### Scenario: A rail replay lands on its stored game
 
 - **GIVEN** a stored game `G` and the engine `delphi5` with its AI user
-- **WHEN** a client posts the log of a rail replay with `engineId` `delphi5` and `gameId` `G`
+- **WHEN** a client posts the log of a rail replay with `engineId` `delphi5` and
+  `gameId` `G`
 - **THEN** the response status is `201`
-- **AND** the session log names the AI user of `delphi5`
+- **AND** the session result names the AI user of `delphi5`
 - **AND** its `seedColumn` equals the body value
+- **AND** the store holds no action string for that session
 
 #### Scenario: A fresh rail session creates its game
 
@@ -269,7 +292,7 @@ The log of that body SHALL carry `seedColumn` and `openingLevel`. The replay the
 - **WHEN** a client posts the log of a finished rail session
 - **THEN** the response status is `201`
 - **AND** the store holds one new game built from the body `pieceIds`
-- **AND** the session log names the AI user of `delphi5`
+- **AND** the session result names the AI user of `delphi5`
 - **AND** its `gameId` equals that new game id
 - **AND** the AI table holds one row for the session
 

@@ -85,7 +85,7 @@ Avoid: splash screen, countdown dialog, loading layer.
 **Compact game row** (`games`) — One `games` row of the SQLite store. It holds `id`, `name`, `width`, and `height`. It also holds one row-major `0`/`1` board line and both piece id lists as base64 bytes, with one byte per id. The board line holds occupancy only, so a reloaded occupied cell carries no piece key.
 Avoid: JSON game row, board blob, piece snapshot.
 
-**Compact session row** (`game_sessions`) — One `game_sessions` row of the SQLite store: `id`, `user_id`, `game_id`, the optional opening `level`, the optional demo `seed_column`, and one `actions` field. The field holds one action string per played piece, joined by `|`. A demo row holds no `T` code, and the loader reads the piece ids from the joined game row.
+**Compact session row** (`game_sessions`) — One `game_sessions` row of the SQLite store: `id`, `user_id`, `game_id`, the optional opening `level`, the optional demo `seed_column`, and one `actions` field. A human row holds one action string per played piece in `actions`, joined by `|`. An AI row holds its `status` and its `statistics` JSON, and its `actions` field is empty. The loader reads the piece ids from the joined game row.
 Avoid: pieces column, JSON session row, action list.
 
 **Game session engine** (`GameSessionEngine`) — The stateless shared engine that provides `move`, `rotate`, `tick`, and `drop`. It returns new values and never mutates its inputs.
@@ -175,10 +175,13 @@ Avoid: move symbol, opcode.
 **Piece action log** (`PieceActionLog`) — One played piece with its numeric catalog ID and its action string, for example `"RCTT"`.
 Avoid: piece record, move list.
 
-**Session action log** (`SessionActionLog`) — The ordered per-piece action log of one session. It is the durable representation of the session. A demo log also carries its opening `level` and its `seedColumn`, so replay reproduces the seeded mino and the starting level. A live human log carries neither field, and an imported human log carries `level` so its replay scores at the level the local game opened on.
+**Session action log** (`SessionActionLog`) — The ordered per-piece action log of one session. It is the durable representation of a human session. A live demo session records one transient log, but an AI session stores no log. A demo log also carries its opening `level` and its `seedColumn`, so replay reproduces the seeded mino and the starting level. A live human log carries neither field, and an imported human log carries `level` so its replay scores at the level the local game opened on.
 Avoid: history, recording, transcript.
 
-**Session import** (`POST /v1/session-imports`) — One finished browser game sent to the server as an opening level, the game piece ids, and one action string per played piece. A human body carries a bearer token, and the server takes the player from that token. The server replays the log, stores the game and the session, and submits the high-score row. The body carries no board, no score, and no name.
+**AI session result** (`GameSessionResult`) — The durable representation of one session without its action log: `id`, `userId`, `gameId`, `status`, `statistics`, and the optional opening `level` and `seedColumn`. It carries no board. An AI import or demo run stores one, and the score reads rank it. A human session can derive one from its replay, but the log stays the durable human value.
+Avoid: stat-only row, AI row, result blob.
+
+**Session import** (`POST /v1/session-imports`) — One finished browser game sent to the server as an opening level, the game piece ids, and one action string per played piece. A human body carries a bearer token, and the server takes the player from that token. The server replays the log, stores the game and the session result, and submits the high-score row. A human import stores its action log. An AI import stores statistics and no log. The body carries no board, no score, and no name.
 
 The body may also carry `gameId`, so the log replays a stored game. The score replacement rule then decides whether the server stores the replay. A body with `engineId` names a demo engine, so its player is the AI user of that engine. Such a body needs no token and carries `seedColumn`. With `gameId` it replays the stored game. Without `gameId` it creates a game for that AI session and submits its AI high-score row. A rail session of a player board set sends such a body even outside a replay. The answer carries `stored`, and it carries `replacedSessionId` when the replay replaced a session.
 
@@ -204,7 +207,7 @@ Avoid: engine list, engine catalog.
 **Demo session** — The headless demo play of one game by one engine. It opens with one settled mino on the row before last (`height - 2`) and the default demo level `9`.
 Avoid: demo game, demo run.
 
-**Demo session log** (`SessionActionLog` of a demo session) — The stored action log of one finished demo session. It carries the AI user, the game, the opening level, the seed column, and every applied code, including `T`. `DemoRunService` writes one when the session reaches `game-over`.
+**Demo session result** (`GameSessionResult` of a demo session) — The stored result of one finished demo session. It carries the AI user, the game, the opening level, the seed column, the status `game-over`, and the finished statistics. It carries no action log. `DemoRunService` writes one when the session reaches `game-over`.
 Avoid: demo history, run log, replay file.
 
 **Attract demo** — The browser demo that runs while no player game is active. It cycles as one board set.
@@ -219,7 +222,7 @@ Avoid: sidebar, engine list, panel.
 Avoid: game mode, board mode, session origin.
 Avoid: rail panel, mini game.
 
-**Demo run** — One server demo batch that `POST /v1/demo-runs` starts. Every registered engine plays every game of the run. The run record stays in memory, while each finished demo session log is durable.
+**Demo run** — One server demo batch that `POST /v1/demo-runs` starts. Every registered engine plays every game of the run. The run record stays in memory, while each finished demo session result is durable.
 Avoid: batch job, tournament, demo game.
 
 **Engine standing** (`DemoRunEngineStanding`) — One engine's aggregate result for a demo run. It carries `engineId`, `name`, `totalPoints`, `totalLines`, `totalPieces`, `playingTimeMs`, and `playingTimePer1000PiecesMs`, and it omits the engine `description`. The `engines` list holds one line per engine, ordered by those totals. Ties break on total lines, total pieces, the shorter playing time, then the engine ID.

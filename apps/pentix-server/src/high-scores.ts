@@ -9,8 +9,8 @@ import {
   utcInstantNow,
   createNoopLogger,
   USER_TYPES_BY_TABLE,
+  type GameSessionResult,
   type ILogger,
-  type PentixGameSession,
   type User,
   type UserType,
 } from '#pentix/core'
@@ -249,7 +249,7 @@ export class HighScoreService implements HighScoreRecorder {
    * UUIDv7 date or a known user.
    */
   async backfill(
-    sessions: Iterable<PentixGameSession>,
+    sessions: Iterable<GameSessionResult>,
     userOf: (userId: string) => User | undefined,
   ): Promise<void> {
     if (!this.needsBackfill) {

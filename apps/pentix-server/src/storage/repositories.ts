@@ -1,4 +1,5 @@
 import type {
+  GameSessionResult,
   PentixGame,
   SessionActionLog,
   User,
@@ -56,7 +57,12 @@ export interface GameSessionRepository {
   /** Persists changes to an existing session log, inserting it when absent. */
   save(log: SessionActionLog): Promise<void>
   /**
-   * Deletes the one session log of that id. An absent id answers without an
+   * Persists one statistics-only AI session result, inserting it when absent.
+   * The row holds no action strings.
+   */
+  saveResult(result: GameSessionResult): Promise<void>
+  /**
+   * Deletes the one session result of that id. An absent id answers without an
    * error, because a caller never needs to know whether the row was there.
    */
   delete(sessionId: string): Promise<void>

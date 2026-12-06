@@ -60,6 +60,43 @@ export interface PentixGameSession {
   readonly nextPieceIndex: number
 }
 
+/** The durable result of one session, without its board or action log. */
+export interface GameSessionResult {
+  readonly id: string
+  readonly userId: string
+  readonly gameId: string
+  readonly status: GameSessionStatus
+  readonly statistics: GameSessionStatistics
+  /** The opening level, when the source log carried one. */
+  readonly level?: number
+  /** The demo seed column, when the source log carried one. */
+  readonly seedColumn?: number
+}
+
+/** The opening fields that a session result may carry. */
+export interface GameSessionOpeningFields {
+  readonly level?: number
+  readonly seedColumn?: number
+}
+
+/** Reduces a played session and its opening fields to a durable result. */
+export function toGameSessionResult(
+  session: PentixGameSession,
+  opening: GameSessionOpeningFields = {},
+): GameSessionResult {
+  return Object.freeze({
+    id: session.id,
+    userId: session.userId,
+    gameId: session.gameId,
+    status: session.status,
+    statistics: session.statistics,
+    ...(opening.level === undefined ? {} : { level: opening.level }),
+    ...(opening.seedColumn === undefined
+      ? {}
+      : { seedColumn: opening.seedColumn }),
+  })
+}
+
 export interface CreatePentixGameSessionOptions {
   readonly id: string
   readonly userId: string

@@ -36,7 +36,7 @@ function keepsType(type: HighScoreListType, rowType: UserType): boolean {
 
 /**
  * Returns the best finished sessions of one game, or `undefined` when the named
- * session, its log, or its game is absent. The named session must be finished,
+ * session result or its game is absent. The named session must be finished,
  * because the caller expands one stored score row.
  */
 export function buildGameHighScores(
