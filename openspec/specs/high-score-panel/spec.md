@@ -9,7 +9,7 @@ TBD - created by archiving change add-high-score-panel. Update Purpose after arc
 
 The column SHALL show exactly one panel body at a time. The default selection SHALL be `High scores`. The selected body SHALL carry no `hidden` attribute. The other body SHALL carry `hidden`, so it takes no space, no pointer event, no focus, and no accessibility node. Both bodies SHALL stay mounted, so a timer and a component state survive a selection change.
 
-The first paint SHALL therefore show the high-score table and start its first read with the `AI` checkbox off. A selection of `High scores` SHALL show the table and start one read. A selection of `Demo boards` SHALL show the rail and start no selection read.
+The first paint SHALL therefore show the high-score table. It SHALL start its first read once the player settings state settles. The `AI` checkbox SHALL show the stored choice of the signed-in player, or off for a guest. A selection of `High scores` SHALL show the table and start one read. A selection of `Demo boards` SHALL show the rail and start no selection read.
 
 The column SHALL keep one width for both selections. The width SHALL be `4` demo slots plus `3` rail gaps. Below `480` px it SHALL be `2` slots plus `1` gap. A selection SHALL therefore move no other part of the screen.
 
@@ -25,7 +25,14 @@ A selection SHALL NOT create, replace, or reset a game session or a demo-board s
 - **AND** `High scores` carries `aria-pressed` `true`
 - **AND** the table body carries no `hidden` attribute
 - **AND** the rail body carries `hidden`
-- **AND** the table starts one high-score read
+- **AND** the table starts one high-score read after the settings state settles
+
+#### Scenario: A signed-in first paint uses the stored filter
+
+- **GIVEN** a freshly loaded page whose stored settings turn `highScores.showAi` on
+- **WHEN** the settings read answers and the page renders the right panel
+- **THEN** the `AI` checkbox is on
+- **AND** the table starts one `type=both` read
 
 #### Scenario: The high-score panel hides the rail
 
@@ -67,7 +74,7 @@ A selection SHALL NOT create, replace, or reset a game session or a demo-board s
 
 ### Requirement: The panel reads the high-score list in one request
 
-Each time the operator selects `High scores`, the client SHALL send one read of `GET <origin>/v1/high-scores`. The first paint with `High scores` selected SHALL send the same one read. The `type` value SHALL be `human` while the `AI` checkbox is off, and `both` while it is on. The client SHALL send one request per selection and SHALL NOT send a second request for the other type. `highScoreEndpoint(origin, type)` in `apps/pentix-web/src/api/endpoint.ts` SHALL build that URL. The origin SHALL come from `VITE_PENTIX_SERVER_ORIGIN`, and an empty value SHALL mean the page origin. That module SHALL hold the origin rule once, and `apps/pentix-web/src/logging/endpoint.ts` SHALL reuse it.
+Each time the operator selects `High scores`, the client SHALL send one read of `GET <origin>/v1/high-scores`. The first paint with `High scores` selected SHALL send the same one read once the player settings state settles. The `type` value SHALL be `human` while the shared `AI` value is off, and `both` while it is on. The shared value SHALL be the stored choice of the signed-in player, or off for a guest. The client SHALL send one request per selection and SHALL NOT send a second request for the other type. `highScoreEndpoint(origin, type)` in `apps/pentix-web/src/api/endpoint.ts` SHALL build that URL. The origin SHALL come from `VITE_PENTIX_SERVER_ORIGIN`, and an empty value SHALL mean the page origin. That module SHALL hold the origin rule once, and `apps/pentix-web/src/logging/endpoint.ts` SHALL reuse it.
 
 While the panel shows `Demo boards`, the client SHALL send no selection read. A stored session import SHALL still refresh the list under the rule of the refresh requirement, so a hidden panel can hold a newer answer.
 
@@ -77,10 +84,18 @@ A read SHALL succeed only for a `200` response whose body carries the requested 
 
 #### Scenario: The first paint sends one human request
 
-- **GIVEN** a freshly loaded page with the `AI` checkbox off
-- **WHEN** the page renders the right panel
+- **GIVEN** a freshly loaded page with no stored settings or with
+  `highScores.showAi` off
+- **WHEN** the settings state settles and the page renders the right panel
 - **THEN** the client sends one `GET <origin>/v1/high-scores?type=human`
 - **AND** it sends no second request for the other type
+
+#### Scenario: A stored AI choice sends one both request
+
+- **GIVEN** a freshly loaded page whose stored settings turn `highScores.showAi` on
+- **WHEN** the settings state settles and the page renders the right panel
+- **THEN** the client sends one `GET <origin>/v1/high-scores?type=both`
+- **AND** it sends no `type=human` request
 
 #### Scenario: The unchecked box sends one human request
 
@@ -138,11 +153,11 @@ A read SHALL succeed only for a `200` response whose body carries the requested 
 
 ### Requirement: The AI checkbox adds the AI table
 
-The high-score panel SHALL hold one checkbox with the visible label `AI`. The checkbox SHALL carry the accessible name `AI`, and it SHALL be unchecked on the first paint. It SHALL be the only filter control of the panel. The `...` button of a row SHALL be a row action, not a filter control.
+The high-score panel SHALL hold one checkbox with the visible label `AI`. The checkbox SHALL carry the accessible name `AI`, and it SHALL show the shared `showAiScores` value. That value SHALL be the stored `highScores.showAi` choice of the signed-in player, or off for a guest and before the settings state settles. It SHALL be the only filter control of the panel. The `...` button of a row SHALL be a row action, not a filter control.
 
 While the checkbox is off, the read SHALL ask for `type=human` and the table SHALL hold human rows only. While the checkbox is on, the read SHALL ask for `type=both`. The table SHALL then hold the human rows and the AI rows of that one answer.
 
-A change of the panel checkbox SHALL start one new read with the new `type` value. A change of the dialog checkbox SHALL filter the cached rows and SHALL send no request, under the dialog rule. The checkbox state SHALL survive a switch to `Demo boards` and a switch back. The client SHALL NOT store the state beyond the page life.
+A change of the panel checkbox SHALL start one new read with the new `type` value. It SHALL write the new value to the signed-in player's settings document. A change of the dialog checkbox SHALL filter the cached rows and SHALL send no high-score request. It SHALL write the new value to the same settings document. The checkbox state SHALL survive a switch to `Demo boards` and a switch back. A guest SHALL keep the state for the page life and SHALL send no settings request.
 
 #### Scenario: The unchecked box shows human rows only
 
@@ -164,6 +179,20 @@ A change of the panel checkbox SHALL start one new read with the new `type` valu
 - **WHEN** the operator selects `AI`
 - **THEN** the client sends one `type=both` request
 - **AND** the panel shows its loading state until that answer arrives
+
+#### Scenario: A checkbox change is stored
+
+- **GIVEN** a signed-in player whose settings read answered
+- **WHEN** the operator turns the `AI` checkbox on
+- **THEN** the client sends one settings replace with `showAi` `true`
+- **AND** a later page load shows the checkbox on
+
+#### Scenario: A guest checkbox change stays local
+
+- **GIVEN** a guest page
+- **WHEN** the operator turns the `AI` checkbox on
+- **THEN** the client sends no settings request
+- **AND** the panel shows both tables for the page life
 
 #### Scenario: The checkbox survives a panel switch
 

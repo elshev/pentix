@@ -4,6 +4,7 @@ import test from 'node:test'
 
 import {
   DEFAULT_BOARD_SIZE,
+  DEFAULT_USER_SETTINGS,
   PIECE_CATALOG,
   USER_TYPES,
   createPentixGame,
@@ -68,6 +69,7 @@ import {
   highScoreListType,
   replayTargetEndpoint,
   sessionImportEndpoint,
+  userSettingsEndpoint,
 } from '../apps/pentix-web/src/api/endpoint.ts'
 import {
   decodeReplayTarget,
@@ -96,6 +98,16 @@ import {
   revokeAuthSession,
   submitCredentials,
 } from '../apps/pentix-web/src/api/auth.ts'
+import {
+  readUserSettings,
+  writeUserSettings,
+} from '../apps/pentix-web/src/api/userSettings.ts'
+import {
+  gameSettingsFromUserSettings,
+  settingsSaveDecision,
+  showAiScoresFromUserSettings,
+  userSettingsFromGameSettings,
+} from '../apps/pentix-web/src/engine/userSettings.ts'
 import {
   AUTH_FIELD_METADATA,
   authFormProblem,
@@ -4373,4 +4385,268 @@ test('the shared action dispatcher applies one demo step', () => {
     dropped.session.activePiece.origin.row > before.activePiece.origin.row,
   )
   assert.equal(dropped.session.nextPieceIndex, before.nextPieceIndex)
+})
+
+test('the user settings endpoint targets the requested user', () => {
+  assert.equal(
+    userSettingsEndpoint('', '018f0f3a-4a3f-7000-8000-000000000000'),
+    '/v1/users/018f0f3a-4a3f-7000-8000-000000000000/settings',
+  )
+  assert.equal(
+    userSettingsEndpoint('http://127.0.0.1:3100/', 'a b'),
+    'http://127.0.0.1:3100/v1/users/a%20b/settings',
+  )
+})
+
+test('a settings read sends the bearer token and returns the document', async () => {
+  const stub = collectingFetch(
+    jsonResponse(200, {
+      settings: { highScores: { showAi: true }, game: { startingLevel: 3 } },
+    }),
+  )
+
+  const result = await readUserSettings(
+    stub.fetch,
+    '/v1/users/user-1/settings',
+    'ptx_abcdef',
+  )
+
+  assert.equal(stub.calls.length, 1)
+  assert.equal(stub.calls[0].endpoint, '/v1/users/user-1/settings')
+  assert.equal(
+    stub.calls[0].init.headers.authorization,
+    'Bearer ptx_abcdef',
+  )
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value, {
+    highScores: { showAi: true },
+    game: { startingLevel: 3 },
+  })
+})
+
+test('a settings replace sends the full document as a PUT', async () => {
+  const document = {
+    highScores: { showAi: false },
+    game: {
+      rotateDirection: 'clockwise',
+      startingLevel: 4,
+      showNextPiece: true,
+    },
+  }
+  const stub = collectingFetch(jsonResponse(200, { settings: document }))
+
+  const result = await writeUserSettings(
+    stub.fetch,
+    '/v1/users/user-1/settings',
+    'ptx_abcdef',
+    document,
+  )
+
+  assert.equal(stub.calls.length, 1)
+  assert.equal(stub.calls[0].init.method, 'PUT')
+  assert.equal(
+    stub.calls[0].init.headers['content-type'],
+    'application/json',
+  )
+  assert.equal(
+    stub.calls[0].init.headers.authorization,
+    'Bearer ptx_abcdef',
+  )
+  assert.deepEqual(JSON.parse(stub.calls[0].init.body), { settings: document })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value, document)
+})
+
+test('a settings failure keeps the server message', async () => {
+  const denied = await readUserSettings(
+    collectingFetch(
+      jsonResponse(401, { message: 'Authentication is required.' }),
+    ).fetch,
+    '/v1/users/user-1/settings',
+    'ptx_abcdef',
+  )
+  assert.equal(denied.ok, false)
+  assert.equal(denied.status, 401)
+  assert.equal(denied.message, 'Authentication is required.')
+
+  const unreachable = await readUserSettings(
+    async () => {
+      throw new Error('offline')
+    },
+    '/v1/users/user-1/settings',
+    'ptx_abcdef',
+  )
+  assert.equal(unreachable.ok, false)
+  assert.equal(unreachable.status, 0)
+  assert.match(unreachable.message, /could not be reached/)
+})
+
+test('a settings answer outside a JSON object fails the call', async () => {
+  const result = await readUserSettings(
+    collectingFetch(jsonResponse(200, { settings: [] })).fetch,
+    '/v1/users/user-1/settings',
+    'ptx_abcdef',
+  )
+
+  assert.equal(result.ok, false)
+  assert.match(result.message, /invalid settings document/)
+})
+
+test('a stored settings document merges over the defaults', () => {
+  assert.deepEqual(gameSettingsFromUserSettings({}), DEFAULT_SETTINGS)
+  assert.equal(showAiScoresFromUserSettings({}), false)
+
+  assert.deepEqual(
+    gameSettingsFromUserSettings({
+      highScores: { showAi: true },
+      game: { rotateDirection: 'clockwise', startingLevel: 3 },
+    }),
+    {
+      rotateDirection: 'clockwise',
+      showNextPiece: DEFAULT_SETTINGS.showNextPiece,
+      startingLevel: 3,
+    },
+  )
+  assert.equal(
+    showAiScoresFromUserSettings({ highScores: { showAi: true } }),
+    true,
+  )
+  assert.equal(DEFAULT_SETTINGS.startingLevel, 9)
+  assert.equal(
+    DEFAULT_SETTINGS.rotateDirection,
+    DEFAULT_USER_SETTINGS.game.rotateDirection,
+  )
+})
+
+test('the full settings document carries every screen value', () => {
+  assert.deepEqual(
+    userSettingsFromGameSettings(
+      {
+        rotateDirection: 'clockwise',
+        startingLevel: 4,
+        showNextPiece: true,
+      },
+      true,
+    ),
+    {
+      highScores: { showAi: true },
+      game: {
+        rotateDirection: 'clockwise',
+        startingLevel: 4,
+        showNextPiece: true,
+      },
+    },
+  )
+})
+
+test('applying stored settings changes no running session', () => {
+  const state = gameState('playing')
+  const settings = {
+    rotateDirection: 'clockwise',
+    startingLevel: 3,
+    showNextPiece: true,
+  }
+  const next = gameReducerFor()(state, { type: 'applySettings', settings })
+
+  assert.deepEqual(next.settings, settings)
+  assert.equal(next.session, state.session)
+  assert.equal(next.phase, state.phase)
+  assert.equal(next.demoBoards, state.demoBoards)
+})
+
+test('the settings hook reads per identity and saves only when ready', () => {
+  const source = readFileSync(
+    new URL(
+      '../apps/pentix-web/src/games/pentix/useUserSettings.ts',
+      import.meta.url,
+    ),
+    'utf8',
+  )
+
+  assert.match(source, /newestReadId/)
+  assert.match(source, /state !== 'ready'/)
+  assert.match(source, /onAuthRejected\(\)/)
+})
+
+test('the game skips the save of the values that hydration applied', () => {
+  const source = readFileSync(
+    new URL('../apps/pentix-web/src/games/pentix/Game.tsx', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /useUserSettings\(/)
+  assert.match(source, /pendingHydration/)
+  assert.match(source, /scores\.read\(nextShowAi\)/)
+  assert.match(source, /savePlayerSettings\(/)
+})
+
+test('the stored starting level applies to the next started session', () => {
+  const reducer = gameReducerFor()
+  const hydrated = reducer(gameState('demo'), {
+    type: 'applySettings',
+    settings: settings({ startingLevel: 3 }),
+  })
+  const started = reducer(hydrated, { type: 'start' })
+
+  assert.equal(started.phase, 'playing')
+  assert.equal(started.session.statistics.level, 3)
+})
+
+test('a pending hydration waits for the applied settings render', () => {
+  const hydratedSettings = settings({ startingLevel: 4 })
+  const pending = { settings: hydratedSettings, showAi: false }
+
+  const beforeApply = settingsSaveDecision(
+    settings({ startingLevel: 7 }),
+    false,
+    pending,
+  )
+  assert.equal(beforeApply.wait, true)
+  assert.equal(beforeApply.pending, pending)
+  assert.equal(beforeApply.saveAfterHydration, false)
+
+  const applied = settingsSaveDecision(hydratedSettings, false, pending)
+  assert.equal(applied.wait, true)
+  assert.equal(applied.pending, undefined)
+  assert.equal(applied.saveAfterHydration, false)
+})
+
+test('an AI choice made during the first read writes after hydration', () => {
+  const hydratedSettings = settings({ startingLevel: 4 })
+  const decision = settingsSaveDecision(hydratedSettings, true, {
+    settings: hydratedSettings,
+    showAi: false,
+  })
+
+  assert.equal(decision.wait, true)
+  assert.equal(decision.pending, undefined)
+  assert.equal(decision.saveAfterHydration, true)
+})
+
+test('a save with no pending hydration writes at once', () => {
+  const decision = settingsSaveDecision(settings(), false, undefined)
+
+  assert.equal(decision.wait, false)
+  assert.equal(decision.pending, undefined)
+  assert.equal(decision.saveAfterHydration, false)
+})
+
+test('the game waits for a stored token before its first score read', () => {
+  const gameSource = readFileSync(
+    new URL('../apps/pentix-web/src/games/pentix/Game.tsx', import.meta.url),
+    'utf8',
+  )
+  const appSource = readFileSync(
+    new URL('../apps/pentix-web/src/App.tsx', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(
+    gameSource,
+    /restoring \|\| playerSettingsState === 'loading'/,
+  )
+  assert.match(
+    appSource,
+    /restoring=\{auth\.state\.status === 'restoring'\}/,
+  )
 })

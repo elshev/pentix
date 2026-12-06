@@ -6,11 +6,13 @@ Define the OpenAPI 3.1 document and the browser Swagger UI that expose and exerc
 ## Requirements
 ### Requirement: PentixServer publishes a machine-readable OpenAPI document
 
-`PentixServer` SHALL serve `GET /openapi.json` with `200 OK` and an OpenAPI `3.1.0` JSON document. The document SHALL describe every API endpoint the server exposes — `POST /v1/games`, `GET /v1/games/{gameId}/replays`, `POST /v1/game-sessions`, `POST /v1/game-sessions/{id}/next-piece`, `POST /v1/session-imports`, `POST /v1/users`, `GET /v1/users`, `GET /v1/users/{id}`, `POST /v1/demo-runs`, `GET /v1/demo-runs/{id}`, `GET /v1/high-scores`, `GET /v1/high-scores/{sessionId}`, `GET /v1/high-scores/{sessionId}/game`, and `POST /v1/client-logs` — without restating their business rules. The two documentation endpoints SHALL be excluded from the document, so the console lists API operations only.
+`PentixServer` SHALL serve `GET /openapi.json` with `200 OK` and an OpenAPI `3.1.0` JSON document. The document SHALL describe every API endpoint the server exposes - `POST /v1/games`, `GET /v1/games/{gameId}/replays`, `POST /v1/game-sessions`, `POST /v1/game-sessions/{id}/next-piece`, `POST /v1/session-imports`, `POST /v1/users`, `GET /v1/users`, `GET /v1/users/{id}`, `GET /v1/users/{id}/settings`, `PUT /v1/users/{id}/settings`, `POST /v1/demo-runs`, `GET /v1/demo-runs/{id}`, `GET /v1/high-scores`, `GET /v1/high-scores/{sessionId}`, `GET /v1/high-scores/{sessionId}/game`, and `POST /v1/client-logs` - without restating their business rules. The two documentation endpoints SHALL be excluded from the document, so the console lists API operations only.
 
 Each operation in the document SHALL carry its HTTP method, path, and a summary. It SHALL carry a tag that groups the operation with the capability that owns it. It SHALL carry its path parameters and its request body schema when it accepts one. It SHALL carry the response schemas for the status codes it returns. The document SHALL be generated from the same zod schemas that the routes use to validate requests. It SHALL NOT be a separately maintained file. The document's `servers` entry SHALL be the origin of the request that fetched it. A client that executes operations from the document then targets the running host and port.
 
 Every operation path in the document SHALL carry the `/v1` prefix. The document SHALL NOT describe an unprefixed form of an operation. Its `info.version` field SHALL report `1.0.0`.
+
+The two settings operations SHALL carry the `Settings` tag. They SHALL document the `id` path parameter, the required `authorization` header, and the `200`, `400`, `401`, and `403` response schemas. The replace operation SHALL document a request body with one `settings` object, and it SHALL document its `415` response for a body without a JSON content type.
 
 #### Scenario: The document lists every endpoint
 
@@ -61,6 +63,22 @@ Every operation path in the document SHALL carry the `/v1` prefix. The document 
 - **AND** that operation carries the `Logs` tag and a request body schema with `records`
 - **AND** it documents the `202` and `400` response schemas
 - **AND** the record schema documents `time`, `level`, and `message` as required fields
+
+#### Scenario: The document documents the settings operations
+
+- **GIVEN** a running `PentixServer`
+- **WHEN** a client reads the document
+- **THEN** it lists `GET /v1/users/{id}/settings` and
+  `PUT /v1/users/{id}/settings`
+- **AND** both operations carry the `Settings` tag
+- **AND** both document the `id` path parameter and the required
+  `authorization` header
+- **AND** both document the `200`, `400`, `401`, and `403` responses
+- **AND** the replace operation documents its `415` response
+- **AND** the replace operation documents a request body whose `settings` value
+  is the `UserSettings` schema
+- **AND** the `UserSettings` schema documents `highScores.showAi`,
+  `game.rotateDirection`, `game.startingLevel`, and `game.showNextPiece`
 
 #### Scenario: The document declares OpenAPI 3.1
 

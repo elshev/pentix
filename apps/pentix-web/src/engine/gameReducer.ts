@@ -4,7 +4,7 @@ import {
   applySessionAction,
   createPentixGame,
   createPentixGameSession,
-  DEFAULT_DEMO_STARTING_LEVEL,
+  DEFAULT_USER_SETTINGS,
   demoEngineRegistry,
   gameSessionEngine,
   getDemoEngine,
@@ -90,9 +90,9 @@ export interface GameSettings {
 }
 
 export const DEFAULT_SETTINGS: GameSettings = Object.freeze({
-  rotateDirection: 'counterclockwise',
-  showNextPiece: false,
-  startingLevel: DEFAULT_DEMO_STARTING_LEVEL,
+  rotateDirection: DEFAULT_USER_SETTINGS.game.rotateDirection,
+  showNextPiece: DEFAULT_USER_SETTINGS.game.showNextPiece,
+  startingLevel: DEFAULT_USER_SETTINGS.game.startingLevel,
 })
 
 /**
@@ -169,6 +169,7 @@ export type GameAction =
   | { type: 'rotate' }
   | { type: 'toggleRotateDirection' }
   | { type: 'toggleNextPiece' }
+  | { type: 'applySettings'; settings: GameSettings }
   | { type: 'setStartingLevel'; level: number }
   | { type: 'increaseLevel' }
   | { type: 'decreaseLevel' }
@@ -849,6 +850,9 @@ export function createGameReducer(deps: GameDependencies) {
           ),
         }
       }
+
+      case 'applySettings':
+        return { ...state, settings: action.settings }
 
       case 'toggleRotateDirection':
         return {

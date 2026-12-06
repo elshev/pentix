@@ -19,6 +19,9 @@ Avoid: player, account, profile.
 **User type** (`UserType`) — The value `human` or `ai` that states whether a user is a person or a demo engine. The user field is `type`, and `createUser` defaults it to `human`.
 Avoid: role, kind, user flag.
 
+**User settings** (`UserSettings`) — One JSON document per user, stored in the `user_settings` row and read or replaced through `GET /v1/users/{id}/settings` and `PUT /v1/users/{id}/settings`. The stored default is `{}`, which means `DEFAULT_USER_SETTINGS`: AI rows hidden, counterclockwise rotation, next piece hidden, and starting level `9`. The document holds `highScores.showAi`, `game.rotateDirection`, `game.startingLevel` (a `0`-`9` integer), and `game.showNextPiece`.
+Avoid: preferences, profile, config.
+
 **AI user** — The `User` row that one registered demo engine owns. It has `type` `ai` and an `engineId`, and every demo session it plays names it as `userId`.
 Avoid: bot user, engine account, demo user.
 
@@ -266,10 +269,10 @@ Avoid: anonymous user, visitor, public user.
 **Login throttle** (`LoginThrottle`) — The in-memory window that refuses a login after `MAX_LOGIN_FAILURE_COUNT` failures of one name inside `LOGIN_FAILURE_WINDOW_MINUTES`, in `apps/pentix-server/src/auth.ts`. The answer carries `429 Too Many Requests` with `Retry-After` in whole seconds. A successful login clears the window, the map holds at most `MAX_LOGIN_FAILURE_NAME_COUNT` names, and a restart clears every window.
 Avoid: rate limiter, lockout, brute-force guard.
 
-**Repository** (`UserRepository`, `GameRepository`, `GameSessionRepository`, `HighScoreRepository`, `CredentialRepository`, `AuthTokenRepository`) — An engine-agnostic storage interface. The HTTP layer never names a storage engine.
+**Repository** (`UserRepository`, `GameRepository`, `GameSessionRepository`, `HighScoreRepository`, `CredentialRepository`, `AuthTokenRepository`, `UserSettingsRepository`) — An engine-agnostic storage interface. The HTTP layer never names a storage engine.
 Avoid: store, DAO, data access layer.
 
-**Pentix storage** (`PentixStorage`) — The bundle of the six repositories plus the `close()` handle release.
+**Pentix storage** (`PentixStorage`) — The bundle of the seven repositories plus the `close()` handle release.
 Avoid: storage layer, database.
 
 **Game lifecycle** (`PentixGameLifecycle`) — The lifecycle service that owns the request-time working set. It hydrates the maps at startup and saves each successful mutation.
@@ -278,7 +281,7 @@ Avoid: manager, controller, service layer.
 **App settings** (`apps/pentix-server/settings.json`) — The file that holds the paths of `PentixServer`. It carries `dataFile` and `backupDirectory` as required keys, and it may carry `logDirectory`. The module `apps/pentix-server/src/settings.ts` reads it through `loadPentixServerSettings()`, and `PENTIX_SERVER_SETTINGS_FILE` names another file.
 Avoid: config file, appsettings, environment file.
 
-**Data file** (`dataFile`) — The SQLite file that holds every retained user, game, session, and high score. The shipped app settings name `C:\db\pentix\pentix.db`, and `PENTIX_DATA_FILE` overrides that value.
+**Data file** (`dataFile`) — The SQLite file that holds every retained user, game, session, high score, and user settings document. The shipped app settings name `C:\db\pentix\pentix.db`, and `PENTIX_DATA_FILE` overrides that value.
 Avoid: database path, storage file, db file.
 
 **Backup directory** (`backupDirectory`) — The folder that receives the backup files. The shipped app settings name `C:\db\Backups\pentix`, and `PENTIX_BACKUP_DIRECTORY` overrides that value.

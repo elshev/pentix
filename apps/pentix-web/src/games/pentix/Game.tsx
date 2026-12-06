@@ -1,5 +1,5 @@
 ﻿/** Pentix game screen wiring the board, HUD, controls, settings, and game loop. */
-import { extraLevelForBlockCount, utcDateFromMillis, utcMillisNow } from '#pentix/core'
+import { DEFAULT_USER_SETTINGS, extraLevelForBlockCount, utcDateFromMillis, utcMillisNow } from '#pentix/core'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
 import type { HighScoreRow } from '../../api/highScores.ts'
@@ -14,6 +14,13 @@ import {
   type GameDependencies,
 } from '../../engine/gameReducer.ts'
 import { isDemoPhase, PHASE_LABELS } from '../../engine/phases.ts'
+import {
+  gameSettingsFromUserSettings,
+  settingsSaveDecision,
+  showAiScoresFromUserSettings,
+  userSettingsFromGameSettings,
+  type PendingSettingsHydration,
+} from '../../engine/userSettings.ts'
 import { createClientId } from '../../ids.ts'
 import { clientLogger } from '../../logging/clientLogger.ts'
 import { BoardView } from './BoardView.tsx'
@@ -39,6 +46,7 @@ import { useKeyboardControls } from './useKeyboardControls.ts'
 import { useOneShotTimer } from './useOneShotTimer.ts'
 import { useReplayStart } from './useReplayStart.ts'
 import { useSessionImport } from './useSessionImport.ts'
+import { useUserSettings } from './useUserSettings.ts'
 
 /** The one action each timer fires. A module value keeps the timer stable. */
 const GAME_OVER_COOLDOWN_ACTION: GameAction = Object.freeze({
@@ -70,8 +78,12 @@ function Overlay({ title, label, onClick }: OverlayProps) {
 export interface GameProps {
   /** The signed-in user name. Absent while the page is a guest. */
   readonly playerName?: string
+  /** The signed-in user id. Absent while the page is a guest. */
+  readonly playerId?: string
   /** The bearer token of the signed-in player. Absent for a guest. */
   readonly token?: string
+  /** True while the page checks a stored token. */
+  readonly restoring?: boolean
   /** Opens the login dialog from the game-over screen. */
   readonly onLoginRequired: () => void
   /** Drops a token that the server refuses. */
@@ -80,7 +92,9 @@ export interface GameProps {
 
 export function Game({
   playerName,
+  playerId,
   token,
+  restoring = false,
   onLoginRequired,
   onAuthRejected,
 }: GameProps) {
@@ -147,22 +161,103 @@ export function Game({
   // the table. A selection reads the table, and a stored import refreshes it even
   // while the rail shows.
   const [rightPanel, setRightPanel] = useState<RightPanelId>(DEFAULT_RIGHT_PANEL)
-  const [showAiScores, setShowAiScores] = useState(false)
+  const [aiChoice, setAiChoice] = useState<
+    { readonly identity: string; readonly value: boolean } | undefined
+  >(undefined)
   const scores = useHighScores()
-  const initialScoreRead = useRef(false)
+  const playerSettings = useUserSettings({
+    token,
+    userId: playerId,
+    onAuthRejected,
+  })
+  const playerSettingsState = playerSettings.state
+  const savePlayerSettings = playerSettings.save
+  const settingsIdentity =
+    token === undefined || playerId === undefined
+      ? 'guest'
+      : `${token}:${playerId}`
+  const storedShowAi =
+    playerSettingsState === 'ready' && playerId !== undefined
+      ? showAiScoresFromUserSettings(playerSettings.settings ?? {})
+      : DEFAULT_USER_SETTINGS.highScores.showAi
+  const showAiScores =
+    aiChoice?.identity === settingsIdentity ? aiChoice.value : storedShowAi
   // A dialog toggle changes the shared value without a list read, so the hidden
   // panel catches up once when the dialog closes.
   const panelScoresStale = useRef(false)
+  // One hydration per identity: a guest, or one signed-in user.
+  const hydratedIdentity = useRef<string | null>(null)
+  // The exact values that hydration applied. The save effect skips them, so a
+  // fresh page never writes defaults over the stored document.
+  const pendingHydration = useRef<PendingSettingsHydration | undefined>(
+    undefined,
+  )
 
-  // The default panel is the table, so a fresh page reads it once without a
-  // selection click. The handlers below keep their own one-read rule.
+  // The first paint reads the table once the settings state settles, so a stored
+  // AI choice reaches the first request. A later login hydrates and reads again.
   useEffect(() => {
-    if (initialScoreRead.current) {
+    if (restoring || playerSettingsState === 'loading') {
       return
     }
-    initialScoreRead.current = true
-    scores.read(showAiScores)
-  }, [scores, showAiScores])
+
+    const signedIn =
+      playerSettingsState === 'ready' &&
+      token !== undefined &&
+      playerId !== undefined
+    const identity = signedIn
+      ? `ready:${settingsIdentity}`
+      : `fallback:${settingsIdentity}`
+    if (hydratedIdentity.current === identity) {
+      return
+    }
+    hydratedIdentity.current = identity
+
+    const stored = signedIn ? (playerSettings.settings ?? {}) : {}
+    const nextSettings = gameSettingsFromUserSettings(stored)
+    const nextShowAi = showAiScoresFromUserSettings(stored)
+    pendingHydration.current = { settings: nextSettings, showAi: nextShowAi }
+    dispatch({ type: 'applySettings', settings: nextSettings })
+    scores.read(nextShowAi)
+  }, [
+    restoring,
+    playerSettingsState,
+    playerSettings.settings,
+    settingsIdentity,
+    playerId,
+    token,
+    scores,
+    dispatch,
+  ])
+
+  // Every change after hydration writes the full document. A hydration render
+  // never writes, even though the game settings arrive as a new value.
+  useEffect(() => {
+    if (playerSettingsState !== 'ready') {
+      return
+    }
+
+    const decision = settingsSaveDecision(
+      settings,
+      showAiScores,
+      pendingHydration.current,
+    )
+    if (decision.wait) {
+      pendingHydration.current = decision.pending
+      if (decision.saveAfterHydration) {
+        savePlayerSettings(
+          userSettingsFromGameSettings(settings, showAiScores),
+        )
+      }
+      return
+    }
+
+    savePlayerSettings(userSettingsFromGameSettings(settings, showAiScores))
+  }, [
+    playerSettingsState,
+    savePlayerSettings,
+    settings,
+    showAiScores,
+  ])
 
   // The game dialog reads the best results of the game that owns one stored row.
   // Its AI checkbox shares the panel value, so the two surfaces never disagree.
@@ -202,7 +297,7 @@ export function Game({
     if (next === showAiScores) {
       return
     }
-    setShowAiScores(next)
+    setAiChoice({ identity: settingsIdentity, value: next })
     clientLogger.debug('AI scores shown', { ai: next })
     if (rightPanel === 'high-scores') {
       scores.read(next)
@@ -215,7 +310,7 @@ export function Game({
     if (next === showAiScores) {
       return
     }
-    setShowAiScores(next)
+    setAiChoice({ identity: settingsIdentity, value: next })
     clientLogger.debug('AI scores shown', { ai: next })
     panelScoresStale.current = true
   }

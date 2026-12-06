@@ -20,6 +20,7 @@ import {
   type PentixGame,
   type SessionActionLog,
   type User,
+  type UserSettings,
   type UserType,
 } from '#pentix/core'
 import type {
@@ -45,6 +46,7 @@ import type {
   HighScoreRepository,
   PentixStorage,
   UserRepository,
+  UserSettingsRepository,
 } from './repositories.js'
 
 export interface SqliteStorageOptions {
@@ -74,7 +76,7 @@ export interface SqliteStorage extends PentixStorage {
  * and performs no schema repair. A data file from another shape needs the
  * one-time migration script before this build opens it.
  */
-export const STORAGE_SCHEMA_VERSION = 3
+export const STORAGE_SCHEMA_VERSION = 4
 
 /** The rank clause of every high-score read, so one rule orders every table. */
 const HIGH_SCORE_RANK_ORDER = 'score DESC, achieved_at ASC, session_id ASC'
@@ -97,6 +99,11 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
 
 CREATE INDEX IF NOT EXISTS auth_tokens_expiry
   ON auth_tokens (expires_at ASC);
+
+CREATE TABLE IF NOT EXISTS user_settings (
+  user_id TEXT PRIMARY KEY,
+  settings TEXT NOT NULL DEFAULT '{}'
+);
 
 CREATE TABLE IF NOT EXISTS games (
   id TEXT PRIMARY KEY,
@@ -183,6 +190,12 @@ interface AuthTokenRow {
   readonly user_id: string
   readonly created_at: string
   readonly expires_at: string
+}
+
+/** One settings document row. */
+interface UserSettingsRow {
+  readonly user_id: string
+  readonly settings: string
 }
 
 function describeError(error: unknown): string {
@@ -561,6 +574,24 @@ function readAuthTokenRow(row: AuthTokenRow): AuthTokenRecord {
   })
 }
 
+/** Parses one settings document row, rejecting a value outside a JSON object. */
+function readUserSettingsRow(row: UserSettingsRow): UserSettings {
+  const label = `user settings for ${String(row.user_id)}`
+  let value: unknown
+
+  try {
+    value = JSON.parse(row.settings)
+  } catch {
+    throw new StorageError(`Pentix storage contains an invalid ${label}.`)
+  }
+
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new StorageError(`Pentix storage contains an invalid ${label}.`)
+  }
+
+  return Object.freeze(value as UserSettings)
+}
+
 /** Runs synchronous statements in one write transaction. */
 function inTransaction<T>(database: DatabaseSync, action: () => T): T {
   database.exec('BEGIN IMMEDIATE')
@@ -795,6 +826,15 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
     'DELETE FROM auth_tokens WHERE expires_at <= ?',
   )
 
+  const selectUserSettings = database.prepare(
+    'SELECT user_id, settings FROM user_settings WHERE user_id = ?',
+  )
+  const upsertUserSettings = database.prepare(
+    `INSERT INTO user_settings (user_id, settings)
+     VALUES (?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET settings = excluded.settings`,
+  )
+
   const credentials: CredentialRepository = {
     async findHash(userId: string): Promise<string | undefined> {
       const row = selectCredentialHash.get(userId) as unknown as
@@ -849,6 +889,18 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
     async list(): Promise<readonly User[]> {
       const rows = selectUsers.all() as unknown as readonly UserRow[]
       return rows.map(readUserRow)
+    },
+  }
+
+  const userSettings: UserSettingsRepository = {
+    async findByUserId(userId: string): Promise<UserSettings | undefined> {
+      const row = selectUserSettings.get(userId) as unknown as
+        | UserSettingsRow
+        | undefined
+      return row === undefined ? undefined : readUserSettingsRow(row)
+    },
+    async save(userId: string, settings: UserSettings): Promise<void> {
+      upsertUserSettings.run(userId, JSON.stringify(settings))
     },
   }
 
@@ -937,6 +989,7 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
     users,
     credentials,
     tokens,
+    userSettings,
     games,
     sessions,
     highScores,
