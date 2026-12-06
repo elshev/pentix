@@ -218,6 +218,16 @@ export {
 } from './user.js'
 export type { CreateUserOptions, User, UserType } from './user.js'
 export {
+  DEFAULT_USER_SETTINGS,
+  mergeUserSettings,
+} from './user-settings.js'
+export type {
+  DefaultUserSettings,
+  UserGameSettings,
+  UserHighScoreSettings,
+  UserSettings,
+} from './user-settings.js'
+export {
   API_BASE_PATH,
   API_DOCUMENT_VERSION,
   API_VERSION,

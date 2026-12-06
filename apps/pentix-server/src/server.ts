@@ -31,6 +31,7 @@ import { HttpError, HttpStatus, notFoundFor } from './http.js'
 import { importFinishedSession } from './session-imports.js'
 import { createInMemoryStorage } from './storage/memory.js'
 import type { PentixStorage } from './storage/repositories.js'
+import { UserSettingsService } from './user-settings.js'
 
 export interface PentixServerContext {
   readonly createId?: () => string
@@ -566,6 +567,10 @@ export async function createPentixServer(
     logger,
   })
   await auth.sweepExpiredTokens()
+  const userSettings = new UserSettingsService({
+    repository: storage.userSettings,
+    logger,
+  })
   const demoRuns = new DemoRunService(createId, {
     selectPieceId: context.selectPieceId,
     engines,
@@ -610,6 +615,7 @@ export async function createPentixServer(
           user,
         ),
       auth,
+      userSettings,
     },
     logger,
   )

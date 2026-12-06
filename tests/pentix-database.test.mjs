@@ -10,11 +10,13 @@ import {
   DEFAULT_DEMO_STARTING_LEVEL,
   createDemoSession,
   createPentixGame,
+  createUser,
   encodeBoardLine,
   encodePieceIds,
   playDemoSession,
 } from '#pentix/core'
 import { createSqliteStorage, STORAGE_SCHEMA_VERSION } from '../apps/pentix-server/dist/storage/sqlite.js'
+import { StorageError } from '../apps/pentix-server/dist/storage/errors.js'
 
 function tempDatabasePath() {
   const directory = mkdtempSync(path.join(tmpdir(), 'pentix-db-'))
@@ -41,16 +43,17 @@ test('a new data file creates the current tables and starts empty', () => {
 
     const database = new DatabaseSync(temp.dataFile)
     try {
-      for (const table of ['users', 'auth_tokens', 'games', 'game_sessions', 'high_scores']) {
+      for (const table of ['users', 'auth_tokens', 'user_settings', 'games', 'game_sessions', 'high_scores']) {
         assert.ok(columnsOf(database, table).size > 0, table)
       }
       assert.ok(columnsOf(database, 'game_sessions').has('status'))
       assert.ok(columnsOf(database, 'game_sessions').has('statistics'))
+      assert.ok(columnsOf(database, 'user_settings').has('settings'))
       assert.equal(
         database.prepare('PRAGMA user_version').get().user_version,
         STORAGE_SCHEMA_VERSION,
       )
-      for (const table of ['users', 'games', 'game_sessions', 'high_scores']) {
+      for (const table of ['users', 'games', 'game_sessions', 'high_scores', 'user_settings']) {
         assert.equal(database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 0)
       }
     } finally {
@@ -216,6 +219,133 @@ test('the one-time script migrates old AI and human rows', () => {
       assert.equal(ai.actions, '')
       assert.equal(ai.status, 'game-over')
       assert.equal(JSON.parse(ai.statistics).score, played.session.statistics.score)
+    } finally {
+      database.close()
+    }
+  } finally {
+    rmSync(temp.directory, { recursive: true, force: true })
+  }
+})
+
+test('a version 3 file gains the user settings table', async () => {
+  const temp = tempDatabasePath()
+  const userId = '018f0000-0000-7000-8000-000000000021'
+
+  try {
+    const schema = new DatabaseSync(temp.dataFile)
+    schema.exec(`
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'human',
+        engine_id TEXT,
+        password_hash TEXT
+      );
+      PRAGMA user_version = 3;
+    `)
+    schema
+      .prepare('INSERT INTO users (id, name, type) VALUES (?, ?, ?)')
+      .run(userId, 'Ada', 'human')
+    schema.close()
+
+    const storage = createSqliteStorage({ dataFile: temp.dataFile })
+    try {
+      const users = await storage.users.load()
+      assert.equal(users.users.length, 1)
+      assert.equal(users.users[0].name, 'Ada')
+      assert.equal(
+        await storage.userSettings.findByUserId(userId),
+        undefined,
+      )
+    } finally {
+      storage.close()
+    }
+
+    const database = new DatabaseSync(temp.dataFile)
+    try {
+      assert.ok(columnsOf(database, 'user_settings').has('settings'))
+      assert.equal(
+        database.prepare('PRAGMA user_version').get().user_version,
+        4,
+      )
+      assert.equal(
+        database.prepare('SELECT COUNT(*) AS count FROM user_settings').get()
+          .count,
+        0,
+      )
+    } finally {
+      database.close()
+    }
+  } finally {
+    rmSync(temp.directory, { recursive: true, force: true })
+  }
+})
+
+test('a stored settings value outside a JSON object fails the read', async () => {
+  const temp = tempDatabasePath()
+  const userId = '018f0000-0000-7000-8000-000000000022'
+
+  try {
+    const storage = createSqliteStorage({ dataFile: temp.dataFile })
+    storage.close()
+
+    const database = new DatabaseSync(temp.dataFile)
+    database
+      .prepare('INSERT INTO user_settings (user_id, settings) VALUES (?, ?)')
+      .run(userId, '[]')
+    database.close()
+
+    const reopened = createSqliteStorage({ dataFile: temp.dataFile })
+    try {
+      await assert.rejects(
+        () => reopened.userSettings.findByUserId(userId),
+        StorageError,
+      )
+    } finally {
+      reopened.close()
+    }
+  } finally {
+    rmSync(temp.directory, { recursive: true, force: true })
+  }
+})
+
+test('a settings write leaves the user row unchanged', async () => {
+  const temp = tempDatabasePath()
+  const user = createUser({
+    id: '018f0000-0000-7000-8000-000000000023',
+    name: 'Ada',
+    type: 'human',
+  })
+  const passwordHash = 'scrypt$16384$8$1$salt$key'
+
+  try {
+    const storage = createSqliteStorage({ dataFile: temp.dataFile })
+    try {
+      await storage.users.create(user)
+      await storage.credentials.saveHash(user.id, passwordHash)
+      await storage.userSettings.save(user.id, {
+        game: { startingLevel: 4 },
+      })
+    } finally {
+      storage.close()
+    }
+
+    const database = new DatabaseSync(temp.dataFile)
+    try {
+      const row = database
+        .prepare('SELECT * FROM users WHERE id = ?')
+        .get(user.id)
+      assert.equal(row.name, 'Ada')
+      assert.equal(row.type, 'human')
+      assert.equal(row.engine_id, null)
+      assert.equal(row.password_hash, passwordHash)
+
+      const settings = database
+        .prepare('SELECT settings FROM user_settings WHERE user_id = ?')
+        .get(user.id)
+      assert.deepEqual(JSON.parse(settings.settings), {
+        game: { startingLevel: 4 },
+      })
     } finally {
       database.close()
     }

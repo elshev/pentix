@@ -43,7 +43,9 @@ function App() {
       </header>
       <Game
         playerName={auth.state.user?.name}
+        playerId={auth.state.user?.id}
         token={token}
+        restoring={auth.state.status === 'restoring'}
         onLoginRequired={() => openDialog('login')}
         onAuthRejected={auth.rejectToken}
       />

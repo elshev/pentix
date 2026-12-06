@@ -25,6 +25,9 @@ export const AUTH_LOGOUT_PATH = versionedPath('/auth/logout')
 /** The current-session path. */
 export const AUTH_SESSION_PATH = versionedPath('/auth/session')
 
+/** The settings suffix of one user. */
+export const USER_SETTINGS_PATH = '/settings'
+
 /** The table set of one high-score read: one user type or both tables. */
 export type HighScoreListType = UserType | 'both'
 
@@ -101,4 +104,15 @@ export function authLogoutEndpoint(origin: string): string {
 /** Returns the current-session endpoint for one origin. */
 export function authSessionEndpoint(origin: string): string {
   return originEndpoint(origin, AUTH_SESSION_PATH)
+}
+
+/** Returns the settings endpoint of one user for one origin. */
+export function userSettingsEndpoint(
+  origin: string,
+  userId: string,
+): string {
+  return originEndpoint(
+    origin,
+    `${versionedPath('/users')}/${encodeURIComponent(userId)}${USER_SETTINGS_PATH}`,
+  )
 }

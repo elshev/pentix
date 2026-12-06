@@ -3,6 +3,7 @@ import type {
   PentixGame,
   SessionActionLog,
   User,
+  UserSettings,
 } from '#pentix/core'
 import type {
   AuthTokenCollection,
@@ -88,6 +89,17 @@ export interface HighScoreRepository {
 }
 
 /**
+ * Persistence contract for the settings document of one user. The row is keyed
+ * by the user id, so a user holds at most one document.
+ */
+export interface UserSettingsRepository {
+  /** Returns the stored document of one user, or `undefined` when it holds none. */
+  findByUserId(userId: string): Promise<UserSettings | undefined>
+  /** Replaces the stored document of one user, inserting the row when absent. */
+  save(userId: string, settings: UserSettings): Promise<void>
+}
+
+/**
  * Persistence contract for the password credential of one user. The value lives
  * in the `password_hash` column of the `users` row, so a user save never wipes
  * it and a credential write never touches the profile fields.
@@ -126,6 +138,7 @@ export interface PentixStorage {
   readonly users: UserRepository
   readonly credentials: CredentialRepository
   readonly tokens: AuthTokenRepository
+  readonly userSettings: UserSettingsRepository
   readonly games: GameRepository
   readonly sessions: GameSessionRepository
   readonly highScores: HighScoreRepository

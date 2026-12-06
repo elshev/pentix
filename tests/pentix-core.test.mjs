@@ -28,6 +28,8 @@ import {
   ensurePentixGamePieceAtIndex,
   createPentixGameSession,
   createUser,
+  DEFAULT_USER_SETTINGS,
+  mergeUserSettings,
   gameSessionEngine,
   Board,
   DEFAULT_BOARD_SIZE,
@@ -75,6 +77,8 @@ import {
   getDemoEngine,
   isDemoAction,
   MAX_EXTRA_LEVEL,
+  MAX_GAME_LEVEL,
+  MIN_GAME_LEVEL,
   drawablePieceIdsForExtraLevel,
   randomDemoEngine,
   replayPentixGameSession,
@@ -3144,3 +3148,38 @@ test('an empty, absent, or over-long correlation id fails the rule', () => {
 })
 
 
+
+test('the default user settings hold the four player choices', () => {
+  assert.deepEqual(DEFAULT_USER_SETTINGS, {
+    highScores: { showAi: false },
+    game: {
+      rotateDirection: 'counterclockwise',
+      startingLevel: 9,
+      showNextPiece: false,
+    },
+  })
+})
+
+test('the user settings level bounds are the game level bounds', () => {
+  assert.equal(MIN_GAME_LEVEL, 0)
+  assert.equal(MAX_GAME_LEVEL, 9)
+  assert.equal(DEFAULT_USER_SETTINGS.game.startingLevel, MAX_GAME_LEVEL)
+})
+
+test('the empty user settings object keeps every default', () => {
+  assert.deepEqual(mergeUserSettings({}), DEFAULT_USER_SETTINGS)
+})
+
+test('a stored setting overrides one default and keeps the others', () => {
+  assert.deepEqual(
+    mergeUserSettings({ game: { startingLevel: 3 } }),
+    {
+      highScores: { showAi: false },
+      game: {
+        rotateDirection: 'counterclockwise',
+        startingLevel: 3,
+        showNextPiece: false,
+      },
+    },
+  )
+})

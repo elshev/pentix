@@ -5,6 +5,7 @@ import {
   type PentixGame,
   type SessionActionLog,
   type User,
+  type UserSettings,
 } from '#pentix/core'
 import type {
   AuthTokenCollection,
@@ -25,6 +26,7 @@ import type {
   HighScoreRepository,
   PentixStorage,
   UserRepository,
+  UserSettingsRepository,
 } from './repositories.js'
 
 /**
@@ -116,6 +118,17 @@ export function createInMemoryStorage(): PentixStorage {
 
   const tokenRows = new Map<string, AuthTokenRecord>()
 
+  const userSettings = new Map<string, UserSettings>()
+
+  const userSettingsRepository: UserSettingsRepository = {
+    async findByUserId(userId: string): Promise<UserSettings | undefined> {
+      return userSettings.get(userId)
+    },
+    async save(userId: string, settings: UserSettings): Promise<void> {
+      userSettings.set(userId, settings)
+    },
+  }
+
   const tokenRepository: AuthTokenRepository = {
     async load(): Promise<AuthTokenCollection> {
       return { tokens: [...tokenRows.values()] }
@@ -192,6 +205,7 @@ export function createInMemoryStorage(): PentixStorage {
     users: userRepository,
     credentials: credentialRepository,
     tokens: tokenRepository,
+    userSettings: userSettingsRepository,
     games: gameRepository,
     sessions: sessionRepository,
     highScores: highScoreRepository,

@@ -26,6 +26,8 @@ import {
   SessionImportSchema,
   UserListSchema,
   UserSchema,
+  UserSettingsResponseSchema,
+  UserSettingsSchema,
 } from '../apps/pentix-server/dist/api/schemas.js'
 import {
   buildPentixRoutes,
@@ -253,6 +255,15 @@ function authHeaders(token) {
 async function postAs(url, path, body, token) {
   return fetch(`${url}${path}`, {
     method: 'POST',
+    headers: { 'content-type': 'application/json', ...authHeaders(token) },
+    body: JSON.stringify(body),
+  })
+}
+
+/** Puts one JSON body with the bearer header of one token. */
+async function putAs(url, path, body, token) {
+  return fetch(`${url}${path}`, {
+    method: 'PUT',
     headers: { 'content-type': 'application/json', ...authHeaders(token) },
     body: JSON.stringify(body),
   })
@@ -791,6 +802,249 @@ test('GET /users/{id} returns a user or rejects invalid ids', async () => {
   })
 })
 
+test('user settings start as the empty object', async () => {
+  await withServerHandle(() => startTestServer(), async (handle) => {
+    const session = await registerTestAccount(handle, 'Ada')
+
+    const response = await getAs(
+      handle.url,
+      apiPath(`/users/${session.user.id}/settings`),
+      session.token,
+    )
+    assert.equal(response.status, 200)
+    const body = UserSettingsResponseSchema.parse(await response.json())
+    assert.deepEqual(body, { settings: {} })
+  })
+})
+
+test('a user reads and replaces its own settings', async () => {
+  await withServerHandle(() => startTestServer(), async (handle) => {
+    const session = await registerTestAccount(handle, 'Ada')
+    const document = {
+      highScores: { showAi: true },
+      game: {
+        rotateDirection: 'clockwise',
+        startingLevel: 3,
+        showNextPiece: true,
+      },
+    }
+
+    const replaceResponse = await putAs(
+      handle.url,
+      apiPath(`/users/${session.user.id}/settings`),
+      { settings: document },
+      session.token,
+    )
+    assert.equal(replaceResponse.status, 200)
+    const replaced = UserSettingsResponseSchema.parse(
+      await replaceResponse.json(),
+    )
+    assert.deepEqual(replaced.settings, document)
+    UserSettingsSchema.parse(replaced.settings)
+
+    const readResponse = await getAs(
+      handle.url,
+      apiPath(`/users/${session.user.id}/settings`),
+      session.token,
+    )
+    assert.equal(readResponse.status, 200)
+    assert.deepEqual((await readResponse.json()).settings, document)
+
+    const loginResponse = await post(handle.url, apiPath('/auth/login'), {
+      name: 'Ada',
+      password: 'correct horse',
+    })
+    assert.equal(loginResponse.status, 200)
+
+    const userResponse = await fetch(
+      apiUrl(handle.url, `/users/${session.user.id}`),
+    )
+    assert.equal(userResponse.status, 200)
+    assert.deepEqual(await userResponse.json(), session.user)
+  })
+})
+
+test('a guest and a different user cannot read or replace settings', async () => {
+  await withServerHandle(() => startTestServer(), async (handle) => {
+    const ada = await registerTestAccount(handle, 'Ada')
+    const bob = await registerTestAccount(handle, 'Bob')
+    const adaPath = apiPath(`/users/${ada.user.id}/settings`)
+    const bobPath = apiPath(`/users/${bob.user.id}/settings`)
+
+    assert.equal((await fetch(`${handle.url}${adaPath}`)).status, 401)
+    assert.equal(
+      (
+        await fetch(`${handle.url}${adaPath}`, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ settings: {} }),
+        })
+      ).status,
+      401,
+    )
+
+    assert.equal((await getAs(handle.url, bobPath, ada.token)).status, 403)
+    assert.equal(
+      (
+        await putAs(
+          handle.url,
+          bobPath,
+          { settings: { game: { startingLevel: 2 } } },
+          ada.token,
+        )
+      ).status,
+      403,
+    )
+
+    const bobRead = await getAs(handle.url, bobPath, bob.token)
+    assert.deepEqual(await bobRead.json(), { settings: {} })
+  })
+})
+
+test('a settings request rejects an invalid document and writes nothing', async () => {
+  await withServerHandle(() => startTestServer(), async (handle) => {
+    const session = await registerTestAccount(handle, 'Ada')
+    const path = apiPath(`/users/${session.user.id}/settings`)
+
+    for (const body of [
+      '[]',
+      '{}',
+      JSON.stringify({ settings: [] }),
+      JSON.stringify({ settings: { game: { startingLevel: 10 } } }),
+      JSON.stringify({ settings: { game: { softDrop: true } } }),
+      JSON.stringify({ settings: { highScores: { showAi: 'yes' } } }),
+      JSON.stringify({ settings: { game: { rotateDirection: 'sideways' } } }),
+    ]) {
+      const response = await fetch(`${handle.url}${path}`, {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          ...authHeaders(session.token),
+        },
+        body,
+      })
+      assert.equal(response.status, 400, body)
+      ErrorResponseSchema.parse(await response.json())
+    }
+
+    const readResponse = await getAs(handle.url, path, session.token)
+    assert.deepEqual(await readResponse.json(), { settings: {} })
+
+    const malformed = await getAs(
+      handle.url,
+      apiPath('/users/not-a-uuid/settings'),
+      session.token,
+    )
+    assert.equal(malformed.status, 400)
+  })
+})
+
+test('the empty object resets every stored setting', async () => {
+  await withServerHandle(() => startTestServer(), async (handle) => {
+    const session = await registerTestAccount(handle, 'Ada')
+    const path = apiPath(`/users/${session.user.id}/settings`)
+
+    await putAs(
+      handle.url,
+      path,
+      { settings: { highScores: { showAi: true } } },
+      session.token,
+    )
+    const reset = await putAs(
+      handle.url,
+      path,
+      { settings: {} },
+      session.token,
+    )
+    assert.equal(reset.status, 200)
+    assert.deepEqual(await reset.json(), { settings: {} })
+  })
+})
+
+test('user settings survive a restart', async () => {
+  const temp = await createTempDataFile()
+  const document = {
+    highScores: { showAi: true },
+    game: { rotateDirection: 'clockwise', startingLevel: 4 },
+  }
+  let session
+  const first = createSqliteStorage({ dataFile: temp.dataFile })
+
+  try {
+    await withServerContext({ storage: first }, async (handle) => {
+      session = await registerTestAccount(handle, 'Ada')
+      const response = await putAs(
+        handle.url,
+        apiPath(`/users/${session.user.id}/settings`),
+        { settings: document },
+        session.token,
+      )
+      assert.equal(response.status, 200)
+    })
+  } finally {
+    first.close()
+  }
+
+  const second = createSqliteStorage({ dataFile: temp.dataFile })
+
+  try {
+    await withServerContext({ storage: second }, async (handle) => {
+      const response = await getAs(
+        handle.url,
+        apiPath(`/users/${session.user.id}/settings`),
+        session.token,
+      )
+      assert.equal(response.status, 200)
+      assert.deepEqual((await response.json()).settings, document)
+    })
+  } finally {
+    second.close()
+  }
+})
+
+test('user settings repositories round-trip and replace', async () => {
+  const firstDocument = { game: { startingLevel: 3 } }
+  const secondDocument = {
+    highScores: { showAi: true },
+    game: { rotateDirection: 'clockwise' },
+  }
+
+  const memory = createInMemoryStorage()
+  try {
+    assert.equal(await memory.userSettings.findByUserId('user-1'), undefined)
+    await memory.userSettings.save('user-1', firstDocument)
+    assert.deepEqual(
+      await memory.userSettings.findByUserId('user-1'),
+      firstDocument,
+    )
+    await memory.userSettings.save('user-1', secondDocument)
+    assert.deepEqual(
+      await memory.userSettings.findByUserId('user-1'),
+      secondDocument,
+    )
+  } finally {
+    memory.close()
+  }
+
+  const temp = await createTempDataFile()
+  const sqlite = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    assert.equal(await sqlite.userSettings.findByUserId('user-1'), undefined)
+    await sqlite.userSettings.save('user-1', firstDocument)
+    assert.deepEqual(
+      await sqlite.userSettings.findByUserId('user-1'),
+      firstDocument,
+    )
+    await sqlite.userSettings.save('user-1', secondDocument)
+    assert.deepEqual(
+      await sqlite.userSettings.findByUserId('user-1'),
+      secondDocument,
+    )
+  } finally {
+    sqlite.close()
+  }
+})
+
 test('PentixServer returns valid IPv6 URLs', async (t) => {
   let handle
 
@@ -1260,7 +1514,7 @@ test('SQLite stores a game and an AI session result in compact rows', async () =
   try {
     const version = raw.prepare('PRAGMA user_version').get().user_version
     assert.equal(version, STORAGE_SCHEMA_VERSION)
-    assert.equal(STORAGE_SCHEMA_VERSION, 3)
+    assert.equal(STORAGE_SCHEMA_VERSION, 4)
 
     const gameRow = raw.prepare('SELECT * FROM games').get()
     assert.deepEqual([gameRow.width, gameRow.height], [12, 22])
@@ -2673,7 +2927,7 @@ test('GET /openapi.json serves the documented API', async () => {
     assert.deepEqual(apiDocument.servers, [
       { url: handle.url, description: 'This server' },
     ])
-    assert.equal(Object.keys(apiDocument.paths).length, 18)
+    assert.equal(Object.keys(apiDocument.paths).length, 19)
 
     for (const path of Object.keys(apiDocument.paths)) {
       assert.ok(
@@ -2789,6 +3043,35 @@ test('the document matches the registered routes', async () => {
     ]) {
       assert.ok(apiDocument.components.schemas[schemaName])
     }
+
+    const settingsPath =
+      apiDocument.paths[`${API_BASE_PATH}/users/{id}/settings`]
+    assert.deepEqual(settingsPath.get.tags, ['Settings'])
+    assert.deepEqual(settingsPath.put.tags, ['Settings'])
+    for (const operation of [settingsPath.get, settingsPath.put]) {
+      const settingsParameters = operation.parameters.map(
+        (parameter) => `${parameter.in}:${parameter.name}`,
+      )
+      assert.ok(settingsParameters.includes('path:id'))
+      assert.ok(settingsParameters.includes('header:authorization'))
+      for (const status of ['200', '400', '401', '403']) {
+        assert.ok(operation.responses[status])
+      }
+    }
+    assert.ok(settingsPath.put.requestBody)
+    const settingsSchema = apiDocument.components.schemas.UserSettings
+    assert.deepEqual(Object.keys(settingsSchema.properties).sort(), [
+      'game',
+      'highScores',
+    ])
+    assert.deepEqual(
+      Object.keys(settingsSchema.properties.game.properties).sort(),
+      ['rotateDirection', 'showNextPiece', 'startingLevel'],
+    )
+    assert.deepEqual(
+      Object.keys(settingsSchema.properties.highScores.properties),
+      ['showAi'],
+    )
     assert.equal(
       apiDocument.components.schemas.HighScoreDetail.properties.game,
       undefined,
@@ -2889,7 +3172,7 @@ test('every route config has exactly one handler', () => {
 
 test('every route key carries the /v1 prefix', () => {
   const keys = listPentixRouteKeys()
-  assert.equal(keys.length, 19)
+  assert.equal(keys.length, 21)
 
   for (const key of keys) {
     const path = key.split(' ')[1]

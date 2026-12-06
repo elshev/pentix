@@ -14,13 +14,14 @@ import { buildGameReplay } from '../game-replays.js'
 import { buildHighScoreDetail } from '../high-score-details.js'
 import { buildReplayTarget } from '../replay-targets.js'
 import type { HighScoreService } from '../high-scores.js'
-import { HttpStatus, notFoundFor } from '../http.js'
+import { HttpError, HttpStatus, notFoundFor } from '../http.js'
 import { checkUuid } from '../request.js'
 import type { PentixGameLifecycle } from '../server.js'
 import type {
   SessionImportRequest,
   SessionImportResult,
 } from '../session-imports.js'
+import type { UserSettingsService } from '../user-settings.js'
 import {
   toCompactGame,
   toCompactHighScore,
@@ -61,8 +62,10 @@ import {
   SessionImportRequestSchema,
   SessionImportSchema,
   StartDemoRunRequestSchema,
+  UpdateUserSettingsRequestSchema,
   UserListSchema,
   UserSchema,
+  UserSettingsResponseSchema,
   idParams,
 } from './schemas.js'
 
@@ -80,6 +83,7 @@ export interface PentixServices {
   readonly clientLogs: ClientLogService
   readonly sessionImports: SessionImporter
   readonly auth: AuthService
+  readonly userSettings: UserSettingsService
 }
 
 const createGameRoute = createRoute({
@@ -192,6 +196,50 @@ const getUserRoute = createRoute({
     },
     400: errorResponse('The id is not a UUIDv7 value.'),
     404: errorResponse('No retained user has that id.'),
+  },
+})
+
+const getUserSettingsRoute = createRoute({
+  method: 'get',
+  path: versionedPath('/users/{id}/settings'),
+  tags: ['Settings'],
+  summary: 'Read the settings of one user',
+  request: {
+    headers: AuthHeadersSchema,
+    params: idParams('User id'),
+  },
+  responses: {
+    200: {
+      description: 'The stored settings document of the user.',
+      content: jsonContent(UserSettingsResponseSchema),
+    },
+    400: errorResponse('The id is not a UUIDv7 value.'),
+    401: errorResponse('The bearer token is missing or invalid.'),
+    403: errorResponse('The token names a different user.'),
+  },
+})
+
+const replaceUserSettingsRoute = createRoute({
+  method: 'put',
+  path: versionedPath('/users/{id}/settings'),
+  tags: ['Settings'],
+  summary: 'Replace the settings of one user',
+  request: {
+    headers: AuthHeadersSchema,
+    params: idParams('User id'),
+    body: {
+      content: jsonContent(UpdateUserSettingsRequestSchema),
+    },
+  },
+  responses: {
+    200: {
+      description: 'The replaced settings document of the user.',
+      content: jsonContent(UserSettingsResponseSchema),
+    },
+    400: errorResponse('The id or the settings document is invalid.'),
+    401: errorResponse('The bearer token is missing or invalid.'),
+    403: errorResponse('The token names a different user.'),
+    415: errorResponse(UNSUPPORTED_MEDIA_TYPE_DESCRIPTION),
   },
 })
 
@@ -453,6 +501,8 @@ export const PENTIX_ROUTE_CONFIGS = [
   createUserRoute,
   listUsersRoute,
   getUserRoute,
+  getUserSettingsRoute,
+  replaceUserSettingsRoute,
   nextPieceRoute,
   startDemoRunRoute,
   getDemoRunRoute,
@@ -509,6 +559,16 @@ function readGameId(gameId: string | null | undefined): string | undefined {
 
   checkUuid(trimmed, 'Game session gameId')
   return trimmed
+}
+
+/** Rejects a settings request whose token user is not the path user. */
+function assertSettingsOwner(tokenUserId: string, pathUserId: string): void {
+  if (tokenUserId !== pathUserId) {
+    throw new HttpError(
+      HttpStatus.forbidden403,
+      'User settings belong to another user.',
+    )
+  }
 }
 
 /** One handler factory per route config. The map holds one entry per route. */
@@ -610,6 +670,29 @@ const ROUTE_HANDLERS = new Map<PentixRouteConfig, PentixHandlerFactory>([
       }
 
       return writeJson(c, HttpStatus.ok200, user)
+    })],
+
+  [getUserSettingsRoute, ({ auth, userSettings }) =>
+    asRouteHandler<typeof getUserSettingsRoute>(async (c) => {
+      const { id } = c.req.valid('param')
+      const authSession = await auth.resolve(c.req.header('authorization'))
+      assertSettingsOwner(authSession.user.id, id)
+
+      return writeJson(c, HttpStatus.ok200, {
+        settings: await userSettings.read(id),
+      })
+    })],
+
+  [replaceUserSettingsRoute, ({ auth, userSettings }) =>
+    asRouteHandler<typeof replaceUserSettingsRoute>(async (c) => {
+      const { id } = c.req.valid('param')
+      const body = c.req.valid('json')
+      const authSession = await auth.resolve(c.req.header('authorization'))
+      assertSettingsOwner(authSession.user.id, id)
+
+      return writeJson(c, HttpStatus.ok200, {
+        settings: await userSettings.replace(id, body.settings),
+      })
     })],
 
   [nextPieceRoute, ({ lifecycle }) =>

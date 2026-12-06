@@ -56,7 +56,7 @@ export function registerApiReference<E extends Env>(
     info: {
       title: API_TITLE,
       version: API_DOCUMENT_VERSION,
-      description: `Users, Pentix games, game sessions, background demo runs, high scores, and browser log batches. Every API endpoint carries the ${API_BASE_PATH} major-version prefix. Every response carries an X-Correlation-ID header, and every log record of a request carries that same correlationId value.`,
+      description: `Users, user settings, Pentix games, game sessions, background demo runs, high scores, and browser log batches. Every API endpoint carries the ${API_BASE_PATH} major-version prefix. Every response carries an X-Correlation-ID header, and every log record of a request carries that same correlationId value.`,
     },
     servers: [
       {

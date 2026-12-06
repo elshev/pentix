@@ -22,6 +22,7 @@ import {
   type GameSessionStatus,
   type PieceKey,
   type User,
+  type UserSettings,
 } from '#pentix/core'
 import {
   CLIENT_LOG_MAX_CONTEXT_KEY_COUNT,
@@ -333,6 +334,58 @@ export const UserListSchema = z
     users: z.array(UserSchema).readonly(),
   })
   .openapi('UserList')
+
+const USER_SETTINGS_LEVEL_MESSAGE = `Game startingLevel must be an integer from ${MIN_GAME_LEVEL} to ${MAX_GAME_LEVEL}.`
+const USER_SETTINGS_BODY_MESSAGE = 'User settings request body must be a JSON object.'
+
+/** The rotate direction of one user's game settings. */
+export const UserSettingsRotateDirectionSchema = z
+  .enum(['clockwise', 'counterclockwise'])
+  .openapi('UserSettingsRotateDirection')
+
+/** One user's stored settings document. Every group and field is optional. */
+export const UserSettingsSchema = z
+  .object({
+    highScores: z
+      .object({
+        showAi: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    game: z
+      .object({
+        rotateDirection: UserSettingsRotateDirectionSchema.optional(),
+        startingLevel: z
+          .number()
+          .int(USER_SETTINGS_LEVEL_MESSAGE)
+          .min(MIN_GAME_LEVEL, USER_SETTINGS_LEVEL_MESSAGE)
+          .max(MAX_GAME_LEVEL, USER_SETTINGS_LEVEL_MESSAGE)
+          .optional(),
+        showNextPiece: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .openapi('UserSettings') satisfies z.ZodType<UserSettings>
+
+/** The replace body of one user's settings. */
+export const UpdateUserSettingsRequestSchema = z
+  .object(
+    {
+      settings: UserSettingsSchema,
+    },
+    { error: USER_SETTINGS_BODY_MESSAGE },
+  )
+  .strict()
+  .openapi('UpdateUserSettingsRequest')
+
+/** The settings answer of the read and replace operations. */
+export const UserSettingsResponseSchema = z
+  .object({
+    settings: UserSettingsSchema,
+  })
+  .openapi('UserSettingsResponse')
 
 const AUTH_NAME_MESSAGE = `Name must hold 1 to ${USER_NAME_MAX_LENGTH} characters.`
 const AUTH_NAME_REQUIRED_MESSAGE = 'User name is required.'
