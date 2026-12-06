@@ -47,6 +47,11 @@ export interface RankedGameSession {
   readonly achievedAt: string
 }
 
+/** One ranked session that still holds its replayable action log. */
+export interface ReplayableGameSession extends RankedGameSession {
+  readonly record: GameSessionRecord & { readonly log: SessionActionLog }
+}
+
 /** The lifecycle read that the rankings need. */
 export interface GameSessionSource {
   listGameSessions(gameId: string): readonly GameSessionRecord[]
@@ -151,7 +156,7 @@ export function toBestSession(ranked: RankedGameSession): BestSessionSummary {
 }
 
 /** Expands one ranked session to the values of a replay body. */
-export function toReplaySession(ranked: RankedGameSession): ReplaySession {
+export function toReplaySession(ranked: ReplayableGameSession): ReplaySession {
   const { log, user } = ranked.record
   const type: UserType = user?.type ?? 'human'
   return Object.freeze({

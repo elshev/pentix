@@ -15,6 +15,7 @@ import {
   createPentixGame,
   ensurePentixGamePieceAtIndex,
   replayPentixGameSession,
+  toGameSessionResult,
   type ILogger,
   type PentixGame,
   type SessionActionLog,
@@ -226,6 +227,12 @@ export async function importFinishedSession(
     ),
   })
   const session = replayPentixGameSession(log, game)
+  const result = toGameSessionResult(session, {
+    level: request.openingLevel,
+    ...(request.seedColumn === undefined
+      ? {}
+      : { seedColumn: request.seedColumn }),
+  })
 
   if (session.status !== 'game-over') {
     throw new HttpError(
@@ -251,6 +258,7 @@ export async function importFinishedSession(
     },
     {
       session,
+      result,
       log,
       game,
       user: player,

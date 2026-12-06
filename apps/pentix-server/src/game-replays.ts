@@ -12,8 +12,9 @@ import {
   type PentixGame,
 } from '#pentix/core'
 import {
-  rankGameSessions,
+  rankAllGameSessions,
   toReplaySession,
+  type ReplayableGameSession,
   type ReplaySession,
 } from './best-sessions.js'
 import type { HighScoreService } from './high-scores.js'
@@ -63,12 +64,20 @@ export function buildGameReplay(
     return undefined
   }
 
-  const bestSessions = rankGameSessions(
-    lifecycle,
-    highScores,
-    gameId,
-    bestSessionCount,
-  ).map((ranked) => toReplaySession(ranked))
+  const bestSessions = rankAllGameSessions(lifecycle, highScores, gameId)
+    .flatMap((ranked) => {
+      const log = ranked.record.log
+      if (log === undefined) {
+        return []
+      }
+
+      const replayable: ReplayableGameSession = {
+        ...ranked,
+        record: { ...ranked.record, log },
+      }
+      return [toReplaySession(replayable)]
+    })
+    .slice(0, bestSessionCount)
 
   return Object.freeze({
     game: toGameView(game),

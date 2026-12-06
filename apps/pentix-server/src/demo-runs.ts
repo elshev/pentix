@@ -19,13 +19,13 @@ import {
   createNoopLogger,
   createPentixGame,
   demoEngineRegistry,
+  toGameSessionResult,
   type DemoEngine,
+  type GameSessionResult,
   type GameSessionStatistics,
   type ILogger,
   type PentixGame,
-  type PentixGameSession,
   type PieceIdSelector,
-  type SessionActionLog,
 } from '#pentix/core'
 import type { HighScoreRecorder } from './high-scores.js'
 import type { PentixStorage } from './storage/repositories.js'
@@ -117,10 +117,9 @@ export interface DemoRunServiceOptions {
   readonly logger?: ILogger
 }
 
-/** Retains a finished session that its writer already stored. */
+/** Retains a finished AI session result that its writer already stored. */
 export type SessionRetainer = (
-  session: PentixGameSession,
-  log: SessionActionLog,
+  result: GameSessionResult,
   game: PentixGame,
 ) => void
 
@@ -529,7 +528,13 @@ export class DemoRunService {
         await this.storage.games.save(game)
       }
 
-      await this.storage.sessions.create(playback.log)
+      const result = toGameSessionResult(playback.session, {
+        level: this.startingLevel,
+        ...(playback.log.seedColumn === undefined
+          ? {}
+          : { seedColumn: playback.log.seedColumn }),
+      })
+      await this.storage.sessions.saveResult(result)
       await this.highScores.submit({
         sessionId: playback.session.id,
         userId: playback.session.userId,
@@ -537,7 +542,7 @@ export class DemoRunService {
         type: 'ai',
         score: playback.session.statistics.score,
       })
-      this.retainSession?.(playback.session, playback.log, game)
+      this.retainSession?.(result, game)
 
       const row = toGameStanding(
         engine,

@@ -9,9 +9,11 @@ import {
   createUser,
   demoEngineRegistry,
   replayPentixGameSession,
+  toGameSessionResult,
   utcInstantNow,
   type ILogger,
   type DemoEngine,
+  type GameSessionResult,
   type PentixGame,
   type PentixGameSession,
   type PieceIdSelector,
@@ -66,17 +68,17 @@ export interface PentixServerHandle {
   close(): Promise<void>
 }
 
-/** One retained session of a game, with its log and retained user. */
+/** One retained session of a game, with its optional log and retained user. */
 export interface GameSessionRecord {
-  readonly session: PentixGameSession
-  readonly log: SessionActionLog
+  readonly session: GameSessionResult
+  readonly log?: SessionActionLog
   readonly user?: User
 }
 
-/** One stored session with its log and its game. */
+/** One stored session with its optional log and its game. */
 export interface StoredSession {
-  readonly session: PentixGameSession
-  readonly log: SessionActionLog
+  readonly session: GameSessionResult
+  readonly log?: SessionActionLog
   readonly game: PentixGame
 }
 
@@ -102,6 +104,7 @@ export interface PentixGameLifecycleOptions {
 export class PentixGameLifecycle {
   private readonly games = new Map<string, PentixGame>()
   private readonly sessions = new Map<string, PentixGameSession>()
+  private readonly sessionResults = new Map<string, GameSessionResult>()
   private readonly sessionLogs = new Map<string, SessionActionLog>()
   private readonly sessionIdsByGame = new Map<string, Set<string>>()
   private readonly users = new Map<string, User>()
@@ -148,8 +151,21 @@ export class PentixGameLifecycle {
     }
 
     this.sessions.clear()
+    this.sessionResults.clear()
     this.sessionLogs.clear()
     this.sessionIdsByGame.clear()
+    for (const result of sessionLogs.results) {
+      const game = this.games.get(result.gameId)
+      if (game === undefined) {
+        throw new Error(
+          `PentixGameSession ${result.id} references missing PentixGame ${result.gameId}.`,
+        )
+      }
+
+      this.sessionResults.set(result.id, result)
+      this.indexSession(result)
+    }
+
     for (const log of sessionLogs.sessions) {
       const game = this.games.get(log.gameId)
       if (game === undefined) {
@@ -159,22 +175,27 @@ export class PentixGameLifecycle {
       }
 
       const session = replayPentixGameSession(log, game)
+      const result = toGameSessionResult(session, {
+        ...(log.level === undefined ? {} : { level: log.level }),
+        ...(log.seedColumn === undefined ? {} : { seedColumn: log.seedColumn }),
+      })
       this.sessionLogs.set(log.sessionId, log)
       this.sessions.set(log.sessionId, session)
-      this.indexSession(session)
+      this.sessionResults.set(result.id, result)
+      this.indexSession(result)
     }
 
     // An upgraded store holds finished sessions but no score rows. Rebuild the
     // tables once from those sessions, using the UUIDv7 date of each session id.
     await this.highScores.backfill(
-      this.sessions.values(),
+      this.sessionResults.values(),
       (userId) => this.users.get(userId),
     )
 
     this.logger.info('PentixServer working set loaded', {
       userCount: this.users.size,
       gameCount: this.games.size,
-      sessionCount: this.sessions.size,
+      sessionCount: this.sessionResults.size,
     })
   }
 
@@ -234,19 +255,23 @@ export class PentixGameLifecycle {
   }
 
   /**
-   * Returns one stored session with its log and its game. A session that is
-   * absent, or that lost its log or its game, answers `undefined`.
+   * Returns one stored session with its optional log and its game. A session
+   * that is absent, or that lost its result or its game, answers `undefined`.
    */
   findStoredSession(sessionId: string): StoredSession | undefined {
-    const session = this.sessions.get(sessionId)
+    const session = this.sessionResults.get(sessionId)
     const log = this.sessionLogs.get(sessionId)
     const game =
       session === undefined ? undefined : this.games.get(session.gameId)
-    if (session === undefined || log === undefined || game === undefined) {
+    if (session === undefined || game === undefined) {
       return undefined
     }
 
-    return Object.freeze({ session, log, game })
+    return Object.freeze({
+      session,
+      ...(log === undefined ? {} : { log }),
+      game,
+    })
   }
 
   /** Returns one finished stored session with its log and its game. */
@@ -270,17 +295,17 @@ export class PentixGameLifecycle {
 
     const records: GameSessionRecord[] = []
     for (const sessionId of sessionIds) {
-      const session = this.sessions.get(sessionId)
-      const log = this.sessionLogs.get(sessionId)
-      if (session === undefined || log === undefined) {
+      const session = this.sessionResults.get(sessionId)
+      if (session === undefined) {
         continue
       }
 
+      const log = this.sessionLogs.get(sessionId)
       const user = this.users.get(session.userId)
       records.push(
         Object.freeze({
           session,
-          log,
+          ...(log === undefined ? {} : { log }),
           ...(user === undefined ? {} : { user }),
         }),
       )
@@ -290,7 +315,7 @@ export class PentixGameLifecycle {
   }
 
   /** Adds one session id to its game's index. */
-  private indexSession(session: PentixGameSession): void {
+  private indexSession(session: { readonly id: string; readonly gameId: string }): void {
     const sessionIds =
       this.sessionIdsByGame.get(session.gameId) ?? new Set<string>()
     sessionIds.add(session.id)
@@ -315,10 +340,22 @@ export class PentixGameLifecycle {
     log: SessionActionLog,
     game: PentixGame,
   ): void {
+    const result = toGameSessionResult(session, {
+      ...(log.level === undefined ? {} : { level: log.level }),
+      ...(log.seedColumn === undefined ? {} : { seedColumn: log.seedColumn }),
+    })
     this.games.set(game.id, game)
     this.sessions.set(session.id, session)
+    this.sessionResults.set(result.id, result)
     this.sessionLogs.set(log.sessionId, log)
-    this.indexSession(session)
+    this.indexSession(result)
+  }
+
+  /** Retains one statistics-only AI session result. */
+  retainResult(result: GameSessionResult, game: PentixGame): void {
+    this.games.set(game.id, game)
+    this.sessionResults.set(result.id, result)
+    this.indexSession(result)
   }
 
   /**
@@ -326,8 +363,9 @@ export class PentixGameLifecycle {
    * replacement rule calls it after it deleted the stored rows of that session.
    */
   forgetSession(sessionId: string): void {
-    const session = this.sessions.get(sessionId)
+    const session = this.sessionResults.get(sessionId)
     this.sessions.delete(sessionId)
+    this.sessionResults.delete(sessionId)
     this.sessionLogs.delete(sessionId)
     if (session !== undefined) {
       this.sessionIdsByGame.get(session.gameId)?.delete(sessionId)
@@ -406,11 +444,13 @@ export class PentixGameLifecycle {
       userId,
       game,
     })
+    const result = toGameSessionResult(session)
     const log = this.createEmptyLog(session)
     await this.storage.sessions.create(log)
     this.sessionLogs.set(session.id, log)
+    this.sessionResults.set(result.id, result)
     this.sessions.set(session.id, session)
-    this.indexSession(session)
+    this.indexSession(result)
     this.logger.info('Session started', {
       sessionId: session.id,
       userId,
@@ -438,6 +478,10 @@ export class PentixGameLifecycle {
     await this.storage.games.save(result.game)
     this.games.set(result.game.id, result.game)
     this.sessions.set(result.session.id, result.session)
+    this.sessionResults.set(
+      result.session.id,
+      toGameSessionResult(result.session),
+    )
     await this.recordFinished(session, result.session)
     return result.session
   }
@@ -543,8 +587,8 @@ export async function createPentixServer(
       const user = userId === undefined ? undefined : lifecycle.getUser(userId)
       return user?.name ?? engineId
     },
-    retainSession(session, log, game) {
-      lifecycle.retainSession(session, log, game)
+    retainSession(result, game) {
+      lifecycle.retainResult(result, game)
     },
   })
   const app = createPentixApp(

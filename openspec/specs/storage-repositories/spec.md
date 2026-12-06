@@ -30,14 +30,16 @@ The system SHALL store users, games, sessions, and high scores as separate
 collections. A game's board SHALL be stored as one row-major line of `0` and `1`
 characters, with its `width` and `height` in their own columns. A game's piece
 sequence and its available piece ids SHALL be stored as base64 strings with one
-byte per id. A session row SHALL store its per-piece action strings in one
-`|`-separated field, aligned with the game's piece sequence. A demo session row
-SHALL omit every `T` code. A human session row SHALL keep every recorded code. A
-user record SHALL hold its `type` and its optional demo engine binding as their
-own columns. A session record SHALL hold its optional opening level and its
-optional demo seed column as their own columns. A high-score record SHALL hold
-its session id, user id, user name, user type, score, and achievement date as
-their own fields.
+byte per id. A human session row SHALL store its per-piece action strings in one
+`|`-separated field, aligned with the game's piece sequence, and SHALL keep every
+recorded code. An AI session row SHALL store its status and the JSON form of its
+`GameSessionStatistics` in their own columns, and its action field SHALL be
+empty. A non-null `statistics` value SHALL mark an AI result row, and its absence
+SHALL mark a human log row. A user record SHALL hold its `type` and its optional
+demo engine binding as their own columns. A
+session record SHALL hold its optional opening level and its optional demo seed
+column as their own columns. A high-score record SHALL hold its session id, user
+id, user name, user type, score, and achievement date as their own fields.
 
 #### Scenario: A game persists its compact sequence and board
 
@@ -49,14 +51,15 @@ their own fields.
 - **AND** the stored board field holds `264` characters of `0` and `1`
 - **AND** the stored piece field holds one byte per id in base64
 
-#### Scenario: A demo session row omits its ticks
+#### Scenario: An AI session row stores statistics and no actions
 
-- **GIVEN** a demo log with `level` `9`, `seedColumn` `7`, and piece actions
-  `LCT` and `HR`
-- **WHEN** the log is saved to SQLite storage
-- **THEN** its row holds `level` `9` and `seedColumn` `7`
-- **AND** its action field holds `LCHR` in one `|`-separated value
-- **AND** the row holds no `pieceId` value
+- **GIVEN** a finished AI session result with `level` `9`, `seedColumn` `7`, and
+  a score of `1200`
+- **WHEN** the result is saved to SQLite storage
+- **THEN** its row holds `level` `9`, `seedColumn` `7`, and status `game-over`
+- **AND** its `statistics` field decodes to the finished statistics
+- **AND** its action field is empty
+- **AND** the row holds no piece id and no action code
 
 #### Scenario: A human session row keeps its ticks
 
@@ -64,10 +67,11 @@ their own fields.
 - **WHEN** the log is saved to SQLite storage
 - **THEN** its action field holds `LTT|RC`
 - **AND** every recorded code appears in the row
+- **AND** its `statistics` and `status` fields stay null
 
-#### Scenario: Session actions align with the game sequence
+#### Scenario: Human session actions align with the game sequence
 
-- **GIVEN** a stored session whose action field holds `LCHR`
+- **GIVEN** a stored human session whose action field holds `LCHR`
 - **WHEN** the session repository loads that row
 - **THEN** it joins the game row and recovers its piece ids
 - **AND** the first action string belongs to the first game piece id
@@ -98,8 +102,9 @@ A SQLite-backed implementation SHALL persist each entity to durable storage and
 reload it. An in-memory implementation SHALL provide the same interface for
 tests and non-durable runs. Both implementations SHALL round-trip the user
 type, the user engine binding, the session opening level, the session seed
-column, and every high-score field. Both implementations SHALL enforce the
-same per-type row limit on `submit` and `replace`.
+column, the AI session status, the AI session statistics, and every high-score
+field. Both implementations SHALL enforce the same per-type row limit on
+`submit` and `replace`.
 
 #### Scenario: SQLite round-trips entities
 
@@ -107,7 +112,9 @@ same per-type row limit on `submit` and `replace`.
 - **WHEN** a new repository instance loads from the same database
 - **THEN** the loaded entities equal the saved entities
 - **AND** every user keeps its `type` and its optional `engineId`
-- **AND** every demo session log keeps its `level` and its optional `seedColumn`
+- **AND** every AI session result keeps its status, statistics, `level`, and
+  optional `seedColumn`
+- **AND** every human session log keeps its actions
 - **AND** every high-score row keeps its name, type, score, and date
 
 #### Scenario: In-memory retains nothing across instances
@@ -263,25 +270,34 @@ implementations accept one form.
 - **THEN** every `achieved_at` value keeps its bytes
 - **AND** the load reports no error
 
-### Requirement: One session log and one score row can be deleted
+### Requirement: One session result and one score row can be deleted
 
 `GameSessionRepository` SHALL expose `delete(sessionId)`, and
 `HighScoreRepository` SHALL expose `delete(sessionId)`. Each call SHALL delete the
 one row of that id and SHALL answer without an error when the store holds no row of
-that id. The SQLite implementation SHALL delete through one statement on
+that id. The delete SHALL remove a human action log and an AI statistics-only
+result alike. The SQLite implementation SHALL delete through one statement on
 `game_sessions` and one statement on `high_scores`. The in-memory implementation
 SHALL drop the entry of the same map. A delete SHALL NOT change any other row, any
 table schema, or `PRAGMA user_version`.
 
 The replacement rule of `high-scores` is the one caller. It deletes the older
-session log and the older score row of a replayed game.
+session result and the older score row of a replayed game.
 
-#### Scenario: The store forgets one session
+#### Scenario: The store forgets one human session
 
-- **GIVEN** a store with one session log and its high-score row
+- **GIVEN** a store with one human session log and its high-score row
 - **WHEN** a caller deletes that session id from both repositories
 - **THEN** the store holds no row of that id
 - **AND** `load()` answers no entry of that id
+- **AND** every other row stays
+
+#### Scenario: The store forgets one AI session result
+
+- **GIVEN** a store with one AI statistics-only session result and its high-score
+  row
+- **WHEN** a caller deletes that session id from both repositories
+- **THEN** the store holds no row of that id
 - **AND** every other row stays
 
 #### Scenario: A delete of an absent row answers

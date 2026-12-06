@@ -4,8 +4,9 @@
  * that game.
  *
  * The builder reads no repository. `PentixGameLifecycle.load` already replayed
- * every stored log, so the detail answers from the retained sessions and logs.
- * The stored game and the action logs belong to the game replay route.
+ * every stored human log and read every AI result, so the detail answers from the
+ * retained session results. The stored game and the human action logs belong to
+ * the game replay route.
  */
 import type {
   GameSessionActionCounts,

@@ -10,6 +10,7 @@
  */
 import {
   createNoopLogger,
+  type GameSessionResult,
   type ILogger,
   type PentixGame,
   type PentixGameSession,
@@ -30,12 +31,14 @@ export interface UserGameResult {
  * rule testable without a whole `PentixGameLifecycle`.
  */
 export interface ReplayedSessionLifecycle extends GameSessionSource {
-  /** Retains a session that this rule stored. */
+  /** Retains a human session that this rule stored. */
   retainSession(
     session: PentixGameSession,
     log: SessionActionLog,
     game: PentixGame,
   ): void
+  /** Retains a statistics-only AI result that this rule stored. */
+  retainResult(result: GameSessionResult, game: PentixGame): void
   /** Retains a stored game that this rule extended. */
   retainGame(game: PentixGame): void
   /** Drops a session that this rule deleted. */
@@ -54,6 +57,7 @@ export interface ReplayedSessionDependencies {
 /** One finished replay as the rule accepts it. */
 export interface ReplayedSessionRecord {
   readonly session: PentixGameSession
+  readonly result: GameSessionResult
   readonly log: SessionActionLog
   readonly game: PentixGame
   readonly user: User
@@ -106,8 +110,9 @@ export async function recordReplayedSession(
   record: ReplayedSessionRecord,
 ): Promise<ReplayedSessionResult> {
   const logger = dependencies.logger ?? createNoopLogger()
-  const { session, log, game, user, extendedGame } = record
-  const score = session.statistics.score
+  const { session, result, log, game, user, extendedGame } = record
+  const isAi = user.type === 'ai'
+  const score = result.statistics.score
   const current = bestFinishedSessionOfUser(
     dependencies.lifecycle,
     dependencies.highScores,
@@ -134,9 +139,13 @@ export async function recordReplayedSession(
     dependencies.lifecycle.retainGame(extendedGame)
   }
 
-  await dependencies.storage.sessions.create(log)
+  if (isAi) {
+    await dependencies.storage.sessions.saveResult(result)
+  } else {
+    await dependencies.storage.sessions.create(log)
+  }
   await dependencies.highScores.submit({
-    sessionId: session.id,
+    sessionId: result.id,
     userId: user.id,
     name: user.name,
     type: user.type,
@@ -149,9 +158,13 @@ export async function recordReplayedSession(
     dependencies.lifecycle.forgetSession(current.sessionId)
   }
 
-  dependencies.lifecycle.retainSession(session, log, game)
+  if (isAi) {
+    dependencies.lifecycle.retainResult(result, game)
+  } else {
+    dependencies.lifecycle.retainSession(session, log, game)
+  }
   logger.info('Replayed session stored', {
-    sessionId: session.id,
+    sessionId: result.id,
     gameId: game.id,
     userId: user.id,
     score,

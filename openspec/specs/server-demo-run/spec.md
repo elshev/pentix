@@ -39,7 +39,20 @@ TBD - created by archiving change add-server-play-demo. Update Purpose after arc
 
 ### Requirement: A batch plays one session per registered engine per game
 
-Each game of a run SHALL create one `PentixGame` through the server's id and piece-selection seams. The service SHALL store that game through the game repository. The game SHALL create one demo session for every engine registered in the shared demo engine registry, in registration order. All sessions of one game SHALL belong to that one game. In this way the engines at the same `nextPieceIndex` hold the same pieces. A playback that extends the sequence SHALL extend it for the engines that follow. Each session SHALL be created through the shared demo-session factory, seeded with one settled mino and opened at the run's demo starting level. Each session SHALL use the AI user of its engine as `userId`. The run's engine set SHALL be fixed when the run starts and reported in the snapshot. In this way a registry change during a batch does not add or remove a competitor mid-run. When a session reaches `game-over`, the service SHALL store its action log through the session repository.
+Each game of a run SHALL create one `PentixGame` through the server's id and
+piece-selection seams. The service SHALL store that game through the game
+repository. The game SHALL create one demo session for every engine registered in
+the shared demo engine registry, in registration order. All sessions of one game
+SHALL belong to that one game. In this way the engines at the same
+`nextPieceIndex` hold the same pieces. A playback that extends the sequence SHALL
+extend it for the engines that follow. Each session SHALL be created through the
+shared demo-session factory, seeded with one settled mino and opened at the run's
+demo starting level. Each session SHALL use the AI user of its engine as
+`userId`. The run's engine set SHALL be fixed when the run starts and reported in
+the snapshot. In this way a registry change during a batch does not add or remove
+a competitor mid-run. When a session reaches `game-over`, the service SHALL store
+its statistics and status through the session repository. It SHALL NOT store an
+action log for that session.
 
 #### Scenario: Every registered engine competes
 
@@ -62,7 +75,8 @@ Each game of a run SHALL create one `PentixGame` through the server's id and pie
 - **WHEN** the game is played out
 - **THEN** each session has a different session id
 - **AND** each keeps its own board, statistics, and piece index
-- **AND** each session is stored under its own id when it ends
+- **AND** each session result is stored under its own id when it ends
+- **AND** no stored result holds an action log
 
 #### Scenario: A new engine joins the field without server code changes
 

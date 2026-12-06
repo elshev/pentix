@@ -1,6 +1,7 @@
 import {
   compareUtcDates,
   USER_TYPES_BY_TABLE,
+  type GameSessionResult,
   type PentixGame,
   type SessionActionLog,
   type User,
@@ -12,6 +13,7 @@ import type {
   GameSessionCollection,
   HighScoreCollection,
   HighScoreEntry,
+  StoredGameSession,
   UserCollection,
 } from './entities.js'
 import { orderHighScoreEntries } from './high-scores.js'
@@ -33,7 +35,7 @@ import type {
 export function createInMemoryStorage(): PentixStorage {
   const users = new Map<string, User>()
   const games = new Map<string, PentixGame>()
-  const sessions = new Map<string, SessionActionLog>()
+  const sessions = new Map<string, StoredGameSession>()
 
   const userRepository: UserRepository = {
     async load(): Promise<UserCollection> {
@@ -73,13 +75,26 @@ export function createInMemoryStorage(): PentixStorage {
 
   const sessionRepository: GameSessionRepository = {
     async load(): Promise<GameSessionCollection> {
-      return { sessions: [...sessions.values()] }
+      const logs: SessionActionLog[] = []
+      const results: GameSessionResult[] = []
+      for (const stored of sessions.values()) {
+        if (stored.kind === 'log') {
+          logs.push(stored.log)
+        } else {
+          results.push(stored.result)
+        }
+      }
+
+      return { sessions: logs, results }
     },
     async create(log: SessionActionLog): Promise<void> {
-      sessions.set(log.sessionId, log)
+      sessions.set(log.sessionId, { kind: 'log', log })
     },
     async save(log: SessionActionLog): Promise<void> {
-      sessions.set(log.sessionId, log)
+      sessions.set(log.sessionId, { kind: 'log', log })
+    },
+    async saveResult(result: GameSessionResult): Promise<void> {
+      sessions.set(result.id, { kind: 'result', result })
     },
     async delete(sessionId: string): Promise<void> {
       sessions.delete(sessionId)

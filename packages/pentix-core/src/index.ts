@@ -62,6 +62,7 @@ export {
   createPentixGameSession,
   extraLevelForBlockCount,
   formatLevelLabel,
+  toGameSessionResult,
   withSessionLevel,
 } from './session.js'
 export type {
@@ -70,6 +71,7 @@ export type {
   BoardPosition,
   CreatePentixGameSessionOptions,
   GameSessionActionCounts,
+  GameSessionResult,
   GameSessionStatistics,
   GameSessionStatus,
   PentixGameSession,

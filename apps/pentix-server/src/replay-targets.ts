@@ -49,8 +49,9 @@ export function buildReplayTarget(
     return undefined
   }
 
-  const { log, game } = stored
-  const level = log.level === undefined ? undefined : openableLevel(log.level)
+  const { session, game } = stored
+  const level =
+    session.level === undefined ? undefined : openableLevel(session.level)
 
   return Object.freeze({
     sessionId,

@@ -84,6 +84,7 @@ import {
 import {
   AUTH_TOKEN_LENGTH,
   createDemoSession,
+  toGameSessionResult,
   createMemoryLogger,
   createPentixGame,
   createPentixGameSession,
@@ -866,7 +867,7 @@ test('the removed gameplay action paths answer 404', async () => {
       try {
         assert.deepEqual(await other.users.load(), { users: [] })
         assert.deepEqual(await other.games.load(), { games: [] })
-        assert.deepEqual(await other.sessions.load(), { sessions: [] })
+        assert.deepEqual(await other.sessions.load(), { sessions: [], results: [] })
       } finally {
         storage.close()
         other.close()
@@ -916,7 +917,7 @@ test('SQLite repositories round-trip users, games, and session logs', async () =
 
     // sessions are stored as piece ID + ordered actions (not a full snapshot)
     const sessions = await reopened.sessions.load()
-    assert.deepEqual(sessions, { sessions: [log] })
+    assert.deepEqual(sessions, { sessions: [log], results: [] })
   } finally {
     reopened.close()
   }
@@ -975,7 +976,10 @@ test('a repository delete drops one session log and one score row', async () => 
     }
 
     for (const storage of stores) {
-      assert.deepEqual(await storage.sessions.load(), { sessions: [secondLog] })
+      assert.deepEqual(await storage.sessions.load(), {
+        sessions: [secondLog],
+        results: [],
+      })
       const rows = await storage.highScores.load()
       assert.deepEqual(
         rows.entries.map((entry) => entry.sessionId),
@@ -1057,7 +1061,10 @@ test('a reopen keeps the WAL settings and the saved rows', async () => {
       synchronous: 1,
     })
     assert.deepEqual(await second.games.load(), { games: [game] })
-    assert.deepEqual(await second.sessions.load(), { sessions: [log] })
+    assert.deepEqual(await second.sessions.load(), {
+      sessions: [log],
+      results: [],
+    })
   } finally {
     second.close()
   }
@@ -1230,16 +1237,20 @@ function playedSqliteDemo(plan = () => 'HL') {
   })
 }
 
-test('SQLite stores a game and a demo session in compact rows', async () => {
+test('SQLite stores a game and an AI session result in compact rows', async () => {
   const temp = await createTempDataFile()
   const user = createUser({ id: uuidv7(), name: 'Ada' })
   const played = playedSqliteDemo()
+  const result = toGameSessionResult(played.session, {
+    level: DEFAULT_DEMO_STARTING_LEVEL,
+    seedColumn: 0,
+  })
 
   const storage = createSqliteStorage({ dataFile: temp.dataFile })
   try {
     await storage.users.create(user)
     await storage.games.create(played.game)
-    await storage.sessions.create(played.log)
+    await storage.sessions.saveResult(result)
   } finally {
     storage.close()
   }
@@ -1270,9 +1281,12 @@ test('SQLite stores a game and a demo session in compact rows', async () => {
     assert.equal('pieces' in sessionRow, false)
     assert.equal(sessionRow.level, DEFAULT_DEMO_STARTING_LEVEL)
     assert.equal(sessionRow.seed_column, 0)
-    assert.equal(sessionRow.actions.includes('T'), false)
-    assert.equal(/["{}]/.test(sessionRow.actions), false)
-    assert.equal(sessionRow.actions.split('|').length, played.log.pieces.length)
+    assert.equal(sessionRow.actions, '')
+    assert.equal(sessionRow.status, 'game-over')
+    assert.equal(
+      JSON.parse(sessionRow.statistics).score,
+      played.session.statistics.score,
+    )
   } finally {
     raw.close()
   }
@@ -1282,35 +1296,35 @@ test('SQLite stores a game and a demo session in compact rows', async () => {
     assert.deepEqual(await reopened.users.load(), { users: [user] })
     assert.deepEqual(await reopened.games.load(), { games: [played.game] })
     assert.deepEqual(await reopened.sessions.load(), {
-      sessions: [played.log],
+      sessions: [],
+      results: [result],
     })
   } finally {
     reopened.close()
   }
 })
 
-test('a reloaded demo session replays to its live playback state', async () => {
+test('a reloaded AI result keeps its statistics without a replay', async () => {
   const temp = await createTempDataFile()
   const played = playedSqliteDemo(() => 'LC')
+  const result = toGameSessionResult(played.session, {
+    level: DEFAULT_DEMO_STARTING_LEVEL,
+    seedColumn: 0,
+  })
 
   const storage = createSqliteStorage({ dataFile: temp.dataFile })
   try {
     await storage.games.create(played.game)
-    await storage.sessions.create(played.log)
+    await storage.sessions.saveResult(result)
   } finally {
     storage.close()
   }
 
   const reopened = createSqliteStorage({ dataFile: temp.dataFile })
   try {
-    const game = (await reopened.games.load()).games[0]
-    const [log] = (await reopened.sessions.load()).sessions
-    assert.deepEqual(log.pieces, played.log.pieces)
-
-    const replayed = replayPentixGameSession(log, game)
-    assert.equal(replayed.status, played.session.status)
-    assert.equal(replayed.statistics.score, played.session.statistics.score)
-    assert.deepEqual(replayed, played.session)
+    const loaded = await reopened.sessions.load()
+    assert.deepEqual(loaded.sessions, [])
+    assert.deepEqual(loaded.results, [result])
   } finally {
     reopened.close()
   }
@@ -1347,7 +1361,10 @@ test('a human session row keeps its ticks and its entries', async () => {
 
   const reopened = createSqliteStorage({ dataFile: temp.dataFile })
   try {
-    assert.deepEqual(await reopened.sessions.load(), { sessions: [log] })
+    assert.deepEqual(await reopened.sessions.load(), {
+      sessions: [log],
+      results: [],
+    })
   } finally {
     reopened.close()
   }
@@ -1431,6 +1448,40 @@ test('a bad action or too many action strings answers a StorageError', async () 
   }
 })
 
+test('a corrupt AI statistics value answers a StorageError', async () => {
+  const temp = await createTempDataFile()
+  const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 0 })
+  const storage = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    await storage.games.create(game)
+  } finally {
+    storage.close()
+  }
+
+  const sessionId = uuidv7()
+  const database = new DatabaseSync(temp.dataFile)
+  database
+    .prepare(
+      `INSERT INTO game_sessions
+         (id, user_id, game_id, level, seed_column, actions, status, statistics)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(sessionId, uuidv7(), game.id, 9, 0, '', 'game-over', '{bad')
+  database.close()
+
+  const reopened = createSqliteStorage({ dataFile: temp.dataFile })
+  try {
+    await assert.rejects(
+      reopened.sessions.load(),
+      new RegExp(
+        `invalid session statistics value for game session ${sessionId}`,
+      ),
+    )
+  } finally {
+    reopened.close()
+  }
+})
+
 /** Writes one version 1 data file with a row in every collection. */
 function createVersion1File(dataFile) {
   const userId = uuidv7()
@@ -1505,7 +1556,7 @@ test('a version 1 file keeps its users and loses game rows', async () => {
       { id: rows.userId, name: 'Ada', type: 'human' },
     ])
     assert.deepEqual(await storage.games.load(), { games: [] })
-    assert.deepEqual(await storage.sessions.load(), { sessions: [] })
+    assert.deepEqual(await storage.sessions.load(), { sessions: [], results: [] })
     assert.deepEqual(await storage.highScores.load(), { entries: [] })
   } finally {
     storage.close()
@@ -1581,7 +1632,7 @@ test('a repeated open keeps version 2 rows and a new file starts empty', async (
   try {
     assert.deepEqual(await fresh.users.load(), { users: [] })
     assert.deepEqual(await fresh.games.load(), { games: [] })
-    assert.deepEqual(await fresh.sessions.load(), { sessions: [] })
+    assert.deepEqual(await fresh.sessions.load(), { sessions: [], results: [] })
     assert.deepEqual(await fresh.highScores.load(), { entries: [] })
   } finally {
     fresh.close()
@@ -2573,6 +2624,7 @@ test('a demo run leaves every human row unchanged', async () => {
     )
     const beforeGames = (await storage.games.load()).games
     const beforeSessions = (await storage.sessions.load()).sessions
+    const beforeResults = (await storage.sessions.load()).results
 
     const run = await (
       await post(handle.url, apiPath('/demo-runs'), { gameCount: 1 })
@@ -2582,22 +2634,20 @@ test('a demo run leaves every human row unchanged', async () => {
     const afterUsers = (await storage.users.load()).users
     const afterGames = (await storage.games.load()).games
     const afterSessions = (await storage.sessions.load()).sessions
+    const afterResults = (await storage.sessions.load()).results
 
     assert.deepEqual(
       afterUsers.filter((entry) => entry.type === 'human'),
       beforeHumans,
     )
     assert.deepEqual(afterGames.slice(0, beforeGames.length), beforeGames)
-    assert.deepEqual(
-      afterSessions.slice(0, beforeSessions.length),
-      beforeSessions,
-    )
+    assert.deepEqual(afterSessions, beforeSessions)
     assert.equal(afterGames.length, beforeGames.length + 1)
-    assert.equal(afterSessions.length, beforeSessions.length + 2)
+    assert.equal(afterResults.length, beforeResults.length + 2)
   })
 })
 
-test('a demo run stores one game and one session log per engine', async () => {
+test('a demo run stores one game and one result per engine', async () => {
   const storage = createInMemoryStorage()
   await withServerHandle(() => startDemoServer({ storage }), async (handle) => {
     const run = await (
@@ -2606,7 +2656,7 @@ test('a demo run stores one game and one session log per engine', async () => {
     await waitForDemoRun(handle.url, run.id)
 
     const games = (await storage.games.load()).games
-    const sessions = (await storage.sessions.load()).sessions
+    const sessions = await storage.sessions.load()
     const aiUserIds = new Set(
       (await storage.users.load()).users
         .filter((entry) => entry.type === 'ai')
@@ -2614,25 +2664,21 @@ test('a demo run stores one game and one session log per engine', async () => {
     )
 
     assert.equal(games.length, 2)
-    assert.equal(sessions.length, 4)
+    assert.equal(sessions.sessions.length, 0)
+    assert.equal(sessions.results.length, 4)
 
-    for (const log of sessions) {
-      assert.equal(games.some((game) => game.id === log.gameId), true)
-      assert.equal(aiUserIds.has(log.userId), true)
-      assert.equal(log.level, DEFAULT_DEMO_STARTING_LEVEL)
+    for (const result of sessions.results) {
+      assert.equal(games.some((game) => game.id === result.gameId), true)
+      assert.equal(aiUserIds.has(result.userId), true)
+      assert.equal(result.level, DEFAULT_DEMO_STARTING_LEVEL)
       assert.ok(
-        Number.isInteger(log.seedColumn),
-        'a stored demo log names its seed column',
+        Number.isInteger(result.seedColumn),
+        'a stored AI result names its seed column',
       )
-      assert.equal(
-        log.pieces.every((piece) => /^[TLRCAH]+$/.test(piece.actions)),
-        true,
-      )
-      assert.equal(
-        log.pieces.some((piece) => piece.actions.includes('T')),
-        true,
-      )
-      assert.equal(log.pieces.length > 0, true)
+      assert.equal(result.status, 'game-over')
+      assert.ok(result.statistics.score >= 0)
+      assert.equal('actions' in result, false)
+      assert.equal('pieces' in result, false)
     }
   })
 })
@@ -2642,7 +2688,7 @@ test('a rejected session write fails the run', async () => {
     ...storage,
     sessions: {
       ...storage.sessions,
-      create: async () => {
+      saveResult: async () => {
         throw new Error('disk full')
       },
     },
@@ -2674,24 +2720,24 @@ test('an in-memory demo run leaves no row after a restart', async () => {
       try {
         assert.deepEqual(await restarted.users.load(), { users: [] })
         assert.deepEqual(await restarted.games.load(), { games: [] })
-        assert.deepEqual(await restarted.sessions.load(), { sessions: [] })
+        assert.deepEqual(await restarted.sessions.load(), { sessions: [], results: [] })
       } finally {
         restarted.close()
       }
 })
 
-test('a restarted server rebuilds stored demo sessions', async () => {
+test('a restarted server reloads stored demo results', async () => {
   const temp = await createTempDataFile()
   const firstStorage = createSqliteStorage({ dataFile: temp.dataFile })
   const first = await startDemoServer({ storage: firstStorage })
-  let logs = []
+  let results = []
 
   try {
     const run = await (
       await post(first.url, apiPath('/demo-runs'), { gameCount: 1 })
     ).json()
     await waitForDemoRun(first.url, run.id)
-    logs = (await firstStorage.sessions.load()).sessions
+    results = (await firstStorage.sessions.load()).results
   } finally {
     await first.close()
     firstStorage.close()
@@ -2701,15 +2747,15 @@ test('a restarted server rebuilds stored demo sessions', async () => {
   const second = await startDemoServer({ storage: secondStorage })
 
   try {
-    assert.equal(logs.length, 2)
+    const loaded = await secondStorage.sessions.load()
+    assert.deepEqual(loaded.sessions, [])
+    assert.deepEqual(loaded.results, results)
+    assert.equal(results.length, 2)
 
-    for (const log of logs) {
-      const game = await secondStorage.games.findById(log.gameId)
+    for (const result of results) {
+      const game = await secondStorage.games.findById(result.gameId)
       assert.notEqual(game, undefined)
-      const replayed = replayPentixGameSession(log, game)
-      assert.equal(replayed.id, log.sessionId)
-      assert.equal(replayed.userId, log.userId)
-      assert.equal(replayed.status, 'game-over')
+      assert.equal(result.status, 'game-over')
     }
 
     const aiUsers = (await secondStorage.users.load()).users
@@ -3603,7 +3649,10 @@ test('a storage backup copies the retained rows', async () => {
     try {
       assert.deepEqual(await copy.users.load(), { users: [user] })
       assert.deepEqual(await copy.games.load(), { games: [game] })
-      assert.deepEqual(await copy.sessions.load(), { sessions: [log] })
+      assert.deepEqual(await copy.sessions.load(), {
+        sessions: [log],
+        results: [],
+      })
     } finally {
       copy.close()
     }
@@ -4984,12 +5033,16 @@ test('a demo replay import names its engine and needs no token', async () => {
     )
     assert.deepEqual(humanTable.scores, [])
 
-    // the stored log carries the seed column of the rail board
-    const storedLog = (await storage.sessions.load()).sessions.find(
-      (log) => log.sessionId === stored.sessionId,
+    // the stored result carries the seed column of the rail board
+    const loaded = await storage.sessions.load()
+    assert.deepEqual(loaded.sessions, [])
+    const storedResult = loaded.results.find(
+      (result) => result.id === stored.sessionId,
     )
-    assert.equal(storedLog.seedColumn, seedColumn)
-    assert.equal(storedLog.level, DEFAULT_DEMO_STARTING_LEVEL)
+    assert.ok(storedResult)
+    assert.equal(storedResult.seedColumn, seedColumn)
+    assert.equal(storedResult.level, DEFAULT_DEMO_STARTING_LEVEL)
+    assert.equal(storedResult.status, 'game-over')
   } finally {
     await handle.close()
     storage.close()
@@ -5000,7 +5053,7 @@ test('a demo replay import names its engine and needs no token', async () => {
 
 test('the score reads change no stored row', async () => {
   const base = createInMemoryStorage()
-  const writes = { create: 0, save: 0, submit: 0, replace: 0 }
+  const writes = { create: 0, save: 0, saveResult: 0, submit: 0, replace: 0 }
   let repositoryReadCount = 0
   const storage = {
     users: {
@@ -5034,6 +5087,10 @@ test('the score reads change no stored row', async () => {
       save: async (log) => {
         writes.save += 1
         return base.sessions.save(log)
+      },
+      saveResult: async (result) => {
+        writes.saveResult += 1
+        return base.sessions.saveResult(result)
       },
     },
     highScores: {
@@ -5113,9 +5170,15 @@ test('the score reads change no stored row', async () => {
       apiPath(`/games/${detail.body.gameId}/replays`),
     )
     assert.equal(replay.status, 200)
-    assert.ok(replay.body.bestSessions.length > 0)
+    assert.deepEqual(replay.body.bestSessions, [])
 
-    assert.deepEqual(writes, { create: 0, save: 0, submit: 0, replace: 0 })
+    assert.deepEqual(writes, {
+      create: 0,
+      save: 0,
+      saveResult: 0,
+      submit: 0,
+      replace: 0,
+    })
     assert.equal(repositoryReadCount, 0)
     assert.equal(await snapshot(), before)
   } finally {
@@ -5243,7 +5306,7 @@ test('a high-score failure fails a demo run', async () => {
     const snapshot = service.getRun(run.id)
     assert.equal(snapshot.status, 'failed')
     assert.match(snapshot.error, /high score write failed/)
-    assert.equal((await storage.sessions.load()).sessions.length, 1)
+    assert.equal((await storage.sessions.load()).results.length, 1)
   } finally {
     storage.close()
   }
@@ -5387,9 +5450,9 @@ test('GET /v1/high-scores/{sessionId} expands a row into its statistics', async 
     assert.equal(finished.games.length, 2)
 
     const firstGameId = finished.games[0].id
-    const sessionLogs = (await storage.sessions.load()).sessions
+    const sessionResults = (await storage.sessions.load()).results
     const sessionGame = new Map(
-      sessionLogs.map((log) => [log.sessionId, log.gameId]),
+      sessionResults.map((result) => [result.id, result.gameId]),
     )
     const list = await getJson(handle.url, apiPath('/high-scores?type=ai'))
     assert.equal(list.status, 200)
@@ -5429,19 +5492,35 @@ test('GET /v1/high-scores/{sessionId} expands a row into its statistics', async 
       assert.equal('level' in entry, false)
       assert.equal('seedColumn' in entry, false)
     }
+
+    const gameRead = await getJson(
+      handle.url,
+      apiPath(`/high-scores/${row[0]}/game?type=ai`),
+    )
+    assert.equal(gameRead.status, 200)
+    const gameList = GameHighScoreListSchema.parse(gameRead.body)
+    assert.equal(gameList.gameId, firstGameId)
+    assert.equal(gameList.scores.length, 2)
+    assert.equal(gameList.scores.every((entry) => entry[4] === 'ai'), true)
+
+    const replayTarget = await getJson(
+      handle.url,
+      apiPath(`/high-scores/${row[0]}/replay`),
+    )
+    assert.equal(replayTarget.status, 200)
+    const target = ReplayTargetSchema.parse(replayTarget.body)
+    assert.equal(target.sessionId, row[0])
+    assert.equal(target.game.id, firstGameId)
+    assert.equal(target.level, DEFAULT_DEMO_STARTING_LEVEL)
   } finally {
     await handle.close()
     storage.close()
   }
 })
 
-test('GET /v1/games/{gameId}/replays returns the game and its session logs', async () => {
-  const clock = fixedHighScoreDate()
+test('GET /v1/games/{gameId}/replays returns the game and no AI logs', async () => {
   const storage = createInMemoryStorage()
-  const handle = await startDemoServer({
-    storage,
-    highScoreClock: () => clock,
-  })
+  const handle = await startDemoServer({ storage })
 
   try {
     const runResponse = await post(handle.url, apiPath('/demo-runs'), {
@@ -5452,10 +5531,6 @@ test('GET /v1/games/{gameId}/replays returns the game and its session logs', asy
     const finished = await waitForDemoRun(handle.url, run.id)
 
     const firstGameId = finished.games[0].id
-    const sessionLogs = (await storage.sessions.load()).sessions
-    const sessionGame = new Map(
-      sessionLogs.map((log) => [log.sessionId, log.gameId]),
-    )
     const { status, body } = await getJson(
       handle.url,
       apiPath(`/games/${firstGameId}/replays`),
@@ -5479,37 +5554,7 @@ test('GET /v1/games/{gameId}/replays returns the game and its session logs', asy
     })
     const decodedPieceIds = [...Buffer.from(replay.game.pieceIds, 'base64')]
     assert.deepEqual(decodedPieceIds, storedGame.pieceIds)
-
-    assert.equal(replay.bestSessions.length, 2)
-    for (const entry of replay.bestSessions) {
-      assert.equal(sessionGame.get(entry.sessionId), firstGameId)
-      assert.equal(entry.achievedAt, clock.toISOString())
-      assert.equal(entry.type, 'ai')
-      assert.equal(typeof entry.engineId, 'string')
-      assert.equal('log' in entry, false)
-
-      const stored = sessionLogs.find(
-        (log) => log.sessionId === entry.sessionId,
-      )
-      assert.ok(stored)
-      assert.equal(entry.level, stored.level)
-      assert.equal(entry.seedColumn, stored.seedColumn)
-      assert.deepEqual(
-        entry.actions,
-        stored.pieces.map((piece) => piece.actions.replaceAll('T', '')),
-      )
-      for (const [index, piece] of stored.pieces.entries()) {
-        assert.equal(piece.pieceId, decodedPieceIds[index])
-      }
-
-      const standing = finished.games[0].standings.find(
-        (line) => line.engineId === entry.engineId,
-      )
-      assert.ok(standing)
-      assert.equal(entry.score, standing.points)
-      assert.equal(entry.clearedLines, standing.lines)
-      assert.equal(entry.blocks, standing.pieces)
-    }
+    assert.deepEqual(replay.bestSessions, [])
   } finally {
     await handle.close()
     storage.close()
@@ -5628,11 +5673,7 @@ test('the detail returns at most the requested best-session count', async () => 
         )
       ).body,
     )
-    assert.equal(replay.bestSessions.length, 3)
-    assert.deepEqual(
-      replay.bestSessions.map((entry) => entry.sessionId),
-      all.bestSessions.slice(0, 3).map((entry) => entry.sessionId),
-    )
+    assert.deepEqual(replay.bestSessions, [])
   } finally {
     await handle.close()
     storage.close()
@@ -5645,6 +5686,7 @@ test('the detail ranks best sessions by score, date, then session id', async () 
   const S3 = '018f0000-0000-7000-8000-000000000003'
   const S4 = '018f0000-0000-7000-8000-000000000004'
   const S5 = '018f0000-0000-7000-8000-000000000005'
+  const S6 = '018f0000-0000-7000-8000-000000000006'
   const gameA = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
   const gameB = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
   const users = new Map()
@@ -5796,6 +5838,41 @@ test('the detail ranks best sessions by score, date, then session id', async () 
     const replayLimited = buildGameReplay(lifecycle, highScores, gameA.id, 3)
     assert.deepEqual(
       replayLimited.bestSessions.map((entry) => entry.sessionId),
+      [S3, S2, S1],
+    )
+
+    // A higher-scoring AI result without a log must not consume the cap.
+    const replayLifecycle = fakeLifecycle(
+      [
+        ...payload.values(),
+        {
+          session: {
+            id: S6,
+            userId: users.get('Alpha').id,
+            gameId: gameA.id,
+            status: 'game-over',
+            statistics: {
+              score: 5000,
+              level: 9,
+              clearedLines: 0,
+              blocks: 0,
+              actions: { moves: 0, rotates: 0, drops: 0 },
+            },
+          },
+          user: users.get('Alpha'),
+          achievedAt: undefined,
+        },
+      ],
+      [gameA, gameB],
+    )
+    const replayWithNoLog = buildGameReplay(
+      replayLifecycle,
+      highScores,
+      gameA.id,
+      3,
+    )
+    assert.deepEqual(
+      replayWithNoLog.bestSessions.map((entry) => entry.sessionId),
       [S3, S2, S1],
     )
 
@@ -6321,20 +6398,22 @@ test('a replay replaces the best session of its user and game', async () => {
   /** Builds one finished replay of `game` for one user. */
   function replayOf(user, score) {
     const sessionId = uuidv7()
-    return {
-      session: {
-        id: sessionId,
-        userId: user.id,
-        gameId: game.id,
-        status: 'game-over',
-        statistics: {
-          score,
-          level: 9,
-          clearedLines: 0,
-          blocks: 0,
-          actions: { moves: 0, rotates: 0, drops: 0 },
-        },
+    const session = {
+      id: sessionId,
+      userId: user.id,
+      gameId: game.id,
+      status: 'game-over',
+      statistics: {
+        score,
+        level: 9,
+        clearedLines: 0,
+        blocks: 0,
+        actions: { moves: 0, rotates: 0, drops: 0 },
       },
+    }
+    return {
+      session,
+      result: { ...session },
       log: {
         sessionId,
         userId: user.id,
@@ -6356,6 +6435,9 @@ test('a replay replaces the best session of its user and game', async () => {
         [...byId.values()].filter((entry) => entry.session.gameId === gameId),
       retainSession: (session, log, gameRow) => {
         byId.set(session.id, { session, log, game: gameRow })
+      },
+      retainResult: (result, gameRow) => {
+        byId.set(result.id, { session: result, game: gameRow })
       },
       forgetSession: (sessionId) => {
         byId.delete(sessionId)
@@ -6429,6 +6511,94 @@ test('a replay replaces the best session of its user and game', async () => {
       bestFinishedSessionOfUser(lifecycle, highScores, game.id, uuidv7()),
       undefined,
     )
+  } finally {
+    storage.close()
+  }
+})
+
+test('an AI replay stores statistics and replaces the older result', async () => {
+  const game = createPentixGame({ id: uuidv7(), selectPieceId: () => 3 })
+  const aiUser = createUser({
+    id: uuidv7(),
+    name: 'Engine One',
+    type: 'ai',
+    engineId: 'engine-one',
+  })
+
+  function replayOf(score) {
+    const sessionId = uuidv7()
+    const session = {
+      id: sessionId,
+      userId: aiUser.id,
+      gameId: game.id,
+      status: 'game-over',
+      statistics: {
+        score,
+        level: 9,
+        clearedLines: 0,
+        blocks: 0,
+        actions: { moves: 0, rotates: 0, drops: 0 },
+      },
+    }
+    return {
+      session,
+      result: { ...session, level: 9, seedColumn: 0 },
+      log: {
+        sessionId,
+        userId: aiUser.id,
+        gameId: game.id,
+        level: 9,
+        seedColumn: 0,
+        pieces: [{ pieceId: 3, actions: 'H' }],
+      },
+      game,
+      user: aiUser,
+    }
+  }
+
+  const retained = new Map()
+  const lifecycle = {
+    records: retained,
+    listGameSessions: () => [...retained.values()],
+    retainResult: (result, gameRow) => {
+      retained.set(result.id, { session: result, game: gameRow })
+    },
+    forgetSession: (sessionId) => {
+      retained.delete(sessionId)
+    },
+  }
+  const storage = createInMemoryStorage()
+  const highScores = new HighScoreService(storage.highScores)
+  await highScores.load()
+
+  try {
+    await storage.games.create(game)
+    await storage.users.create(aiUser)
+
+    const first = replayOf(900)
+    await recordReplayedSession({ storage, highScores, lifecycle }, first)
+
+    const better = replayOf(1200)
+    const answer = await recordReplayedSession(
+      { storage, highScores, lifecycle },
+      better,
+    )
+    assert.deepEqual(answer, {
+      stored: true,
+      replacedSessionId: first.session.id,
+    })
+
+    const loaded = await storage.sessions.load()
+    assert.deepEqual(loaded.sessions, [])
+    assert.equal(loaded.results.length, 1)
+    assert.equal(loaded.results[0].id, better.session.id)
+    assert.equal(loaded.results[0].statistics.score, 1200)
+    assert.equal(loaded.results[0].level, 9)
+    assert.equal(loaded.results[0].seedColumn, 0)
+    assert.equal(highScores.find(first.session.id), undefined)
+    assert.equal(highScores.find(better.session.id).score, 1200)
+    assert.equal(retained.has(first.session.id), false)
+    assert.equal(retained.has(better.session.id), true)
   } finally {
     storage.close()
   }
@@ -7309,7 +7479,7 @@ test('a failed demo run writes one error record', async () => {
     ...storage,
     sessions: {
       ...storage.sessions,
-      async create() {
+      async saveResult() {
         throw new Error('session write failed')
       },
     },

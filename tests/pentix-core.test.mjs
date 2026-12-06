@@ -78,6 +78,7 @@ import {
   drawablePieceIdsForExtraLevel,
   randomDemoEngine,
   replayPentixGameSession,
+  toGameSessionResult,
 } from '#pentix/core'
 
 const expectedCatalog = [
@@ -1048,6 +1049,43 @@ test('replay reconstructs moves and rotations like live play', () => {
   }
 
   assert.deepEqual(replayPentixGameSession(anticlockwiseLog, game), anticlockwise)
+})
+
+test('a session result keeps statistics and opening fields', () => {
+  const game = createGame(createSelector([3, 14]))
+  const session = createSession(game)
+  const result = toGameSessionResult(session, { level: 6, seedColumn: 2 })
+
+  assert.equal(result.id, session.id)
+  assert.equal(result.userId, session.userId)
+  assert.equal(result.gameId, session.gameId)
+  assert.equal(result.status, session.status)
+  assert.deepEqual(result.statistics, session.statistics)
+  assert.equal(result.level, 6)
+  assert.equal(result.seedColumn, 2)
+  assert.equal('board' in result, false)
+  assert.equal(Object.isFrozen(result), true)
+})
+
+test('a replayed human session derives its result', () => {
+  const game = createGame(createSelector([3, 14]))
+  const log = {
+    sessionId: 'session-1',
+    userId: 'user-1',
+    gameId: 'game-1',
+    level: 6,
+    pieces: [{ pieceId: 3, actions: 'H' }],
+  }
+  const session = replayPentixGameSession(log, game)
+  const result = toGameSessionResult(session, { level: log.level })
+
+  assert.equal(result.id, log.sessionId)
+  assert.equal(result.userId, log.userId)
+  assert.equal(result.gameId, log.gameId)
+  assert.equal(result.status, session.status)
+  assert.deepEqual(result.statistics, session.statistics)
+  assert.equal(result.level, 6)
+  assert.equal(result.seedColumn, undefined)
 })
 
 test('replay folds a gravity tick like live play', () => {

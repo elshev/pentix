@@ -1,4 +1,5 @@
 import type {
+  GameSessionResult,
   PentixGame,
   SessionActionLog,
   User,
@@ -20,12 +21,29 @@ export interface GameCollection {
   readonly games: readonly PentixGame[]
 }
 
+/** One human session, stored as its replayable action log. */
+export interface StoredSessionLog {
+  readonly kind: 'log'
+  readonly log: SessionActionLog
+}
+
+/** One AI session, stored as its statistics without an action log. */
+export interface StoredSessionResult {
+  readonly kind: 'result'
+  readonly result: GameSessionResult
+}
+
+/** One durable session: a human log or a statistics-only AI result. */
+export type StoredGameSession = StoredSessionLog | StoredSessionResult
+
 /**
- * Snapshot of every session retained by a `GameSessionRepository`. Sessions
- * are stored as action logs (piece ID + actions), not as full board snapshots.
+ * Snapshot of every session retained by a `GameSessionRepository`. A human
+ * session is in `sessions` as its action log, and an AI session is in `results`
+ * as its statistics only.
  */
 export interface GameSessionCollection {
   readonly sessions: readonly SessionActionLog[]
+  readonly results: readonly GameSessionResult[]
 }
 
 /**
