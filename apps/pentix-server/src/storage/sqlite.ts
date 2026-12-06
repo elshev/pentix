@@ -70,15 +70,11 @@ export interface SqliteStorage extends PentixStorage {
 }
 
 /**
- * The schema version this build writes. A file below `LEGACY_RESET_VERSION`
- * loses its game, session, and high-score rows on the first open, because the
- * previous columns hold JSON that the compact tables cannot accept. The step
- * from `2` to `3` only adds authentication storage.
+ * The schema version this build writes. The store creates the current tables
+ * and performs no schema repair. A data file from another shape needs the
+ * one-time migration script before this build opens it.
  */
 export const STORAGE_SCHEMA_VERSION = 3
-
-/** The last version whose game, session, and high-score rows need a reset. */
-const LEGACY_RESET_VERSION = 2
 
 /** The rank clause of every high-score read, so one rule orders every table. */
 const HIGH_SCORE_RANK_ORDER = 'score DESC, achieved_at ASC, session_id ASC'
@@ -135,32 +131,6 @@ CREATE TABLE IF NOT EXISTS high_scores (
 CREATE INDEX IF NOT EXISTS high_scores_rank
   ON high_scores (user_type, ${HIGH_SCORE_RANK_ORDER});
 `
-
-/** Drops the tables whose earlier shapes this build cannot read. */
-const RESET_TABLES_SQL = `
-DROP TABLE IF EXISTS games;
-DROP TABLE IF EXISTS game_sessions;
-DROP TABLE IF EXISTS high_scores;
-`
-
-/** A column that a database written by an earlier version does not yet hold. */
-interface MissingColumn {
-  readonly name: string
-  /** The `ALTER TABLE` statement that adds the column. */
-  readonly sql: string
-}
-
-const USER_MIGRATION_COLUMNS: readonly MissingColumn[] = [
-  {
-    name: 'type',
-    sql: "ALTER TABLE users ADD COLUMN type TEXT NOT NULL DEFAULT 'human'",
-  },
-  { name: 'engine_id', sql: 'ALTER TABLE users ADD COLUMN engine_id TEXT' },
-  {
-    name: 'password_hash',
-    sql: 'ALTER TABLE users ADD COLUMN password_hash TEXT',
-  },
-]
 
 interface UserRow {
   readonly id: string
@@ -219,47 +189,6 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** The columns a table currently holds, so a migration adds only the missing ones. */
-function tableColumnNames(
-  database: DatabaseSync,
-  table: string,
-): ReadonlySet<string> {
-  const rows = database
-    .prepare(`PRAGMA table_info(${table})`)
-    .all() as unknown as readonly { readonly name?: unknown }[]
-  const names = new Set<string>()
-
-  for (const row of rows) {
-    if (typeof row.name === 'string') {
-      names.add(row.name)
-    }
-  }
-
-  return names
-}
-
-function addMissingColumns(
-  database: DatabaseSync,
-  table: string,
-  columns: readonly MissingColumn[],
-): void {
-  const existing = tableColumnNames(database, table)
-
-  for (const column of columns) {
-    if (!existing.has(column.name)) {
-      database.exec(column.sql)
-    }
-  }
-}
-
-/**
- * Adds the columns that a database written by an earlier version lacks. Every
- * statement runs once per missing column, so a repeated start changes nothing.
- */
-function migrateSchema(database: DatabaseSync): void {
-  addMissingColumns(database, 'users', USER_MIGRATION_COLUMNS)
-}
-
 /**
  * Puts the file into write-ahead logging with normal synchronization, then
  * reads both values back. A file that cannot host the mode fails the open.
@@ -300,30 +229,9 @@ function configureWriteAheadLogging(
   }
 }
 
-/** Reads `PRAGMA user_version`, or `0` for a file that never wrote one. */
-function readSchemaVersion(database: DatabaseSync): number {
-  const row = database.prepare('PRAGMA user_version').get() as unknown as
-    | { readonly user_version?: unknown }
-    | undefined
-  const version = row?.user_version
-
-  return typeof version === 'number' ? version : 0
-}
-
-/**
- * Brings the file to the current schema. A file below `LEGACY_RESET_VERSION`
- * drops the game, session, and high-score tables before they are created, so
- * those collections start empty. User rows survive, and the guarded column
- * migration adds every column that an older file lacks. A later version only
- * adds storage, so it drops nothing.
- */
+/** Creates the current tables and records the schema version. */
 function prepareSchema(database: DatabaseSync): void {
-  if (readSchemaVersion(database) < LEGACY_RESET_VERSION) {
-    database.exec(RESET_TABLES_SQL)
-  }
-
   database.exec(SCHEMA_SQL)
-  migrateSchema(database)
   database.exec(`PRAGMA user_version = ${STORAGE_SCHEMA_VERSION}`)
 }
 
