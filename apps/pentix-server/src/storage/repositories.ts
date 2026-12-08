@@ -3,7 +3,7 @@ import type {
   PentixGame,
   SessionActionLog,
   User,
-  UserSettings,
+  UserSettingsSnapshot,
 } from '#pentix/core'
 import type {
   AuthTokenCollection,
@@ -93,10 +93,10 @@ export interface HighScoreRepository {
  * by the user id, so a user holds at most one document.
  */
 export interface UserSettingsRepository {
-  /** Returns the stored document of one user, or `undefined` when it holds none. */
-  findByUserId(userId: string): Promise<UserSettings | undefined>
-  /** Replaces the stored document of one user, inserting the row when absent. */
-  save(userId: string, settings: UserSettings): Promise<void>
+  /** Returns the stored snapshot of one user, or `undefined` when it holds none. */
+  findByUserId(userId: string): Promise<UserSettingsSnapshot | undefined>
+  /** Replaces the stored snapshot of one user, inserting the row when absent. */
+  save(userId: string, snapshot: UserSettingsSnapshot): Promise<void>
 }
 
 /**

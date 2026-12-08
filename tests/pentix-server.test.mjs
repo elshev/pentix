@@ -43,6 +43,7 @@ import {
 } from '../apps/pentix-server/dist/replayed-sessions.js'
 import { buildGameHighScores } from '../apps/pentix-server/dist/game-high-scores.js'
 import { createInMemoryStorage } from '../apps/pentix-server/dist/storage/memory.js'
+import { UserSettingsService } from '../apps/pentix-server/dist/user-settings.js'
 import {
   compareHighScoreEntries,
   orderHighScoreEntries,
@@ -91,6 +92,7 @@ import {
   createPentixGame,
   createPentixGameSession,
   createUser,
+  isUtcDate,
   decodeBoardCells,
   decodePieceIds,
   decodeTimestamp,
@@ -813,7 +815,7 @@ test('user settings start as the empty object', async () => {
     )
     assert.equal(response.status, 200)
     const body = UserSettingsResponseSchema.parse(await response.json())
-    assert.deepEqual(body, { settings: {} })
+    assert.deepEqual(body, { settings: {}, updated: null })
   })
 })
 
@@ -840,6 +842,7 @@ test('a user reads and replaces its own settings', async () => {
       await replaceResponse.json(),
     )
     assert.deepEqual(replaced.settings, document)
+    assert.ok(isUtcDate(replaced.updated))
     UserSettingsSchema.parse(replaced.settings)
 
     const readResponse = await getAs(
@@ -848,7 +851,9 @@ test('a user reads and replaces its own settings', async () => {
       session.token,
     )
     assert.equal(readResponse.status, 200)
-    assert.deepEqual((await readResponse.json()).settings, document)
+    const readBody = UserSettingsResponseSchema.parse(await readResponse.json())
+    assert.deepEqual(readBody.settings, document)
+    assert.equal(readBody.updated, replaced.updated)
 
     const loginResponse = await post(handle.url, apiPath('/auth/login'), {
       name: 'Ada',
@@ -897,7 +902,7 @@ test('a guest and a different user cannot read or replace settings', async () =>
     )
 
     const bobRead = await getAs(handle.url, bobPath, bob.token)
-    assert.deepEqual(await bobRead.json(), { settings: {} })
+    assert.deepEqual(await bobRead.json(), { settings: {}, updated: null })
   })
 })
 
@@ -928,7 +933,7 @@ test('a settings request rejects an invalid document and writes nothing', async 
     }
 
     const readResponse = await getAs(handle.url, path, session.token)
-    assert.deepEqual(await readResponse.json(), { settings: {} })
+    assert.deepEqual(await readResponse.json(), { settings: {}, updated: null })
 
     const malformed = await getAs(
       handle.url,
@@ -957,7 +962,9 @@ test('the empty object resets every stored setting', async () => {
       session.token,
     )
     assert.equal(reset.status, 200)
-    assert.deepEqual(await reset.json(), { settings: {} })
+    const resetBody = UserSettingsResponseSchema.parse(await reset.json())
+    assert.deepEqual(resetBody.settings, {})
+    assert.ok(isUtcDate(resetBody.updated))
   })
 })
 
@@ -995,7 +1002,9 @@ test('user settings survive a restart', async () => {
         session.token,
       )
       assert.equal(response.status, 200)
-      assert.deepEqual((await response.json()).settings, document)
+      const body = UserSettingsResponseSchema.parse(await response.json())
+      assert.deepEqual(body.settings, document)
+      assert.ok(isUtcDate(body.updated))
     })
   } finally {
     second.close()
@@ -1003,24 +1012,30 @@ test('user settings survive a restart', async () => {
 })
 
 test('user settings repositories round-trip and replace', async () => {
-  const firstDocument = { game: { startingLevel: 3 } }
-  const secondDocument = {
-    highScores: { showAi: true },
-    game: { rotateDirection: 'clockwise' },
+  const firstSnapshot = {
+    settings: { game: { startingLevel: 3 } },
+    updated: '2026-12-08T10:00:00.000Z',
+  }
+  const secondSnapshot = {
+    settings: {
+      highScores: { showAi: true },
+      game: { rotateDirection: 'clockwise' },
+    },
+    updated: '2026-12-08T11:00:00.000Z',
   }
 
   const memory = createInMemoryStorage()
   try {
     assert.equal(await memory.userSettings.findByUserId('user-1'), undefined)
-    await memory.userSettings.save('user-1', firstDocument)
+    await memory.userSettings.save('user-1', firstSnapshot)
     assert.deepEqual(
       await memory.userSettings.findByUserId('user-1'),
-      firstDocument,
+      firstSnapshot,
     )
-    await memory.userSettings.save('user-1', secondDocument)
+    await memory.userSettings.save('user-1', secondSnapshot)
     assert.deepEqual(
       await memory.userSettings.findByUserId('user-1'),
-      secondDocument,
+      secondSnapshot,
     )
   } finally {
     memory.close()
@@ -1030,18 +1045,48 @@ test('user settings repositories round-trip and replace', async () => {
   const sqlite = createSqliteStorage({ dataFile: temp.dataFile })
   try {
     assert.equal(await sqlite.userSettings.findByUserId('user-1'), undefined)
-    await sqlite.userSettings.save('user-1', firstDocument)
+    await sqlite.userSettings.save('user-1', firstSnapshot)
     assert.deepEqual(
       await sqlite.userSettings.findByUserId('user-1'),
-      firstDocument,
+      firstSnapshot,
     )
-    await sqlite.userSettings.save('user-1', secondDocument)
+    await sqlite.userSettings.save('user-1', secondSnapshot)
     assert.deepEqual(
       await sqlite.userSettings.findByUserId('user-1'),
-      secondDocument,
+      secondSnapshot,
     )
   } finally {
     sqlite.close()
+  }
+})
+
+test('the settings service records each clock value', async () => {
+  const storage = createInMemoryStorage()
+  let now = new Date('2026-12-08T10:00:00.000Z')
+  const service = new UserSettingsService({
+    repository: storage.userSettings,
+    clock: () => now,
+  })
+
+  try {
+    assert.deepEqual(await service.read('user-1'), {
+      settings: {},
+      updated: null,
+    })
+
+    const first = await service.replace('user-1', {
+      game: { startingLevel: 3 },
+    })
+    assert.equal(first.updated, '2026-12-08T10:00:00.000Z')
+
+    now = new Date('2026-12-08T11:00:00.000Z')
+    const second = await service.replace('user-1', {
+      game: { startingLevel: 4 },
+    })
+    assert.equal(second.updated, '2026-12-08T11:00:00.000Z')
+    assert.deepEqual(await service.read('user-1'), second)
+  } finally {
+    storage.close()
   }
 })
 
@@ -1514,7 +1559,7 @@ test('SQLite stores a game and an AI session result in compact rows', async () =
   try {
     const version = raw.prepare('PRAGMA user_version').get().user_version
     assert.equal(version, STORAGE_SCHEMA_VERSION)
-    assert.equal(STORAGE_SCHEMA_VERSION, 4)
+    assert.equal(STORAGE_SCHEMA_VERSION, 5)
 
     const gameRow = raw.prepare('SELECT * FROM games').get()
     assert.deepEqual([gameRow.width, gameRow.height], [12, 22])
@@ -3072,6 +3117,16 @@ test('the document matches the registered routes', async () => {
       Object.keys(settingsSchema.properties.highScores.properties),
       ['showAi'],
     )
+    const settingsResponseSchema =
+      apiDocument.components.schemas.UserSettingsResponse
+    assert.deepEqual(
+      Object.keys(settingsResponseSchema.properties).sort(),
+      ['settings', 'updated'],
+    )
+    assert.deepEqual(settingsResponseSchema.required.sort(), [
+      'settings',
+      'updated',
+    ])
     assert.equal(
       apiDocument.components.schemas.HighScoreDetail.properties.game,
       undefined,

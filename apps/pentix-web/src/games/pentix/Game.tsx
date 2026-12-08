@@ -178,7 +178,7 @@ export function Game({
       : `${token}:${playerId}`
   const storedShowAi =
     playerSettingsState === 'ready' && playerId !== undefined
-      ? showAiScoresFromUserSettings(playerSettings.settings ?? {})
+      ? showAiScoresFromUserSettings(playerSettings.snapshot?.settings ?? {})
       : DEFAULT_USER_SETTINGS.highScores.showAi
   const showAiScores =
     aiChoice?.identity === settingsIdentity ? aiChoice.value : storedShowAi
@@ -212,7 +212,7 @@ export function Game({
     }
     hydratedIdentity.current = identity
 
-    const stored = signedIn ? (playerSettings.settings ?? {}) : {}
+    const stored = signedIn ? (playerSettings.snapshot?.settings ?? {}) : {}
     const nextSettings = gameSettingsFromUserSettings(stored)
     const nextShowAi = showAiScoresFromUserSettings(stored)
     pendingHydration.current = { settings: nextSettings, showAi: nextShowAi }
@@ -221,7 +221,7 @@ export function Game({
   }, [
     restoring,
     playerSettingsState,
-    playerSettings.settings,
+    playerSettings.snapshot?.settings,
     settingsIdentity,
     playerId,
     token,

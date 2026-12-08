@@ -226,6 +226,7 @@ export type {
   UserGameSettings,
   UserHighScoreSettings,
   UserSettings,
+  UserSettingsSnapshot,
 } from './user-settings.js'
 export {
   API_BASE_PATH,

@@ -8,6 +8,15 @@ export const UNAVAILABLE_MESSAGE =
   'PentixServer could not be reached. Try again.'
 
 /**
+ * True when one failed call means the server is unavailable: it never
+ * answered, or it answered with a server error. Any other status is a server
+ * decision that a cached fallback must not hide.
+ */
+export function isUnavailableStatus(status: number): boolean {
+  return status === 0 || status >= 500
+}
+
+/**
  * Returns the endpoint of one API path for one origin. An empty origin means
  * the page origin, so the path stays relative.
  */

@@ -23,6 +23,7 @@ import {
   type PieceKey,
   type User,
   type UserSettings,
+  type UserSettingsSnapshot,
 } from '#pentix/core'
 import {
   CLIENT_LOG_MAX_CONTEXT_KEY_COUNT,
@@ -384,8 +385,9 @@ export const UpdateUserSettingsRequestSchema = z
 export const UserSettingsResponseSchema = z
   .object({
     settings: UserSettingsSchema,
+    updated: UtcDateSchema.nullable(),
   })
-  .openapi('UserSettingsResponse')
+  .openapi('UserSettingsResponse') satisfies z.ZodType<UserSettingsSnapshot>
 
 const AUTH_NAME_MESSAGE = `Name must hold 1 to ${USER_NAME_MAX_LENGTH} characters.`
 const AUTH_NAME_REQUIRED_MESSAGE = 'User name is required.'

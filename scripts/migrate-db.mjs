@@ -22,6 +22,14 @@ const dataFile =
 
 const database = new DatabaseSync(dataFile)
 
+function tableExists(table) {
+  return (
+    database
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(table) !== undefined
+  )
+}
+
 function columnsOf(table) {
   return new Set(
     database
@@ -37,6 +45,10 @@ function addColumn(table, column, sql) {
   }
   database.exec(sql)
   return true
+}
+
+function addColumnIfTable(table, column, sql) {
+  return tableExists(table) && addColumn(table, column, sql)
 }
 
 function readGame(row) {
@@ -115,6 +127,15 @@ if (
   )
 ) {
   added.push('game_sessions.statistics')
+}
+if (
+  addColumnIfTable(
+    'user_settings',
+    'updated',
+    'ALTER TABLE user_settings ADD COLUMN updated TEXT',
+  )
+) {
+  added.push('user_settings.updated')
 }
 
 const rows = database

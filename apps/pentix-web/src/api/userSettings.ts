@@ -3,9 +3,17 @@
  * one replace that writes the full document. Every call answers a value, so a
  * caller shows the server message instead of a thrown error.
  */
-import type { UserSettings } from '#pentix/core'
+import {
+  isUtcDate,
+  type UserSettings,
+  type UserSettingsSnapshot,
+} from '#pentix/core'
 
-import { UNAVAILABLE_MESSAGE, bearerAuthorization } from './request.ts'
+import {
+  UNAVAILABLE_MESSAGE,
+  bearerAuthorization,
+  isUnavailableStatus,
+} from './request.ts'
 
 /** The outcome of one settings call that can fail. */
 export type UserSettingsResult<T> =
@@ -14,6 +22,18 @@ export type UserSettingsResult<T> =
 
 /** One `fetch` call as the settings code needs it. A test passes a stub. */
 export type UserSettingsFetch = typeof fetch
+
+/**
+ * Answers the cached snapshot for a failed read that means the server is
+ * unavailable. Any other failure, including `401` and `403`, answers
+ * `undefined`, so a server decision never turns into a cached success.
+ */
+export function cachedSettingsFallback(
+  result: UserSettingsResult<UserSettingsSnapshot>,
+  cached: UserSettingsSnapshot | undefined,
+): UserSettingsSnapshot | undefined {
+  return !result.ok && isUnavailableStatus(result.status) ? cached : undefined
+}
 
 const INVALID_SETTINGS_BODY_MESSAGE =
   'PentixServer returned an invalid settings document.'
@@ -41,10 +61,10 @@ async function readFailure(
   return { ok: false, status: response.status, message }
 }
 
-/** Reads one `{ settings }` answer, rejecting a value outside a JSON object. */
+/** Reads one `{ settings, updated }` answer, rejecting any other shape. */
 async function readSettingsBody(
   response: Response,
-): Promise<UserSettingsResult<UserSettings>> {
+): Promise<UserSettingsResult<UserSettingsSnapshot>> {
   let body: unknown
 
   try {
@@ -57,15 +77,19 @@ async function readSettingsBody(
     }
   }
 
-  const settings =
-    typeof body === 'object' && body !== null && 'settings' in body
-      ? (body as { readonly settings?: unknown }).settings
+  const envelope =
+    typeof body === 'object' && body !== null
+      ? (body as { readonly settings?: unknown; readonly updated?: unknown })
       : undefined
+  const settings = envelope?.settings
+  const updated = envelope?.updated
 
   if (
     settings === null ||
     typeof settings !== 'object' ||
-    Array.isArray(settings)
+    Array.isArray(settings) ||
+    (updated !== null &&
+      (typeof updated !== 'string' || !isUtcDate(updated)))
   ) {
     return {
       ok: false,
@@ -74,7 +98,13 @@ async function readSettingsBody(
     }
   }
 
-  return { ok: true, value: settings as UserSettings }
+  return {
+    ok: true,
+    value: Object.freeze({
+      settings: settings as UserSettings,
+      updated,
+    }),
+  }
 }
 
 /** Reads the settings document of one signed-in user. */
@@ -82,7 +112,7 @@ export async function readUserSettings(
   fetchImpl: UserSettingsFetch,
   endpoint: string,
   token: string,
-): Promise<UserSettingsResult<UserSettings>> {
+): Promise<UserSettingsResult<UserSettingsSnapshot>> {
   let response: Response
 
   try {
@@ -106,7 +136,7 @@ export async function writeUserSettings(
   endpoint: string,
   token: string,
   settings: UserSettings,
-): Promise<UserSettingsResult<UserSettings>> {
+): Promise<UserSettingsResult<UserSettingsSnapshot>> {
   let response: Response
 
   try {

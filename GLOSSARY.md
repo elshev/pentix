@@ -22,6 +22,15 @@ Avoid: role, kind, user flag.
 **User settings** (`UserSettings`) — One JSON document per user, stored in the `user_settings` row and read or replaced through `GET /v1/users/{id}/settings` and `PUT /v1/users/{id}/settings`. The stored default is `{}`, which means `DEFAULT_USER_SETTINGS`: AI rows hidden, counterclockwise rotation, next piece hidden, and starting level `9`. The document holds `highScores.showAi`, `game.rotateDirection`, `game.startingLevel` (a `0`-`9` integer), and `game.showNextPiece`.
 Avoid: preferences, profile, config.
 
+**User settings snapshot** (`UserSettingsSnapshot`) — The pair `{ settings, updated }` that the settings resource answers. `updated` is the UTC date of the last replace, or `null` for a user with no row or a row written before the column.
+Avoid: settings version, settings stamp, settings record.
+
+**Settings cache** (`pentix.settings.<userId>`) - The browser copy of one signed-in user's settings snapshot, stored in `localStorage`. A page open reads the server first and uses this copy only when that read fails.
+Avoid: local settings, offline settings, settings backup.
+
+**Cached profile** (`pentix.auth.profile`) - The browser copy of the last accepted `AuthUser`, the session expiry, and a token fingerprint. The value holds no token. It counts only while its fingerprint equals the stored auth token and its expiry is in the future, and a `401` deletes it with the token.
+Avoid: saved user, offline user, remembered account.
+
 **AI user** — The `User` row that one registered demo engine owns. It has `type` `ai` and an `engineId`, and every demo session it plays names it as `userId`.
 Avoid: bot user, engine account, demo user.
 
