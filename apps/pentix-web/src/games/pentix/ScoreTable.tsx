@@ -1,5 +1,5 @@
 /** The score table shell, shared by the panel and the game dialog. */
-import type { Ref } from 'react'
+import { memo, type Ref } from 'react'
 
 import {
   latestHumanSessionId,
@@ -28,7 +28,7 @@ interface ScoreTableProps {
   readonly currentRowRef?: Ref<HTMLTableRowElement>
 }
 
-export function ScoreTable({
+function ScoreTableView({
   rows,
   currentRow,
   label,
@@ -86,3 +86,27 @@ export function ScoreTable({
     </table>
   )
 }
+
+/**
+ * True when two renders draw the same table. The callbacks keep their identity
+ * in the row render, and a game tick must not rebuild thousands of rows.
+ */
+function sameTableProps(
+  previous: ScoreTableProps,
+  next: ScoreTableProps,
+): boolean {
+  return (
+    previous.rows === next.rows &&
+    previous.currentRow === next.currentRow &&
+    previous.label === next.label &&
+    previous.actionsDisabled === next.actionsDisabled &&
+    previous.currentRowRef === next.currentRowRef &&
+    (previous.onOpenGameScores === undefined) ===
+      (next.onOpenGameScores === undefined) &&
+    (previous.onStartReplay === undefined) ===
+      (next.onStartReplay === undefined)
+  )
+}
+
+/** The memoized table shell. Game ticks skip it while its rows stay unchanged. */
+export const ScoreTable = memo(ScoreTableView, sameTableProps)
