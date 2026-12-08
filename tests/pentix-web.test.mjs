@@ -87,21 +87,32 @@ import {
   SessionImportFailure,
 } from '../apps/pentix-web/src/api/sessionImport.ts'
 import {
+  AUTH_PROFILE_STORAGE_KEY,
   AUTH_TOKEN_STORAGE_KEY,
   browserTokenStorage,
+  clearStoredAuthUser,
   clearStoredToken,
+  readStoredAuthUser,
   readStoredToken,
+  storeAuthUser,
   storeToken,
 } from '../apps/pentix-web/src/auth/authStore.ts'
+import {
+  readCachedUserSettings,
+  settingsCacheKey,
+  writeCachedUserSettings,
+} from '../apps/pentix-web/src/settings/settingsCache.ts'
 import {
   readAuthSession,
   revokeAuthSession,
   submitCredentials,
 } from '../apps/pentix-web/src/api/auth.ts'
 import {
+  cachedSettingsFallback,
   readUserSettings,
   writeUserSettings,
 } from '../apps/pentix-web/src/api/userSettings.ts'
+import { isUnavailableStatus } from '../apps/pentix-web/src/api/request.ts'
 import {
   gameSettingsFromUserSettings,
   settingsSaveDecision,
@@ -4162,6 +4173,123 @@ test('a page without browser storage holds no token', () => {
   assert.doesNotThrow(() => clearStoredToken(undefined))
 })
 
+test('the settings cache keeps one snapshot per user', () => {
+  const storage = createTokenStorage()
+  const adaSnapshot = {
+    settings: { game: { rotateDirection: 'clockwise' } },
+    updated: '2026-12-08T10:00:00.000Z',
+  }
+  const bobSnapshot = {
+    settings: { game: { showNextPiece: true } },
+    updated: null,
+  }
+
+  writeCachedUserSettings(storage, 'ada', adaSnapshot)
+  writeCachedUserSettings(storage, 'bob', bobSnapshot)
+
+  assert.equal(settingsCacheKey('ada'), 'pentix.settings.ada')
+  assert.deepEqual(readCachedUserSettings(storage, 'ada'), adaSnapshot)
+  assert.deepEqual(readCachedUserSettings(storage, 'bob'), bobSnapshot)
+  assert.equal(readCachedUserSettings(storage, 'guest'), undefined)
+})
+
+test('a malformed or older settings cache entry is ignored', () => {
+  const storage = createTokenStorage()
+  const key = settingsCacheKey('ada')
+
+  for (const value of [
+    'not-json',
+    JSON.stringify({ version: 2, settings: {}, updated: null }),
+    JSON.stringify({ version: 1, settings: [], updated: null }),
+    JSON.stringify({ version: 1, settings: {}, updated: '2026-12-08T10:00:00' }),
+    JSON.stringify({
+      version: 1,
+      settings: { game: { startingLevel: '9' } },
+      updated: null,
+    }),
+    JSON.stringify({
+      version: 1,
+      settings: { game: { softDrop: true } },
+      updated: null,
+    }),
+    JSON.stringify({
+      version: 1,
+      settings: { game: { rotateDirection: 'sideways' } },
+      updated: null,
+    }),
+    JSON.stringify({
+      version: 1,
+      settings: { highScores: { showAi: 'yes' } },
+      updated: null,
+    }),
+    JSON.stringify({ version: 1, settings: { other: true }, updated: null }),
+  ]) {
+    storage.setItem(key, value)
+    assert.equal(readCachedUserSettings(storage, 'ada'), undefined)
+  }
+})
+
+test('a missing or throwing settings storage keeps the game playable', () => {
+  assert.equal(readCachedUserSettings(undefined, 'ada'), undefined)
+  assert.doesNotThrow(() =>
+    writeCachedUserSettings(undefined, 'ada', { settings: {}, updated: null }),
+  )
+
+  const throwing = {
+    getItem() {
+      throw new Error('blocked')
+    },
+    setItem() {
+      throw new Error('full')
+    },
+    removeItem() {
+      throw new Error('blocked')
+    },
+  }
+  assert.equal(readCachedUserSettings(throwing, 'ada'), undefined)
+  assert.doesNotThrow(() =>
+    writeCachedUserSettings(throwing, 'ada', { settings: {}, updated: null }),
+  )
+})
+
+test('the stored profile belongs to its token only', async () => {
+  const storage = createTokenStorage()
+  const user = { id: 'user-1', name: 'Ada', type: 'human' }
+  const expiresAt = '2030-01-01T00:00:00.000Z'
+
+  await storeAuthUser(storage, SAMPLE_TOKEN, user, expiresAt)
+  assert.deepEqual(await readStoredAuthUser(storage, SAMPLE_TOKEN, 0), user)
+  assert.equal(
+    await readStoredAuthUser(storage, `ptx_${'b'.repeat(43)}`, 0),
+    undefined,
+  )
+
+  const stored = JSON.parse(storage.getItem(AUTH_PROFILE_STORAGE_KEY))
+  assert.equal(stored.token, undefined)
+  assert.equal(typeof stored.fingerprint, 'string')
+
+  storage.setItem(
+    AUTH_PROFILE_STORAGE_KEY,
+    JSON.stringify({ ...stored, user: { id: 'user-1' } }),
+  )
+  assert.equal(
+    await readStoredAuthUser(storage, SAMPLE_TOKEN, 0),
+    undefined,
+  )
+
+  await storeAuthUser(storage, SAMPLE_TOKEN, user, expiresAt)
+  assert.equal(
+    await readStoredAuthUser(storage, SAMPLE_TOKEN, Number.MAX_SAFE_INTEGER),
+    undefined,
+  )
+
+  clearStoredAuthUser(storage)
+  assert.equal(
+    await readStoredAuthUser(storage, SAMPLE_TOKEN, 0),
+    undefined,
+  )
+})
+
 test('register sends the credential body and answers the session', async () => {
   const { calls, fetch: fetchStub } = collectingFetch(
     jsonResponse(201, {
@@ -4402,6 +4530,7 @@ test('a settings read sends the bearer token and returns the document', async ()
   const stub = collectingFetch(
     jsonResponse(200, {
       settings: { highScores: { showAi: true }, game: { startingLevel: 3 } },
+      updated: '2026-12-08T10:00:00.000Z',
     }),
   )
 
@@ -4419,8 +4548,11 @@ test('a settings read sends the bearer token and returns the document', async ()
   )
   assert.equal(result.ok, true)
   assert.deepEqual(result.value, {
-    highScores: { showAi: true },
-    game: { startingLevel: 3 },
+    settings: {
+      highScores: { showAi: true },
+      game: { startingLevel: 3 },
+    },
+    updated: '2026-12-08T10:00:00.000Z',
   })
 })
 
@@ -4433,7 +4565,12 @@ test('a settings replace sends the full document as a PUT', async () => {
       showNextPiece: true,
     },
   }
-  const stub = collectingFetch(jsonResponse(200, { settings: document }))
+  const stub = collectingFetch(
+    jsonResponse(200, {
+      settings: document,
+      updated: '2026-12-08T10:00:00.000Z',
+    }),
+  )
 
   const result = await writeUserSettings(
     stub.fetch,
@@ -4454,7 +4591,10 @@ test('a settings replace sends the full document as a PUT', async () => {
   )
   assert.deepEqual(JSON.parse(stub.calls[0].init.body), { settings: document })
   assert.equal(result.ok, true)
-  assert.deepEqual(result.value, document)
+  assert.deepEqual(result.value, {
+    settings: document,
+    updated: '2026-12-08T10:00:00.000Z',
+  })
 })
 
 test('a settings failure keeps the server message', async () => {
@@ -4481,15 +4621,65 @@ test('a settings failure keeps the server message', async () => {
   assert.match(unreachable.message, /could not be reached/)
 })
 
-test('a settings answer outside a JSON object fails the call', async () => {
-  const result = await readUserSettings(
-    collectingFetch(jsonResponse(200, { settings: [] })).fetch,
-    '/v1/users/user-1/settings',
-    'ptx_abcdef',
-  )
+test('a settings answer outside the snapshot shape fails the call', async () => {
+  for (const body of [
+    { settings: [], updated: null },
+    { settings: {}, updated: '2026-12-08T10:00:00' },
+    { settings: {} },
+  ]) {
+    const result = await readUserSettings(
+      collectingFetch(jsonResponse(200, body)).fetch,
+      '/v1/users/user-1/settings',
+      'ptx_abcdef',
+    )
 
-  assert.equal(result.ok, false)
-  assert.match(result.message, /invalid settings document/)
+    assert.equal(result.ok, false)
+    assert.match(result.message, /invalid settings document/)
+  }
+})
+
+test('the cache answers only an unavailable server', () => {
+  const cached = {
+    settings: { game: { startingLevel: 3 } },
+    updated: '2026-12-08T10:00:00.000Z',
+  }
+
+  assert.equal(isUnavailableStatus(0), true)
+  assert.equal(isUnavailableStatus(500), true)
+  assert.equal(isUnavailableStatus(503), true)
+  assert.equal(isUnavailableStatus(400), false)
+  assert.equal(isUnavailableStatus(401), false)
+  assert.equal(isUnavailableStatus(403), false)
+  assert.equal(isUnavailableStatus(429), false)
+
+  assert.deepEqual(
+    cachedSettingsFallback(
+      { ok: false, status: 0, message: 'offline' },
+      cached,
+    ),
+    cached,
+  )
+  assert.deepEqual(
+    cachedSettingsFallback(
+      { ok: false, status: 500, message: 'server error' },
+      cached,
+    ),
+    cached,
+  )
+  assert.equal(
+    cachedSettingsFallback(
+      { ok: false, status: 403, message: 'forbidden' },
+      cached,
+    ),
+    undefined,
+  )
+  assert.equal(
+    cachedSettingsFallback(
+      { ok: false, status: 500, message: 'server error' },
+      undefined,
+    ),
+    undefined,
+  )
 })
 
 test('a stored settings document merges over the defaults', () => {
@@ -4566,6 +4756,23 @@ test('the settings hook reads per identity and saves only when ready', () => {
   assert.match(source, /newestReadId/)
   assert.match(source, /state !== 'ready'/)
   assert.match(source, /onAuthRejected\(\)/)
+  assert.match(source, /readCachedUserSettings/)
+  assert.match(source, /writeCachedUserSettings/)
+  assert.match(source, /cachedSettingsFallback/)
+  assert.match(source, /newestSnapshot/)
+  assert.match(source, /loaded from cache/)
+})
+
+test('the auth restore keeps a matching profile for an offline start', () => {
+  const source = readFileSync(
+    new URL('../apps/pentix-web/src/auth/useAuth.ts', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /readStoredAuthUser/)
+  assert.match(source, /storeAuthUser/)
+  assert.match(source, /clearStoredAuthUser/)
+  assert.match(source, /restored from cache/)
 })
 
 test('the game skips the save of the values that hydration applied', () => {
@@ -4575,6 +4782,7 @@ test('the game skips the save of the values that hydration applied', () => {
   )
 
   assert.match(source, /useUserSettings\(/)
+  assert.match(source, /snapshot\?\.settings/)
   assert.match(source, /pendingHydration/)
   assert.match(source, /scores\.read\(nextShowAi\)/)
   assert.match(source, /savePlayerSettings\(/)

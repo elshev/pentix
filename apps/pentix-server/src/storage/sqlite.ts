@@ -21,6 +21,7 @@ import {
   type SessionActionLog,
   type User,
   type UserSettings,
+  type UserSettingsSnapshot,
   type UserType,
 } from '#pentix/core'
 import type {
@@ -76,7 +77,7 @@ export interface SqliteStorage extends PentixStorage {
  * and performs no schema repair. A data file from another shape needs the
  * one-time migration script before this build opens it.
  */
-export const STORAGE_SCHEMA_VERSION = 4
+export const STORAGE_SCHEMA_VERSION = 5
 
 /** The rank clause of every high-score read, so one rule orders every table. */
 const HIGH_SCORE_RANK_ORDER = 'score DESC, achieved_at ASC, session_id ASC'
@@ -102,7 +103,8 @@ CREATE INDEX IF NOT EXISTS auth_tokens_expiry
 
 CREATE TABLE IF NOT EXISTS user_settings (
   user_id TEXT PRIMARY KEY,
-  settings TEXT NOT NULL DEFAULT '{}'
+  settings TEXT NOT NULL DEFAULT '{}',
+  updated TEXT
 );
 
 CREATE TABLE IF NOT EXISTS games (
@@ -196,6 +198,7 @@ interface AuthTokenRow {
 interface UserSettingsRow {
   readonly user_id: string
   readonly settings: string
+  readonly updated: string | null
 }
 
 function describeError(error: unknown): string {
@@ -574,8 +577,8 @@ function readAuthTokenRow(row: AuthTokenRow): AuthTokenRecord {
   })
 }
 
-/** Parses one settings document row, rejecting a value outside a JSON object. */
-function readUserSettingsRow(row: UserSettingsRow): UserSettings {
+/** Parses one settings snapshot row, rejecting a value outside a JSON object. */
+function readUserSettingsRow(row: UserSettingsRow): UserSettingsSnapshot {
   const label = `user settings for ${String(row.user_id)}`
   let value: unknown
 
@@ -589,7 +592,16 @@ function readUserSettingsRow(row: UserSettingsRow): UserSettings {
     throw new StorageError(`Pentix storage contains an invalid ${label}.`)
   }
 
-  return Object.freeze(value as UserSettings)
+  if (row.updated !== null && !isUtcDate(row.updated)) {
+    throw new StorageError(
+      `Pentix storage contains an invalid update time of the ${label}.`,
+    )
+  }
+
+  return Object.freeze({
+    settings: Object.freeze(value as UserSettings),
+    updated: row.updated,
+  })
 }
 
 /** Runs synchronous statements in one write transaction. */
@@ -827,12 +839,14 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
   )
 
   const selectUserSettings = database.prepare(
-    'SELECT user_id, settings FROM user_settings WHERE user_id = ?',
+    'SELECT user_id, settings, updated FROM user_settings WHERE user_id = ?',
   )
   const upsertUserSettings = database.prepare(
-    `INSERT INTO user_settings (user_id, settings)
-     VALUES (?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET settings = excluded.settings`,
+    `INSERT INTO user_settings (user_id, settings, updated)
+     VALUES (?, ?, ?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       settings = excluded.settings,
+       updated = excluded.updated`,
   )
 
   const credentials: CredentialRepository = {
@@ -893,14 +907,23 @@ function createRepositories(database: DatabaseSync): SqliteStorage {
   }
 
   const userSettings: UserSettingsRepository = {
-    async findByUserId(userId: string): Promise<UserSettings | undefined> {
+    async findByUserId(
+      userId: string,
+    ): Promise<UserSettingsSnapshot | undefined> {
       const row = selectUserSettings.get(userId) as unknown as
         | UserSettingsRow
         | undefined
       return row === undefined ? undefined : readUserSettingsRow(row)
     },
-    async save(userId: string, settings: UserSettings): Promise<void> {
-      upsertUserSettings.run(userId, JSON.stringify(settings))
+    async save(
+      userId: string,
+      snapshot: UserSettingsSnapshot,
+    ): Promise<void> {
+      upsertUserSettings.run(
+        userId,
+        JSON.stringify(snapshot.settings),
+        snapshot.updated,
+      )
     },
   }
 

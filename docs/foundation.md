@@ -34,7 +34,7 @@ That means:
 
 ## User Model
 
-`User` is a JSON-serializable shared primitive with a UUIDv7 `id`, a required non-empty `name`, which serves as the player's nick, and a `type` of `human` or `ai`. An AI user also carries an `engineId`, which names the demo engine that owns it. `createUser` defaults `type` to `human`. Users are retained through the server's user repository and survive a restart. Additional attributes (first name, surname, middle name, creation date, etc.) can be added later without changing the identity contract. `PentixServer` exposes `POST /v1/users` (create, rejecting a duplicate name case-insensitively with `409 Conflict`), `GET /v1/users` (list), and `GET /v1/users/{id}` (fetch). `GET /v1/users/{id}/settings` reads one user's stored settings document, and `PUT /v1/users/{id}/settings` replaces it. Both require that user's bearer token. A created user is always `human`. At startup the server seeds one `ai` user for every configured demo engine and reuses a retained row with the same `engineId`. The list and fetch endpoints therefore return AI users too, and a client filters on `type` to read only human users.
+`User` is a JSON-serializable shared primitive with a UUIDv7 `id`, a required non-empty `name`, which serves as the player's nick, and a `type` of `human` or `ai`. An AI user also carries an `engineId`, which names the demo engine that owns it. `createUser` defaults `type` to `human`. Users are retained through the server's user repository and survive a restart. Additional attributes (first name, surname, middle name, creation date, etc.) can be added later without changing the identity contract. `PentixServer` exposes `POST /v1/users` (create, rejecting a duplicate name case-insensitively with `409 Conflict`), `GET /v1/users` (list), and `GET /v1/users/{id}` (fetch). `GET /v1/users/{id}/settings` reads one user's stored settings snapshot, and `PUT /v1/users/{id}/settings` replaces the document and records its UTC update time. Both answer `{ settings, updated }`, and both require that user's bearer token. A created user is always `human`. At startup the server seeds one `ai` user for every configured demo engine and reuses a retained row with the same `engineId`. The list and fetch endpoints therefore return AI users too, and a client filters on `type` to read only human users.
 
 ## Authentication
 
@@ -70,8 +70,14 @@ names, and clears on a successful login.
 The browser keeps the token in `localStorage` under `pentix.auth.token`, so a
 reload, a tab close, and a browser restart keep the player signed in. One
 `GET /v1/auth/session` at page start validates the value. A `401` deletes it, and
-a network failure keeps it for the next start. A page without a valid token is a
-guest: it plays every mode, sends no player `POST /v1/session-imports`, and shows
+a network failure keeps it for the next start. The page also stores the last
+accepted profile as `{ fingerprint, user, expiresAt }` under
+`pentix.auth.profile`. The profile holds a SHA-256 fingerprint of the token and
+the session expiry, not the token itself. A network failure or a `5xx` answer
+during the session read signs the page in with that profile. The profile must
+match the token, and its expiry must be in the future. The page can then read the
+user's settings cache. A `401` deletes both keys. A page without a valid token is
+a guest: it plays every mode, sends no player `POST /v1/session-imports`, and shows
 `Sign in to save your score` at game over. The rail sessions of that player board
 set still send their AI imports, so the AI table can gain rows. The header holds
 one `Log in` button for a guest, and the player name with `Log out` for a signed-in
@@ -81,6 +87,18 @@ each field its stable id, name, and `autocomplete` value. The name field is
 `username`. The password field is `current-password` or `new-password`. The
 repeat-password field is `off` with the four vendor ignore attributes. A password
 manager fills and saves the first two fields but not the repeat field.
+
+The browser keeps one cached settings snapshot per user under
+`pentix.settings.<userId>` in `apps/pentix-web/src/settings/settingsCache.ts`.
+The page reads `GET /v1/users/{id}/settings` first and replaces that entry with
+the answer. A network failure or a `5xx` answer applies the cached snapshot of that
+user, and a user with no entry keeps `DEFAULT_USER_SETTINGS`. A `400`, `403`, or
+`429` answer keeps the defaults.
+Every change writes the full document to the cache before the `PUT`, and a
+successful answer replaces the cache with the server snapshot and `updated`
+value. The value is versioned. A malformed or older entry is ignored. A guest
+reads and writes no cache.
+
 An external identity provider is a later change, and the `design.md` of
 `add-player-authentication` lists the operator work that each provider needs.
 
@@ -112,12 +130,12 @@ The lifecycle depends on engine-agnostic repository interfaces in `apps/pentix-s
 - `UserRepository`, `GameRepository`, and `GameSessionRepository` expose `load`, `create`, `save`, `findById`, and `list`
 - `CredentialRepository` exposes `findHash` and `saveHash`, and it reads and writes `users.password_hash`
 - `AuthTokenRepository` exposes `load`, `create`, `findById`, `delete`, and `deleteExpired`
-- `UserSettingsRepository` exposes `findByUserId` and `save`, and it reads and writes the one `user_settings` row of a user
+- `UserSettingsRepository` exposes `findByUserId` and `save`, and it reads and writes the one `user_settings` row of a user as a `{ settings, updated }` snapshot
 - `PentixStorage` bundles the seven repositories plus a `close()` handle release
 - `createInMemoryStorage()` provides the non-durable implementation used by tests
 - `createSqliteStorage({ dataFile })` persists to a SQLite file through the Node.js built-in `node:sqlite` module (no native dependency)
 
-Users, games, sessions, authentication sessions, and user settings are stored in separate tables (`users`, `games`, `game_sessions`, `auth_tokens`, `user_settings`). The store writes the schema version `4` into `PRAGMA user_version` on every open. A compact game row holds `width`, `height`, one row-major `0`/`1` board line, and both piece id lists as base64 bytes with one byte per id. A human session row holds its optional opening `level`, its optional demo `seed_column`, and one `actions` field with one action string per played piece, joined by `|`. An AI session row holds its optional `level` and `seed_column`, its `status`, one `statistics` field with the JSON form of `GameSessionStatistics`, and an empty `actions` field. The `users` table also holds the user `type`, the optional `engine_id` of an AI user, and the optional salted `password_hash`. An `auth_tokens` row holds the SHA-256 hash of one bearer token, its `user_id`, its `created_at`, and its `expires_at`. A `user_settings` row holds the settings document of one user as JSON text, with `user_id` as its primary key and `{}` as the default. The server reads `PRAGMA table_info` and adds the user `type`, `engine_id`, and `password_hash` columns to an older file. The `game_sessions` table holds `status` and `statistics` columns. On open the store adds a missing column, so an older local file gains the newer columns and tables without a reset. An open of a file below version `2` still drops the `games`, `game_sessions`, and `high_scores` tables before it creates the compact tables. A version `2` file keeps every row, and its open adds the authentication storage. A version `3` file keeps every row, and its open creates the `user_settings` table. The loader joins each session with its game row, decodes the game, and attaches the game piece id at the same index. A human row with an opening `level` or `seed_column` expands into the full tick log through `expandCompactDemoSessionLog` in `packages/pentix-core/src/session-log.ts`, so replay keeps one path. A live human row keeps its recorded codes. An AI row reads its statistics and status without a replay. A game row keeps occupancy only, so a reloaded occupied cell carries no piece key. The server creates every game with an empty board, so no stored color is lost in practice. `PentixGameLifecycle` keeps its in-memory maps as the request-time working set. It hydrates them via `load()` once at startup and seeds a missing AI user for each configured demo engine. It saves each successful mutation through the matching repository.
+Users, games, sessions, authentication sessions, and user settings are stored in separate tables (`users`, `games`, `game_sessions`, `auth_tokens`, `user_settings`). The store writes the schema version `5` into `PRAGMA user_version` on every open. A compact game row holds `width`, `height`, one row-major `0`/`1` board line, and both piece id lists as base64 bytes with one byte per id. A human session row holds its optional opening `level`, its optional demo `seed_column`, and one `actions` field with one action string per played piece, joined by `|`. An AI session row holds its optional `level` and `seed_column`, its `status`, one `statistics` field with the JSON form of `GameSessionStatistics`, and an empty `actions` field. The `users` table also holds the user `type`, the optional `engine_id` of an AI user, and the optional salted `password_hash`. An `auth_tokens` row holds the SHA-256 hash of one bearer token, its `user_id`, its `created_at`, and its `expires_at`. A `user_settings` row holds the settings document of one user as JSON text, with `user_id` as its primary key and `{}` as the default. A nullable `updated` column holds the UTC date of the last replace. `npm run migrate:db` adds `updated` to a version `4` file when the column is absent. The server reads `PRAGMA table_info` and adds the user `type`, `engine_id`, and `password_hash` columns to an older file. The `game_sessions` table holds `status` and `statistics` columns. On open the store adds a missing column, so an older local file gains the newer columns and tables without a reset. An open of a file below version `2` still drops the `games`, `game_sessions`, and `high_scores` tables before it creates the compact tables. A version `2` file keeps every row, and its open adds the authentication storage. A version `3` file keeps every row, and its open creates the `user_settings` table. A version `4` file keeps every row, and the migration script adds `user_settings.updated` before the store writes version `5`. The loader joins each session with its game row, decodes the game, and attaches the game piece id at the same index. A human row with an opening `level` or `seed_column` expands into the full tick log through `expandCompactDemoSessionLog` in `packages/pentix-core/src/session-log.ts`, so replay keeps one path. A live human row keeps its recorded codes. An AI row reads its statistics and status without a replay. A game row keeps occupancy only, so a reloaded occupied cell carries no piece key. The server creates every game with an empty board, so no stored color is lost in practice. `PentixGameLifecycle` keeps its in-memory maps as the request-time working set. It hydrates them via `load()` once at startup and seeds a missing AI user for each configured demo engine. It saves each successful mutation through the matching repository.
 
 The SQLite store sets `PRAGMA journal_mode = WAL` and `PRAGMA synchronous = NORMAL` after `assertDatabaseIsReadable`. It reads both values back and fails startup with a `StorageError` when the file cannot host the mode. Write-ahead logging can create `pentix.db-wal` and `pentix.db-shm` beside the data file. A crash or power loss can lose the most recent commits, and the file stays consistent.
 

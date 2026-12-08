@@ -49,6 +49,7 @@ test('a new data file creates the current tables and starts empty', () => {
       assert.ok(columnsOf(database, 'game_sessions').has('status'))
       assert.ok(columnsOf(database, 'game_sessions').has('statistics'))
       assert.ok(columnsOf(database, 'user_settings').has('settings'))
+      assert.ok(columnsOf(database, 'user_settings').has('updated'))
       assert.equal(
         database.prepare('PRAGMA user_version').get().user_version,
         STORAGE_SCHEMA_VERSION,
@@ -264,9 +265,10 @@ test('a version 3 file gains the user settings table', async () => {
     const database = new DatabaseSync(temp.dataFile)
     try {
       assert.ok(columnsOf(database, 'user_settings').has('settings'))
+      assert.ok(columnsOf(database, 'user_settings').has('updated'))
       assert.equal(
         database.prepare('PRAGMA user_version').get().user_version,
-        4,
+        5,
       )
       assert.equal(
         database.prepare('SELECT COUNT(*) AS count FROM user_settings').get()
@@ -275,6 +277,85 @@ test('a version 3 file gains the user settings table', async () => {
       )
     } finally {
       database.close()
+    }
+  } finally {
+    rmSync(temp.directory, { recursive: true, force: true })
+  }
+})
+
+test('the migration script adds the settings update column', async () => {
+  const temp = tempDatabasePath()
+  const userId = '018f0000-0000-7000-8000-000000000024'
+
+  try {
+    const schema = new DatabaseSync(temp.dataFile)
+    schema.exec(`
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'human',
+        engine_id TEXT,
+        password_hash TEXT
+      );
+      CREATE TABLE user_settings (
+        user_id TEXT PRIMARY KEY,
+        settings TEXT NOT NULL DEFAULT '{}'
+      );
+      CREATE TABLE games (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        width INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        board TEXT NOT NULL,
+        available_piece_ids TEXT NOT NULL,
+        piece_ids TEXT NOT NULL
+      );
+      CREATE TABLE game_sessions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        game_id TEXT NOT NULL,
+        level INTEGER,
+        seed_column INTEGER,
+        actions TEXT NOT NULL
+      );
+      PRAGMA user_version = 4;
+    `)
+    schema
+      .prepare('INSERT INTO users (id, name, type) VALUES (?, ?, ?)')
+      .run(userId, 'Ada', 'human')
+    schema
+      .prepare('INSERT INTO user_settings (user_id, settings) VALUES (?, ?)')
+      .run(userId, '{"game":{"startingLevel":3}}')
+    schema.close()
+
+    const run = spawnSync(
+      process.execPath,
+      ['scripts/migrate-db.mjs', temp.dataFile],
+      { cwd: process.cwd(), encoding: 'utf8' },
+    )
+    assert.equal(run.status, 0, run.stderr)
+
+    const database = new DatabaseSync(temp.dataFile)
+    try {
+      assert.ok(columnsOf(database, 'user_settings').has('updated'))
+      assert.equal(
+        database
+          .prepare('SELECT COUNT(*) AS count FROM user_settings')
+          .get().count,
+        1,
+      )
+    } finally {
+      database.close()
+    }
+
+    const storage = createSqliteStorage({ dataFile: temp.dataFile })
+    try {
+      assert.deepEqual(await storage.userSettings.findByUserId(userId), {
+        settings: { game: { startingLevel: 3 } },
+        updated: null,
+      })
+    } finally {
+      storage.close()
     }
   } finally {
     rmSync(temp.directory, { recursive: true, force: true })
@@ -309,6 +390,36 @@ test('a stored settings value outside a JSON object fails the read', async () =>
   }
 })
 
+test('a stored update time outside the UTC form fails the read', async () => {
+  const temp = tempDatabasePath()
+  const userId = '018f0000-0000-7000-8000-000000000025'
+
+  try {
+    const storage = createSqliteStorage({ dataFile: temp.dataFile })
+    storage.close()
+
+    const database = new DatabaseSync(temp.dataFile)
+    database
+      .prepare(
+        'INSERT INTO user_settings (user_id, settings, updated) VALUES (?, ?, ?)',
+      )
+      .run(userId, '{}', '2026-12-08T10:00:00')
+    database.close()
+
+    const reopened = createSqliteStorage({ dataFile: temp.dataFile })
+    try {
+      await assert.rejects(
+        () => reopened.userSettings.findByUserId(userId),
+        StorageError,
+      )
+    } finally {
+      reopened.close()
+    }
+  } finally {
+    rmSync(temp.directory, { recursive: true, force: true })
+  }
+})
+
 test('a settings write leaves the user row unchanged', async () => {
   const temp = tempDatabasePath()
   const user = createUser({
@@ -324,7 +435,8 @@ test('a settings write leaves the user row unchanged', async () => {
       await storage.users.create(user)
       await storage.credentials.saveHash(user.id, passwordHash)
       await storage.userSettings.save(user.id, {
-        game: { startingLevel: 4 },
+        settings: { game: { startingLevel: 4 } },
+        updated: '2026-12-08T10:00:00.000Z',
       })
     } finally {
       storage.close()
@@ -341,11 +453,12 @@ test('a settings write leaves the user row unchanged', async () => {
       assert.equal(row.password_hash, passwordHash)
 
       const settings = database
-        .prepare('SELECT settings FROM user_settings WHERE user_id = ?')
+        .prepare('SELECT settings, updated FROM user_settings WHERE user_id = ?')
         .get(user.id)
       assert.deepEqual(JSON.parse(settings.settings), {
         game: { startingLevel: 4 },
       })
+      assert.equal(settings.updated, '2026-12-08T10:00:00.000Z')
     } finally {
       database.close()
     }

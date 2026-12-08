@@ -1,0 +1,160 @@
+# client-settings-cache Specification
+
+## Purpose
+TBD - created by archiving change cache-user-settings-in-browser. Update Purpose after archive.
+## Requirements
+### Requirement: The browser keeps one cached document per signed-in user
+`apps/pentix-web/src/settings/settingsCache.ts` SHALL own the browser settings cache. It SHALL expose a storage contract, a browser-storage accessor, `settingsCacheKey(userId)`, `readCachedUserSettings(storage, userId)`, and `writeCachedUserSettings(storage, userId, snapshot)`. The key SHALL be `pentix.settings.<userId>`. The stored value SHALL be the JSON object `{ version: 1, settings, updated }`, where `settings` is a JSON object and `updated` is `null` or a UTC date string. A write SHALL replace the whole entry. A read SHALL answer a `UserSettingsSnapshot`, or `undefined` when the entry is absent or outside that shape. A malformed entry SHALL NOT throw to its caller. A browser without `localStorage`, or a storage that refuses a read or a write, SHALL leave the cache empty and SHALL NOT stop the game. A guest SHALL read no cache entry and SHALL write none. One user's entry SHALL never answer a read for another user id.
+
+#### Scenario: A written document reads back for its user
+
+- **GIVEN** a browser storage with no entry for user `Ada`
+- **WHEN** the client writes
+  `{ settings: { game: { rotateDirection: "clockwise" } }, updated: "2026-12-08T10:00:00.000Z" }`
+  for that user
+- **THEN** the read for that user answers the same document and `updated` value
+- **AND** the storage key is `pentix.settings.<adaId>`
+
+#### Scenario: A second user reads no entry
+
+- **GIVEN** a cached document for user `Ada`
+- **WHEN** the client reads the cache for user `Bob`
+- **THEN** the read answers `undefined`
+- **AND** the entry of `Ada` keeps its value
+
+#### Scenario: A malformed entry is ignored
+
+- **GIVEN** a storage entry that holds the text `not-json`
+- **WHEN** the client reads the cache for that user
+- **THEN** the read answers `undefined`
+- **AND** the page starts on the defaults instead of throwing
+
+#### Scenario: A guest owns no entry
+
+- **GIVEN** a page with no authentication token
+- **WHEN** the player changes a setting
+- **THEN** the client writes no cache entry
+- **AND** the value lives for the page only
+
+#### Scenario: A storage failure keeps the game playable
+
+- **GIVEN** a browser whose `localStorage` throws on every access
+- **WHEN** the page starts and the player changes the rotation direction
+- **THEN** the game applies the value in memory
+- **AND** the page shows no cache error
+
+### Requirement: A settings change reaches the cache and the server
+After the first settings read settles, a game setting change SHALL write the full document and the last known `updated` value to the cache. A `showAiScores` change SHALL write the same values. Each change SHALL send one `PUT /v1/users/{id}/settings` with the full document. The number SHALL be one `PUT` per change. A `200` answer SHALL write the answered `settings` and `updated` value to the cache again. A `401` answer SHALL call the existing token-rejection path. Any other failure SHALL keep the cache entry, keep the local value, and log one warning. A failed request SHALL NOT stop the next change from writing the cache and sending the full document again. The render that applies a read or a cache fallback SHALL send no `PUT`. A guest SHALL send no settings request.
+
+#### Scenario: A change writes the cache before the request
+
+- **GIVEN** a signed-in page whose settings read answered
+- **WHEN** the player turns the next piece off
+- **THEN** the cache for that user holds the full document with the next piece
+  off
+- **AND** the client sends one `PUT` with that full document
+
+#### Scenario: A failed write keeps the cached value
+
+- **GIVEN** a signed-in page with a current cache entry
+- **WHEN** the player changes the starting level and the `PUT` fails
+- **THEN** the control keeps the new level
+- **AND** the cache keeps the new level
+- **AND** the client logs one warning
+
+#### Scenario: A successful write records the server time
+
+- **GIVEN** a signed-in page
+- **WHEN** a settings `PUT` answers
+  `{ settings: <document>, updated: "2026-12-08T10:00:00.000Z" }`
+- **THEN** the cache entry for that user holds that document and that `updated`
+  value
+
+#### Scenario: A refused token clears the identity
+
+- **GIVEN** a signed-in page
+- **WHEN** a settings request answers `401`
+- **THEN** the page drops the token and the cached profile through the existing
+  rejection path
+- **AND** the game settings return to their defaults
+
+#### Scenario: Two users keep separate entries
+
+- **GIVEN** a browser where `Ada` set clockwise rotation and logged out
+- **AND** `Bob` signs in and sets the next piece on
+- **WHEN** each user signs in again
+- **THEN** `Ada` reads her clockwise entry
+- **AND** `Bob` reads his next-piece entry
+
+### Requirement: A page open reads the server before the cache
+When the authentication state answers a signed-in user, the page SHALL send one `GET /v1/users/{id}/settings`. A `200` answer SHALL apply the answered document. It SHALL replace the cache entry of that user with the answered `settings` and `updated` value, even when the cached document differs. A `401` answer SHALL use the existing token-rejection path and SHALL read no cache. A network failure or a `5xx` answer SHALL apply the cache entry of that user when one exists. A `400`, `403`, or `429` answer SHALL keep `DEFAULT_USER_SETTINGS` and SHALL read no cache. When no valid entry exists, the page SHALL keep `DEFAULT_USER_SETTINGS` and SHALL log the failed read. The applied source SHALL NOT change the game rule: the rotation direction, the next-piece preview, the starting level, and `showAiScores` SHALL come from one document. A missing group or field SHALL keep its value from `DEFAULT_USER_SETTINGS`.
+
+#### Scenario: The server document wins over the cache
+
+- **GIVEN** a cached document with clockwise rotation
+- **WHEN** the settings read answers a document with counterclockwise rotation
+- **THEN** the rotation control reads `anticlockwise`
+- **AND** the cache holds the answered document
+
+#### Scenario: A failed read applies the cached document
+
+- **GIVEN** a cached document with clockwise rotation, the next piece shown, and
+  starting level `3`
+- **WHEN** the settings read fails with a network error
+- **THEN** the rotation control reads `clockwise`
+- **AND** the next-piece control reads `on`
+- **AND** the next started session opens at level `3`
+
+#### Scenario: A failed read without a cache keeps the defaults
+
+- **GIVEN** a signed-in page with no cache entry
+- **WHEN** the settings read answers `500`
+- **THEN** the game uses `DEFAULT_USER_SETTINGS`
+- **AND** the client writes no settings document
+
+#### Scenario: A refused token reads no cache
+
+- **GIVEN** a signed-in page with a cache entry
+- **WHEN** the settings read answers `401`
+- **THEN** the page drops the token and returns to the guest state
+- **AND** the cached document does not reach the game
+
+### Requirement: A fully offline page keeps the last accepted identity
+`apps/pentix-web/src/auth/authStore.ts` SHALL keep the last accepted user profile under `pentix.auth.profile`. The value SHALL be `{ fingerprint, user, expiresAt }`. Here `fingerprint` is the SHA-256 fingerprint of the token, `user` holds the `AuthUser` fields, and `expiresAt` is the session expiry. The profile SHALL NOT hold the token. A register or login SHALL write the token and the profile. A successful session restore SHALL write the profile again. Logout and a `401` answer SHALL delete the token and the profile. When the session restore fails with a network error or a `5xx` answer, the page SHALL keep the token. It SHALL sign in with the profile when its fingerprint matches the token and its expiry is in the future. When the profile is absent, malformed, expired, or names another token, the page SHALL remain a guest until an online read answers. A `401` SHALL still delete the token and the profile.
+
+#### Scenario: An offline start applies the cached settings
+
+- **GIVEN** a browser that holds a token, a matching profile, and a cached
+  settings document for that user
+- **WHEN** the page opens while the server is unreachable
+- **THEN** the header shows the cached user name
+- **AND** the game applies the cached settings document
+
+#### Scenario: A refused token deletes the profile
+
+- **GIVEN** a stored token and a matching profile
+- **WHEN** the session read answers `401`
+- **THEN** the page deletes the token and the profile
+- **AND** the next open plays as a guest
+
+#### Scenario: A profile of another token is ignored
+
+- **GIVEN** a stored token for one session and a profile whose `fingerprint` differs
+- **WHEN** the page opens while the server is unreachable
+- **THEN** the page plays as a guest
+- **AND** no settings cache entry is read
+
+#### Scenario: An expired profile is ignored
+
+- **GIVEN** a stored token and a matching profile whose `expiresAt` is in the past
+- **WHEN** the page opens while the server is unreachable
+- **THEN** the page plays as a guest
+- **AND** no settings cache entry is read
+
+#### Scenario: A successful restore refreshes the profile
+
+- **GIVEN** a stored token with an older profile
+- **WHEN** the session read answers with the current user
+- **THEN** the stored profile carries that user
+- **AND** a later offline start shows that name
+

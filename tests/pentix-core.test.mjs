@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
 
 import {
@@ -3168,6 +3168,15 @@ test('the user settings level bounds are the game level bounds', () => {
 
 test('the empty user settings object keeps every default', () => {
   assert.deepEqual(mergeUserSettings({}), DEFAULT_USER_SETTINGS)
+})
+
+test('the built package exports the settings snapshot type', () => {
+  const declaration = readFileSync(
+    new URL('../packages/pentix-core/dist/index.d.ts', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(declaration, /UserSettingsSnapshot/)
 })
 
 test('a stored setting overrides one default and keeps the others', () => {

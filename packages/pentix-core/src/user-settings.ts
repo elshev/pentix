@@ -25,6 +25,12 @@ export interface UserSettings {
   readonly game?: UserGameSettings
 }
 
+/** The stored document of one user and the UTC date of its last replace. */
+export interface UserSettingsSnapshot {
+  readonly settings: UserSettings
+  readonly updated: string | null
+}
+
 /** The effective settings of a user who stored no value for a field. */
 export interface DefaultUserSettings {
   readonly highScores: Readonly<{ readonly showAi: boolean }>

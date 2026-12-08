@@ -678,9 +678,7 @@ const ROUTE_HANDLERS = new Map<PentixRouteConfig, PentixHandlerFactory>([
       const authSession = await auth.resolve(c.req.header('authorization'))
       assertSettingsOwner(authSession.user.id, id)
 
-      return writeJson(c, HttpStatus.ok200, {
-        settings: await userSettings.read(id),
-      })
+      return writeJson(c, HttpStatus.ok200, await userSettings.read(id))
     })],
 
   [replaceUserSettingsRoute, ({ auth, userSettings }) =>
@@ -690,9 +688,11 @@ const ROUTE_HANDLERS = new Map<PentixRouteConfig, PentixHandlerFactory>([
       const authSession = await auth.resolve(c.req.header('authorization'))
       assertSettingsOwner(authSession.user.id, id)
 
-      return writeJson(c, HttpStatus.ok200, {
-        settings: await userSettings.replace(id, body.settings),
-      })
+      return writeJson(
+        c,
+        HttpStatus.ok200,
+        await userSettings.replace(id, body.settings),
+      )
     })],
 
   [nextPieceRoute, ({ lifecycle }) =>

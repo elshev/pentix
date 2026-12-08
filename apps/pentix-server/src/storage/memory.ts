@@ -5,7 +5,7 @@ import {
   type PentixGame,
   type SessionActionLog,
   type User,
-  type UserSettings,
+  type UserSettingsSnapshot,
 } from '#pentix/core'
 import type {
   AuthTokenCollection,
@@ -118,14 +118,19 @@ export function createInMemoryStorage(): PentixStorage {
 
   const tokenRows = new Map<string, AuthTokenRecord>()
 
-  const userSettings = new Map<string, UserSettings>()
+  const userSettings = new Map<string, UserSettingsSnapshot>()
 
   const userSettingsRepository: UserSettingsRepository = {
-    async findByUserId(userId: string): Promise<UserSettings | undefined> {
+    async findByUserId(
+      userId: string,
+    ): Promise<UserSettingsSnapshot | undefined> {
       return userSettings.get(userId)
     },
-    async save(userId: string, settings: UserSettings): Promise<void> {
-      userSettings.set(userId, settings)
+    async save(
+      userId: string,
+      snapshot: UserSettingsSnapshot,
+    ): Promise<void> {
+      userSettings.set(userId, snapshot)
     },
   }
 

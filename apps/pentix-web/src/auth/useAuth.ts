@@ -21,12 +21,16 @@ import {
   authSessionEndpoint,
   configuredServerOrigin,
 } from '../api/endpoint.ts'
+import { isUnavailableStatus } from '../api/request.ts'
 import { clientLogger } from '../logging/clientLogger.ts'
 import type { AuthFormMode } from './authForm.ts'
 import {
   browserTokenStorage,
+  clearStoredAuthUser,
   clearStoredToken,
+  readStoredAuthUser,
   readStoredToken,
+  storeAuthUser,
   storeToken,
 } from './authStore.ts'
 
@@ -80,6 +84,7 @@ export function useAuth(): AuthController {
   /** Drops a token that the server refuses, so the page plays as a guest. */
   const rejectStoredSession = useCallback(() => {
     clearStoredToken(storage)
+    clearStoredAuthUser(storage)
     setState(GUEST_STATE)
     clientLogger.info('Signed out', { reason: 'token rejected' })
   }, [storage])
@@ -101,8 +106,14 @@ export function useAuth(): AuthController {
       fetch,
       authSessionEndpoint(configuredServerOrigin()),
       token,
-    ).then((result) => {
+    ).then(async (result) => {
       if (result.ok) {
+        await storeAuthUser(
+          storage,
+          token,
+          result.value.user,
+          result.value.expiresAt,
+        )
         setState(
           Object.freeze({ status: 'signed-in', token, user: result.value.user }),
         )
@@ -115,6 +126,20 @@ export function useAuth(): AuthController {
       if (result.status === 401) {
         rejectStoredSession()
         return
+      }
+
+      if (isUnavailableStatus(result.status)) {
+        const cachedUser = await readStoredAuthUser(storage, token)
+        if (cachedUser !== undefined) {
+          setState(
+            Object.freeze({ status: 'signed-in', token, user: cachedUser }),
+          )
+          clientLogger.warn('Auth session restored from cache', {
+            userId: cachedUser.id,
+            status: result.status,
+          })
+          return
+        }
       }
 
       setState(GUEST_STATE)
@@ -146,6 +171,12 @@ export function useAuth(): AuthController {
       }
 
       storeToken(storage, result.value.token)
+      await storeAuthUser(
+        storage,
+        result.value.token,
+        result.value.user,
+        result.value.expiresAt,
+      )
       setState(
         Object.freeze({
           status: 'signed-in',
@@ -173,6 +204,7 @@ export function useAuth(): AuthController {
     }
 
     clearStoredToken(storage)
+    clearStoredAuthUser(storage)
     setState(GUEST_STATE)
     setBusy(false)
     clientLogger.info('Signed out')
