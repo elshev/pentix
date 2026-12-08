@@ -12,6 +12,7 @@ import { adaptAuthoredPlan } from '../demo-engine-toolkit.js'
 
 export const id = 'deepseek-v4-flash-1107-max'
 export const name = 'DeepSeek v4 Flash 1107 Max'
+export const provider = 'DeepSeek'
 export const description =
   'DeepSeek v4 Flash 1107 in Max mode (13 min of thinking): searches every orientation, target column, and side-step option, replays each candidate through an engine model, and scores lock points, drop points, cleared rows, holes, transitions, wells, bumpiness, and height.'
 

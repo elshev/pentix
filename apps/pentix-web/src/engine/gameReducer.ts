@@ -5,12 +5,12 @@ import {
   createPentixGame,
   createPentixGameSession,
   DEFAULT_USER_SETTINGS,
-  demoEngineRegistry,
   gameSessionEngine,
   getDemoEngine,
   MAX_GAME_LEVEL as MAX_LEVEL,
   mergePentixGame,
   MIN_GAME_LEVEL as MIN_LEVEL,
+  normalizeDemoEngineIds,
   SESSION_ACTIONS,
   withSessionLevel,
   withSeededDemoMino,
@@ -48,22 +48,6 @@ export const MAIN_DEMO_ENGINE_ID: DemoEngineId = 'delphi5'
  */
 export const PLAYER_NAME = 'Player01'
 
-/**
- * The rail's capacity: four slots per row and three rows, as measured by the
- * demo-board layout. Engines registered beyond it stay resolvable through the
- * registry but do not get a board until the rail is re-measured.
- */
-export const MAX_DEMO_BOARDS = 12
-
-/** The engine ids a fresh board set assigns to the rail, in registration order. */
-function demoBoardEngineIds(): readonly DemoEngineId[] {
-  return demoEngineRegistry
-    .list()
-    .slice(0, MAX_DEMO_BOARDS)
-    .map((engine) => engine.id)
-}
-
-
 /** The level bounds of a session, re-exported so the views keep one import. */
 export { MAX_LEVEL, MIN_LEVEL }
 
@@ -87,12 +71,14 @@ export interface GameSettings {
   readonly rotateDirection: RotateDirection
   readonly showNextPiece: boolean
   readonly startingLevel: number
+  readonly demoEngineIds: readonly DemoEngineId[]
 }
 
 export const DEFAULT_SETTINGS: GameSettings = Object.freeze({
   rotateDirection: DEFAULT_USER_SETTINGS.game.rotateDirection,
   showNextPiece: DEFAULT_USER_SETTINGS.game.showNextPiece,
   startingLevel: DEFAULT_USER_SETTINGS.game.startingLevel,
+  demoEngineIds: DEFAULT_USER_SETTINGS.game.demoEngines,
 })
 
 /**
@@ -170,6 +156,7 @@ export type GameAction =
   | { type: 'toggleRotateDirection' }
   | { type: 'toggleNextPiece' }
   | { type: 'applySettings'; settings: GameSettings }
+  | { type: 'setDemoEngines'; engineIds: readonly DemoEngineId[] }
   | { type: 'setStartingLevel'; level: number }
   | { type: 'increaseLevel' }
   | { type: 'decreaseLevel' }
@@ -318,11 +305,37 @@ export { withSeededDemoMino } from '#pentix/core'
  * gets the demo's seeded mino only when it is a demo session. Every demo board
  * always does, and it keeps its own seed column and its own log.
  */
+function createDemoBoards(
+  game: PentixGame,
+  deps: GameDependencies,
+  startingLevel: number,
+  engineIds: readonly DemoEngineId[],
+): readonly DemoBoardState[] {
+  return Object.freeze(
+    engineIds.map((engineId, index) => {
+      const seedColumn = seedColumnFor(game)
+      const boardSession = withSeededDemoMino(
+        createSessionForGame(game, deps, startingLevel),
+        seedColumn,
+      )
+
+      return {
+        id: demoBoardId(index),
+        engineId,
+        session: boardSession,
+        seedColumn,
+        log: emptyPlayerLog(boardSession.statistics.level),
+      }
+    }),
+  )
+}
+
 function createBoardSet(
   deps: GameDependencies,
   startingLevel: number,
   mainEngineId: DemoEngineId,
   seedMainSession: boolean,
+  engineIds: readonly DemoEngineId[],
   replayGame?: PentixGame,
 ): BoardSet {
   const game =
@@ -332,27 +345,57 @@ function createBoardSet(
       selectPieceId: deps.selectPieceId,
     })
   const session = createSessionForGame(game, deps, startingLevel)
-  const demoBoards = demoBoardEngineIds().map((engineId, index) => {
-    const seedColumn = seedColumnFor(game)
-    const boardSession = withSeededDemoMino(
-      createSessionForGame(game, deps, startingLevel),
-      seedColumn,
-    )
-
-    return {
-      id: demoBoardId(index),
-      engineId,
-      session: boardSession,
-      seedColumn,
-      log: emptyPlayerLog(boardSession.statistics.level),
-    }
-  })
 
   return {
     game,
     mainEngineId,
     session: seedMainSession ? withSeededDemoMino(session) : session,
-    demoBoards: Object.freeze(demoBoards),
+    demoBoards: createDemoBoards(game, deps, startingLevel, engineIds),
+  }
+}
+
+/** True when two selections name the same engines in the same order. */
+function sameDemoEngineIds(
+  left: readonly DemoEngineId[],
+  right: readonly DemoEngineId[],
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((id, index) => id === right[index])
+  )
+}
+
+/**
+ * Applies a settings document and refreshes the rail only when the selection
+ * changed. The main session, its log, the phase, and the replay stay as they are.
+ */
+function applyGameSettings(
+  state: GameState,
+  deps: GameDependencies,
+  settings: GameSettings,
+): GameState {
+  const demoEngineIds = normalizeDemoEngineIds({
+    game: { demoEngines: settings.demoEngineIds },
+  })
+  const nextSettings = sameDemoEngineIds(
+    settings.demoEngineIds,
+    demoEngineIds,
+  )
+    ? settings
+    : { ...settings, demoEngineIds }
+  if (sameDemoEngineIds(state.settings.demoEngineIds, demoEngineIds)) {
+    return { ...state, settings: nextSettings }
+  }
+
+  return {
+    ...state,
+    settings: nextSettings,
+    demoBoards: createDemoBoards(
+      state.game,
+      deps,
+      state.session.statistics.level,
+      demoEngineIds,
+    ),
   }
 }
 
@@ -412,6 +455,7 @@ function startSession(
     level,
     state.mainEngineId,
     phase === 'demo',
+    state.settings.demoEngineIds,
     target?.game,
   )
   return {
@@ -637,6 +681,7 @@ export function createInitialState(
     settings.startingLevel,
     MAIN_DEMO_ENGINE_ID,
     isDemoPhase(phase),
+    settings.demoEngineIds,
   )
   return {
     phase,
@@ -852,7 +897,13 @@ export function createGameReducer(deps: GameDependencies) {
       }
 
       case 'applySettings':
-        return { ...state, settings: action.settings }
+        return applyGameSettings(state, deps, action.settings)
+
+      case 'setDemoEngines':
+        return applyGameSettings(state, deps, {
+          ...state.settings,
+          demoEngineIds: action.engineIds,
+        })
 
       case 'toggleRotateDirection':
         return {

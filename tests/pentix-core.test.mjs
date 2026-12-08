@@ -44,12 +44,23 @@ import {
   planDemoLastTickMove,
   DEFAULT_DEMO_ENGINE_ID,
   DEMO_ACTION_CODES,
+  MAX_SELECTED_DEMO_ENGINE_COUNT,
   SESSION_ACTIONS,
   DemoEngineRegistry,
   actionsToward,
   adaptAuthoredPlan,
   builtInDemoEngines,
   chatGpt6LunaExtraHighDemoEngine,
+  defaultDemoEngineIds,
+  demoEngineAvailableIds,
+  gemini4ArgonHighDemoEngine,
+  glm53MaxDemoEngine,
+  isSelectableDemoEngineId,
+  kimiK31ProMaxDemoEngine,
+  mimoV26ProMaxDemoEngine,
+  minimaxM4XhighDemoEngine,
+  normalizeDemoEngineIds,
+  qwen4MaxXhighDemoEngine,
   compareUtcDates,
   formatUtcDateInZone,
   isUtcDate,
@@ -126,8 +137,13 @@ const expectedDemoEngineIds = [
   'deepseek-v4-pro-max',
   'glm-5-3-flash-extra',
   'minimax-m3-1-flash-extra',
-  'qwen-4-max',
   'chat-gpt-6-luna-extra-high',
+  'gemini-4-argon-high',
+  'glm-5-3-max',
+  'kimi-k3-1-pro-max',
+  'mimo-v2-6-pro-max',
+  'minimax-m4-xhigh',
+  'qwen-4-max-xhigh',
 ]
 
 function offsetsToPairs(offsets) {
@@ -1812,6 +1828,10 @@ test('the demo engine registry resolves the built-in engines', () => {
     chatGpt6LunaExtraHighDemoEngine.name,
     'Chat GPT 6 Luna Extra High',
   )
+  assert.equal(delphi5DemoEngine.provider, 'Classic')
+  assert.equal(randomDemoEngine.provider, 'Classic')
+  assert.equal(gemini4ArgonHighDemoEngine.provider, 'Google')
+  assert.equal(qwen4MaxXhighDemoEngine.provider, 'Alibaba')
 })
 
 test('the demo engine registry summarizes engines for the UI', () => {
@@ -1824,8 +1844,125 @@ test('the demo engine registry summarizes engines for the UI', () => {
   for (const summary of summaries) {
     assert.ok(summary.name.length > 0)
     assert.ok(summary.description.trim().length > 0)
+    assert.ok(summary.provider.trim().length > 0)
     assert.equal('plan' in summary, false)
   }
+})
+
+test('the built-in catalog holds the fifteen expected engines', () => {
+  assert.equal(expectedDemoEngineIds.length, 15)
+  assert.equal(builtInDemoEngines.length, 15)
+  assert.equal(expectedDemoEngineIds.includes('qwen-4-max'), false)
+  assert.equal(expectedDemoEngineIds.includes('qwen-4-max-xhigh'), true)
+  assert.equal(demoEngineAvailableIds().includes('delphi5'), false)
+  assert.equal(demoEngineAvailableIds().includes('random'), false)
+  assert.equal(isSelectableDemoEngineId('gemini-4-argon-high'), true)
+  assert.equal(isSelectableDemoEngineId('delphi5'), false)
+})
+
+test('the new engines expose their id, name, provider, and a legal plan', () => {
+  const input = demoInput({
+    width: 12,
+    height: 22,
+    filled: [],
+    key: '4T',
+    row: 1,
+    column: 5,
+  })
+  const expected = new Map([
+    [
+      'gemini-4-argon-high',
+      ['gemini-4-argon-high', 'Gemini 4 Argon High', 'Google'],
+    ],
+    ['glm-5-3-max', ['glm-5-3-max', 'GLM-5.3 Max', 'Zhipu AI']],
+    [
+      'kimi-k3-1-pro-max',
+      ['kimi-k3-1-pro-max', 'Kimi K3.1 Pro Max', 'Moonshot AI'],
+    ],
+    [
+      'mimo-v2-6-pro-max',
+      ['mimo-v2-6-pro-max', 'MiMo-V2.6-Pro Max', 'Xiaomi'],
+    ],
+    [
+      'minimax-m4-xhigh',
+      ['minimax-m4-xhigh', 'MiniMax M4 XHigh', 'MiniMax'],
+    ],
+    [
+      'qwen-4-max-xhigh',
+      ['qwen-4-max-xhigh', 'Qwen 4 Max XHigh', 'Alibaba'],
+    ],
+  ])
+
+  for (const engine of [
+    gemini4ArgonHighDemoEngine,
+    glm53MaxDemoEngine,
+    kimiK31ProMaxDemoEngine,
+    mimoV26ProMaxDemoEngine,
+    minimaxM4XhighDemoEngine,
+    qwen4MaxXhighDemoEngine,
+  ]) {
+    assert.deepEqual(
+      [engine.id, engine.name, engine.provider],
+      expected.get(engine.id),
+    )
+    const log = planWith(engine, input)
+    assert.equal(actionAlphabetOnly(log), true, engine.id)
+  }
+})
+
+test('the default selection fills one engine per provider first', () => {
+  const ids = defaultDemoEngineIds()
+  const engines = ids.map((id) => getDemoEngine(id))
+
+  assert.equal(ids.length, MAX_SELECTED_DEMO_ENGINE_COUNT)
+  assert.equal(ids.includes('delphi5'), false)
+  assert.equal(ids.includes('random'), false)
+  assert.equal(new Set(engines.slice(0, 9).map((engine) => engine.provider)).size, 9)
+  assert.deepEqual(ids.slice(9), [
+    'claude-sonnet-5-5-extra',
+    'deepseek-v4-pro-max',
+    'glm-5-3-max',
+  ])
+})
+
+test('the stored selection is normalized before use', () => {
+  assert.deepEqual(
+    normalizeDemoEngineIds({
+      game: { demoEngines: ['missing-engine', 'gemini-4-argon-high'] },
+    }),
+    ['gemini-4-argon-high'],
+  )
+  assert.deepEqual(
+    normalizeDemoEngineIds({
+      game: {
+        demoEngines: [
+          'kimi-k3-1-pro-max',
+          'gemini-4-argon-high',
+          'kimi-k3-1-pro-max',
+        ],
+      },
+    }),
+    ['kimi-k3-1-pro-max', 'gemini-4-argon-high'],
+  )
+  assert.deepEqual(
+    normalizeDemoEngineIds({ game: { demoEngines: [] } }),
+    [],
+  )
+  assert.deepEqual(
+    normalizeDemoEngineIds({ game: {} }),
+    defaultDemoEngineIds(),
+  )
+  assert.deepEqual(
+    normalizeDemoEngineIds({
+      game: { demoEngines: ['delphi5', 'random', 'glm-5-3-max'] },
+    }),
+    ['glm-5-3-max'],
+  )
+  const thirteen = [
+    ...demoEngineAvailableIds(),
+    ...demoEngineAvailableIds(),
+  ]
+  assert.equal(normalizeDemoEngineIds({ game: { demoEngines: thirteen } }).length, 12)
 })
 
 test('the demo engine registry rejects an unknown engine id', () => {
@@ -1852,6 +1989,7 @@ test('the demo engine registry rejects an engine without the required shape', ()
     id: 'valid-engine',
     name: 'Valid engine',
     description: 'A valid engine.',
+    provider: 'Test provider',
     plan: () => '',
   }
   registry.register(validEngine)
@@ -1860,6 +1998,7 @@ test('the demo engine registry rejects an engine without the required shape', ()
     { engine: { ...validEngine, id: 'Not-Kebab' }, error: /lowercase kebab-case/ },
     { engine: { ...validEngine, name: '   ' }, error: /non-empty name/ },
     { engine: { ...validEngine, description: '' }, error: /non-empty description/ },
+    { engine: { ...validEngine, provider: '   ' }, error: /non-empty provider/ },
     { engine: { ...validEngine, plan: undefined }, error: /plan function/ },
   ]
 
@@ -1869,7 +2008,7 @@ test('the demo engine registry rejects an engine without the required shape', ()
   assert.equal(registry.get('valid-engine'), validEngine)
 })
 
-test('every built-in engine module follows the four-export convention', () => {
+test('every built-in engine module follows the five-export convention', () => {
   assert.deepEqual(
     builtInDemoEngines.map((engine) => engine.id),
     expectedDemoEngineIds,
@@ -1880,6 +2019,7 @@ test('every built-in engine module follows the four-export convention', () => {
     assert.ok(engine.id.length > 0)
     assert.ok(engine.name.length > 0)
     assert.ok(engine.description.trim().length > 0)
+    assert.ok(engine.provider.trim().length > 0)
     assert.equal(typeof engine.plan, 'function')
   }
 })
@@ -1971,6 +2111,7 @@ test('a newly registered engine plans from the minimal input', () => {
     id: 'left-wall',
     name: 'Left wall',
     description: 'Drops every piece in the leftmost column.',
+    provider: 'Test provider',
     plan: (board, piece, position) => actionsToward(0, position, 0),
   }
   registry.register(engine)
@@ -2442,7 +2583,13 @@ test('a straight-drop destination carries no last-tick move', () => {
 
 /** A demo engine whose plan is the given log. */
 function demoPlaybackEngine(id, plan) {
-  return { id, name: `Engine ${id}`, description: 'stub', plan }
+  return {
+    id,
+    name: `Engine ${id}`,
+    description: 'stub',
+    provider: 'Test provider',
+    plan,
+  }
 }
 
 function demoPlaybackSession(seedColumn = 0) {
@@ -3149,13 +3296,14 @@ test('an empty, absent, or over-long correlation id fails the rule', () => {
 
 
 
-test('the default user settings hold the four player choices', () => {
+test('the default user settings hold the five player choices', () => {
   assert.deepEqual(DEFAULT_USER_SETTINGS, {
     highScores: { showAi: false },
     game: {
       rotateDirection: 'counterclockwise',
       startingLevel: 9,
       showNextPiece: false,
+      demoEngines: defaultDemoEngineIds(),
     },
   })
 })
@@ -3177,6 +3325,14 @@ test('the built package exports the settings snapshot type', () => {
   )
 
   assert.match(declaration, /UserSettingsSnapshot/)
+  assert.match(declaration, /defaultDemoEngineIds/)
+  assert.match(declaration, /normalizeDemoEngineIds/)
+
+  const engineDeclaration = readFileSync(
+    new URL('../packages/pentix-core/dist/demo-engine.d.ts', import.meta.url),
+    'utf8',
+  )
+  assert.match(engineDeclaration, /readonly provider: string/)
 })
 
 test('a stored setting overrides one default and keeps the others', () => {
@@ -3188,6 +3344,7 @@ test('a stored setting overrides one default and keeps the others', () => {
         rotateDirection: 'counterclockwise',
         startingLevel: 3,
         showNextPiece: false,
+        demoEngines: defaultDemoEngineIds(),
       },
     },
   )

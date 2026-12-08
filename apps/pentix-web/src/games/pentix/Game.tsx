@@ -1,5 +1,5 @@
 ﻿/** Pentix game screen wiring the board, HUD, controls, settings, and game loop. */
-import { DEFAULT_USER_SETTINGS, extraLevelForBlockCount, utcDateFromMillis, utcMillisNow } from '#pentix/core'
+import { DEFAULT_USER_SETTINGS, extraLevelForBlockCount, utcDateFromMillis, utcMillisNow, type DemoEngineId } from '#pentix/core'
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
 import type { HighScoreRow } from '../../api/highScores.ts'
@@ -32,6 +32,7 @@ import { Settings } from './Settings.tsx'
 import { GameHighScoreDialog } from './GameHighScoreDialog.tsx'
 import { GameOverOverlay } from './GameOverOverlay.tsx'
 import { ReplayOverlay } from './ReplayOverlay.tsx'
+import { SelectDemoEnginesDialog } from './SelectDemoEnginesDialog.tsx'
 import {
   scoreActionsDisabled,
   showsCurrentPlayerRow,
@@ -267,6 +268,9 @@ export function Game({
   const [gameScoresTrigger, setGameScoresTrigger] =
     useState<HTMLButtonElement | null>(null)
   const gameScores = useGameHighScores()
+  const [enginesOpen, setEnginesOpen] = useState(false)
+  const [enginesTrigger, setEnginesTrigger] =
+    useState<HTMLButtonElement | null>(null)
 
   // The running player joins the table as one row, and the current score places
   // it. A finished game drops the row, because the import then stores the
@@ -330,6 +334,16 @@ export function Game({
       panelScoresStale.current = false
       scores.read(showAiScores)
     }
+  }
+
+  function openEngines(trigger: HTMLButtonElement): void {
+    setEnginesTrigger(trigger)
+    setEnginesOpen(true)
+  }
+
+  function applyEngines(engineIds: readonly DemoEngineId[]): void {
+    dispatch({ type: 'setDemoEngines', engineIds })
+    setEnginesOpen(false)
   }
 
   // A replay start reads the stored game, counts down, and then opens the whole
@@ -502,6 +516,7 @@ export function Game({
         <RightPanel
           panel={rightPanel}
           onSelectPanel={selectPanel}
+          onOpenEngines={openEngines}
           demoBoards={demoBoards}
           dispatch={dispatch}
           canSwap={canSwapBoards}
@@ -529,6 +544,14 @@ export function Game({
           onClose={closeGameScores}
         />
       )}
+      {enginesOpen ? (
+        <SelectDemoEnginesDialog
+          selectedIds={settings.demoEngineIds}
+          returnFocusTo={enginesTrigger}
+          onApply={applyEngines}
+          onClose={() => setEnginesOpen(false)}
+        />
+      ) : null}
     </section>
   )
 }

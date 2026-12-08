@@ -13,6 +13,7 @@ import { adaptAuthoredPlan } from '../demo-engine-toolkit.js'
 
 export const id = 'glm-5-3-flash-extra'
 export const name = 'GLM 5.3 Flash Extra'
+export const provider = 'Zhipu AI'
 export const description =
   'GLM 5.3 Flash in Extra mode (15 min of thinking): an exhaustive orientation, column, rotation-slot, and ending search with exact replay, ranked by points minus holes, bumpiness, stack, landing, and top-row penalties. It adds a side-step after H only for a pocket under an overhang.'
 

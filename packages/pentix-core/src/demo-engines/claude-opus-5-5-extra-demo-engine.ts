@@ -10,6 +10,7 @@ import { adaptAuthoredPlan } from '../demo-engine-toolkit.js'
 
 export const id = 'claude-opus-5-5-extra'
 export const name = 'Claude Opus 5.5 Extra'
+export const provider = 'Anthropic'
 export const description =
   'Claude Opus 5.5 in Extra mode (40 min of thinking): a breadth-first search over every reachable placement, scored by a board heuristic plus earned points, then re-ranked by a 29-block one-piece lookahead.'
 

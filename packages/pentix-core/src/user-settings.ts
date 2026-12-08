@@ -1,4 +1,6 @@
 /** Per-user settings document and its one default value. */
+import type { DemoEngineId } from './demo-engine.js'
+import { defaultDemoEngineIds } from './demo-engines/index.js'
 import { DEFAULT_DEMO_STARTING_LEVEL } from './demo-play.js'
 import type { RotateDirection } from './session-engine.js'
 
@@ -14,6 +16,8 @@ export interface UserGameSettings {
   /** An integer from the shared minimum to the shared maximum game level. */
   readonly startingLevel?: number
   readonly showNextPiece?: boolean
+  /** The ordered rail engine ids. An absent field means the default rail. */
+  readonly demoEngines?: readonly DemoEngineId[]
 }
 
 /**
@@ -38,6 +42,7 @@ export interface DefaultUserSettings {
     readonly rotateDirection: RotateDirection
     readonly startingLevel: number
     readonly showNextPiece: boolean
+    readonly demoEngines: readonly DemoEngineId[]
   }>
 }
 
@@ -51,6 +56,7 @@ export const DEFAULT_USER_SETTINGS: DefaultUserSettings = Object.freeze({
     rotateDirection: 'counterclockwise',
     startingLevel: DEFAULT_DEMO_STARTING_LEVEL,
     showNextPiece: false,
+    demoEngines: defaultDemoEngineIds(),
   }),
 })
 
@@ -76,6 +82,8 @@ export function mergeUserSettings(
       showNextPiece:
         settings.game?.showNextPiece ??
         DEFAULT_USER_SETTINGS.game.showNextPiece,
+      demoEngines:
+        settings.game?.demoEngines ?? DEFAULT_USER_SETTINGS.game.demoEngines,
     }),
   })
 }

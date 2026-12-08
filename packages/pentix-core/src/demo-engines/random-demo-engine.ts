@@ -19,6 +19,7 @@ import type {
 
 export const id = 'random'
 export const name = 'Random'
+export const provider = 'Classic'
 export const description =
   'Picks a uniformly random reachable orientation and landing column for every piece.'
 

@@ -9,6 +9,8 @@ import {
   USER_TYPES,
   createPentixGame,
   decodePieceIds,
+  defaultDemoEngineIds,
+  MAX_SELECTED_DEMO_ENGINE_COUNT,
   demoEngineRegistry,
   delphi5DemoEngine,
   encodeBoardCells,
@@ -16,6 +18,7 @@ import {
   encodeTimestamp,
   extraLevelForBlockCount,
   formatUtcDateInZone,
+  getDemoEngine,
   getPieceDefinition,
   getPieceDefinitionById,
   GAME_HIGH_SCORE_ROW_COUNT,
@@ -26,7 +29,6 @@ import {
   DEFAULT_SETTINGS,
   GAME_OVER_COOLDOWN_MS,
   MAIN_BOARD_ID,
-  MAX_DEMO_BOARDS,
   MAX_LEVEL,
   MIN_LEVEL,
   REPLAY_COUNTDOWN_FROM,
@@ -77,6 +79,10 @@ import {
 } from '../apps/pentix-web/src/api/replayTarget.ts'
 import { replayStartState } from '../apps/pentix-web/src/games/pentix/replayStartState.ts'
 import { DEFAULT_RIGHT_PANEL } from '../apps/pentix-web/src/games/pentix/rightPanel.ts'
+import {
+  availableEngineGroups,
+  toggleEngineSelection,
+} from '../apps/pentix-web/src/games/pentix/engineChoice.ts'
 import {
   restartActionLabel,
   restartActionTitle,
@@ -207,8 +213,7 @@ function collectingFetch(answer) {
   }
 }
 
-const registeredEngineIds = demoEngineRegistry.list().map((engine) => engine.id)
-const railEngineIds = registeredEngineIds.slice(0, MAX_DEMO_BOARDS)
+const railEngineIds = defaultDemoEngineIds()
 
 /** The rail board that currently plays `engineId`. */
 function demoBoardByEngine(state, engineId) {
@@ -1166,7 +1171,7 @@ test('the demo restart starts a fresh board set with the main engine kept', () =
   const restarted = reducer(finished, { type: 'demoRestart' })
 
   assert.equal(restarted.phase, 'demo')
-  assert.equal(restarted.mainEngineId, 'delphi5')
+  assert.equal(restarted.mainEngineId, railEngineIds[0])
   assert.notEqual(restarted.game.id, finished.game.id)
   // Every board is alive again, including the slot that had been dead.
   restarted.demoBoards.forEach((board, index) => {
@@ -1502,18 +1507,12 @@ function filledCellCount(board) {
   return board.rows.flat().filter((cell) => cell.isOccupied).length
 }
 
-test('a fresh state starts one demo board per registered engine', () => {
+test('a fresh state starts one demo board per selected engine', () => {
   const state = gameState('demo', [0, 1])
-  const registered = demoEngineRegistry.list()
-  const expectedEngines = registered
-    .slice(0, MAX_DEMO_BOARDS)
-    .map((engine) => engine.id)
+  const expectedEngines = railEngineIds
 
-  assert.equal(expectedEngines.length, 10)
-  assert.equal(
-    state.demoBoards.length,
-    Math.min(registered.length, MAX_DEMO_BOARDS),
-  )
+  assert.equal(expectedEngines.length, MAX_SELECTED_DEMO_ENGINE_COUNT)
+  assert.equal(state.demoBoards.length, MAX_SELECTED_DEMO_ENGINE_COUNT)
   assert.deepEqual(
     state.demoBoards.map((board) => board.engineId),
     expectedEngines,
@@ -1534,23 +1533,139 @@ test('a fresh state starts one demo board per registered engine', () => {
   assert.equal(sessionIds.size, state.demoBoards.length + 1)
 })
 
+test('a settings selection replaces the rail and keeps the main board', () => {
+  const deps = createDeps([0, 1])
+  const reducer = createGameReducer(deps)
+  const state = createInitialState(deps, 'playing')
+  const selected = ['gemini-4-argon-high', 'kimi-k3-1-pro-max']
+
+  const next = reducer(state, { type: 'setDemoEngines', engineIds: selected })
+
+  assert.deepEqual(
+    next.demoBoards.map((board) => board.engineId),
+    selected,
+  )
+  assert.deepEqual(
+    next.demoBoards.map((board) => board.id),
+    ['demo-slot-1', 'demo-slot-2'],
+  )
+  assert.equal(next.session, state.session)
+  assert.equal(next.playerLog, state.playerLog)
+  assert.equal(next.game, state.game)
+  assert.equal(next.replay, state.replay)
+  assert.equal(next.phase, state.phase)
+  assert.equal(next.boardSetOrigin, state.boardSetOrigin)
+  assert.deepEqual(next.settings.demoEngineIds, selected)
+  for (const board of next.demoBoards) {
+    assert.equal(board.session.status, 'active')
+    assert.equal(board.session.statistics.level, state.session.statistics.level)
+    assert.deepEqual(board.log.pieces, [])
+  }
+})
+
+test('an empty rail selection leaves no demo board', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const state = createInitialState(deps, 'playing')
+
+  const next = reducer(state, { type: 'setDemoEngines', engineIds: [] })
+
+  assert.deepEqual(next.demoBoards, [])
+  assert.equal(next.session, state.session)
+  assert.deepEqual(next.settings.demoEngineIds, [])
+})
+
+test('a removed rail engine leaves no finished board to import', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const state = createInitialState(deps, 'playing')
+  const removedEngineId = state.demoBoards[0].engineId
+  const finished = {
+    ...state,
+    demoBoards: state.demoBoards.map((board, index) =>
+      index === 0
+        ? { ...board, session: { ...board.session, status: 'game-over' } }
+        : board,
+    ),
+  }
+
+  const next = reducer(finished, {
+    type: 'setDemoEngines',
+    engineIds: ['kimi-k3-1-pro-max'],
+  })
+
+  assert.equal(
+    next.demoBoards.some((board) => board.engineId === removedEngineId),
+    false,
+  )
+  assert.deepEqual(
+    next.demoBoards.map((board) => board.engineId),
+    ['kimi-k3-1-pro-max'],
+  )
+})
+
+test('a replay keeps the selected rail engines and the delphi5 main board', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const state = createInitialState(deps, 'demo')
+  const selected = ['mimo-v2-6-pro-max', 'qwen-4-max-xhigh']
+  const chosen = reducer(state, { type: 'setDemoEngines', engineIds: selected })
+  const storedGame = createPentixGame({
+    id: 'stored-game',
+    selectPieceId: () => 3,
+  })
+
+  const replayed = reducer(chosen, {
+    type: 'replay',
+    game: storedGame,
+    level: 4,
+  })
+
+  assert.equal(replayed.mainEngineId, 'delphi5')
+  assert.equal(replayed.phase, 'playing')
+  assert.equal(replayed.replay.gameId, 'stored-game')
+  assert.equal(replayed.boardSetOrigin, 'player')
+  assert.deepEqual(
+    replayed.demoBoards.map((board) => board.engineId),
+    selected,
+  )
+  assert.deepEqual(
+    replayed.demoBoards.map((board) => board.session.statistics.level),
+    [4, 4],
+  )
+
+  const retuned = reducer(replayed, {
+    type: 'setDemoEngines',
+    engineIds: ['minimax-m4-xhigh'],
+  })
+  assert.equal(retuned.session, replayed.session)
+  assert.equal(retuned.playerLog, replayed.playerLog)
+  assert.equal(retuned.replay, replayed.replay)
+  assert.equal(retuned.boardSetOrigin, replayed.boardSetOrigin)
+  assert.equal(retuned.phase, replayed.phase)
+  assert.deepEqual(
+    retuned.demoBoards.map((board) => board.engineId),
+    ['minimax-m4-xhigh'],
+  )
+})
+
 test('every board draws from the one shared piece list', () => {
   const deps = createDeps([0, 1])
   const reducer = createGameReducer(deps)
   const playing = createInitialState(deps, 'playing')
-  const delphi = demoBoardByEngine(playing, 'delphi5')
-  const random = demoBoardByEngine(playing, 'random')
+  const first = demoBoardByEngine(playing, railEngineIds[0])
+  const second = demoBoardByEngine(playing, railEngineIds[1])
 
   // Boards on the same index hold the same active and next pieces.
-  assert.equal(playing.session.nextPieceIndex, delphi.session.nextPieceIndex)
-  assert.equal(playing.session.activePiece.key, delphi.session.activePiece.key)
-  assert.equal(playing.session.nextPieceKey, delphi.session.nextPieceKey)
-  assert.equal(delphi.session.activePiece.key, random.session.activePiece.key)
+  assert.equal(playing.session.nextPieceIndex, first.session.nextPieceIndex)
+  assert.equal(playing.session.activePiece.key, first.session.activePiece.key)
+  assert.equal(playing.session.nextPieceKey, first.session.nextPieceKey)
+  assert.equal(first.session.activePiece.key, second.session.activePiece.key)
 
   // A demo-board lock extends the one list; the main session keeps matching it.
   // A hard drop followed by its tick settles the piece.
-  const stepped = replayDemoBoardStep(reducer, playing, delphi.id, 'H')
-  const advanced = stepped.demoBoards.find((board) => board.id === delphi.id)
+  const stepped = replayDemoBoardStep(reducer, playing, first.id, 'H')
+  const advanced = stepped.demoBoards.find((board) => board.id === first.id)
 
   assert.equal(stepped.game.id, playing.game.id)
   assert.ok(stepped.game.pieceIds.length > playing.game.pieceIds.length)
@@ -1687,14 +1802,14 @@ test('a demo start after a player game still runs the swapped engine', () => {
   const swapped = reducer(demo, { type: 'swapBoard', boardId: 'demo-slot-1' })
 
   const playing = reducer(swapped, { type: 'start' })
-  assert.equal(playing.mainEngineId, 'delphi5')
+  assert.equal(playing.mainEngineId, railEngineIds[0])
 
   // The game-over screen hands back to the demo with the same engine.
   const over = { ...playing, phase: 'game-over', gameOverReady: true }
   const demoAgain = reducer(over, { type: 'demo' })
 
   assert.equal(demoAgain.phase, 'demo')
-  assert.equal(demoAgain.mainEngineId, 'delphi5')
+  assert.equal(demoAgain.mainEngineId, railEngineIds[0])
   // The fresh demo session starts with its seeded mino as well.
   assert.equal(filledCellCount(demoAgain.session.board), 1)
 })
@@ -1723,7 +1838,7 @@ test('a finished main demo keeps the rail playing and waits for it', () => {
   const deps = createDeps([0, 1])
   const reducer = createGameReducer(deps)
   const demo = createInitialState(deps, 'demo')
-  const random = demoBoardByEngine(demo, 'random')
+  const random = demoBoardByEngine(demo, railEngineIds[1])
   const advanced = replayDemoBoardStep(reducer, demo, random.id, 'H')
   const over = {
     ...advanced,
@@ -1751,8 +1866,8 @@ test('a demo-board step advances only the addressed board', () => {
   const deps = createDeps([0, 1])
   const reducer = createGameReducer(deps)
   const demo = createInitialState(deps, 'demo')
-  const delphi = demoBoardByEngine(demo, 'delphi5')
-  const random = demoBoardByEngine(demo, 'random')
+  const delphi = demoBoardByEngine(demo, railEngineIds[0])
+  const random = demoBoardByEngine(demo, railEngineIds[1])
 
   const stepped = replayDemoBoardStep(reducer, demo, random.id, 'H')
   const steppedRandom = stepped.demoBoards.find(
@@ -1773,7 +1888,7 @@ test('a stale demo-board step is ignored', () => {
   const deps = createDeps([0, 1])
   const reducer = createGameReducer(deps)
   const demo = createInitialState(deps, 'demo')
-  const delphi = demoBoardByEngine(demo, 'delphi5')
+  const delphi = demoBoardByEngine(demo, railEngineIds[0])
 
   for (const overrides of [
     { sessionId: 'session-missing' },
@@ -1821,7 +1936,7 @@ test('demo-board steps run through the engine at the board\'s own level', () => 
   const deps = createDeps([0, 1])
   const reducer = createGameReducer(deps)
   const playing = createInitialState(deps, 'playing', settings({ startingLevel: 4 }))
-  const board = demoBoardByEngine(playing, 'random')
+  const board = demoBoardByEngine(playing, railEngineIds[1])
   const { row, column } = board.session.activePiece.origin
 
   const stepped = replayDemoBoardStep(reducer, playing, board.id, 'L')
@@ -2024,29 +2139,29 @@ test('double-clicking a demo board exchanges it with the main board', () => {
   const deps = createDeps([0, 1])
   const reducer = createGameReducer(deps)
   const demo = createInitialState(deps, 'demo')
-  const delphi = demoBoardByEngine(demo, 'delphi5')
-  const random = demoBoardByEngine(demo, 'random')
+  const first = demoBoardByEngine(demo, railEngineIds[0])
+  const second = demoBoardByEngine(demo, railEngineIds[1])
 
-  // The main board opens on delphi5, so the random slot is a real exchange.
-  const swapped = reducer(demo, { type: 'swapBoard', boardId: random.id })
+  // The main board opens on delphi5, so the second slot is a real exchange.
+  const swapped = reducer(demo, { type: 'swapBoard', boardId: second.id })
 
   // The clicked board's session and engine take over the main board.
   assert.equal(swapped.phase, 'demo')
-  assert.equal(swapped.session, random.session)
-  assert.equal(swapped.mainEngineId, 'random')
+  assert.equal(swapped.session, second.session)
+  assert.equal(swapped.mainEngineId, railEngineIds[1])
 
   // The main board's session and engine land in that rail slot, under its id.
-  const received = swapped.demoBoards.find((board) => board.id === random.id)
+  const received = swapped.demoBoards.find((board) => board.id === second.id)
   assert.equal(received.id, 'demo-slot-2')
   assert.equal(received.session, demo.session)
   assert.equal(received.engineId, 'delphi5')
 
   // The other slot, the shared game, and the board order are untouched.
-  const untouchedDelphi = swapped.demoBoards.find(
-    (board) => board.id === delphi.id,
+  const untouchedFirst = swapped.demoBoards.find(
+    (board) => board.id === first.id,
   )
-  assert.equal(untouchedDelphi, delphi)
-  assert.equal(untouchedDelphi.engineId, 'delphi5')
+  assert.equal(untouchedFirst, first)
+  assert.equal(untouchedFirst.engineId, railEngineIds[0])
   assert.equal(swapped.game, demo.game)
   assert.deepEqual(
     swapped.demoBoards.map((board) => board.id),
@@ -2054,12 +2169,12 @@ test('double-clicking a demo board exchanges it with the main board', () => {
   )
 
   // A second swap with the same slot restores the original assignment.
-  const back = reducer(swapped, { type: 'swapBoard', boardId: random.id })
-  const restored = back.demoBoards.find((board) => board.id === random.id)
+  const back = reducer(swapped, { type: 'swapBoard', boardId: second.id })
+  const restored = back.demoBoards.find((board) => board.id === second.id)
   assert.equal(back.session, demo.session)
   assert.equal(back.mainEngineId, 'delphi5')
-  assert.equal(restored.session, random.session)
-  assert.equal(restored.engineId, 'random')
+  assert.equal(restored.session, second.session)
+  assert.equal(restored.engineId, railEngineIds[1])
 })
 
 test('a swap is ignored while a player game owns the main board', () => {
@@ -2075,14 +2190,14 @@ test('a swap is ignored while a player game owns the main board', () => {
   }
 
   const demo = createInitialState(deps, 'demo')
-  assert.equal(reducer(demo, { type: 'swapBoard', boardId: 'demo-slot-11' }), demo)
+  assert.equal(reducer(demo, { type: 'swapBoard', boardId: 'demo-slot-13' }), demo)
 })
 
 test('a finished demo board can be swapped in and waits for the rail', () => {
   const deps = createDeps([0, 1])
   const reducer = createGameReducer(deps)
   const demo = createInitialState(deps, 'demo')
-  const random = demoBoardByEngine(demo, 'random')
+  const random = demoBoardByEngine(demo, railEngineIds[1])
   const finished = {
     ...demo,
     demoBoards: demo.demoBoards.map((board) =>
@@ -2097,7 +2212,7 @@ test('a finished demo board can be swapped in and waits for the rail', () => {
 
   assert.equal(swapped.phase, 'demo-over')
   assert.equal(swapped.session.status, 'game-over')
-  assert.equal(swapped.mainEngineId, 'random')
+  assert.equal(swapped.mainEngineId, railEngineIds[1])
   // The active main session keeps playing in the freed slot.
   assert.equal(received.session, demo.session)
   assert.equal(received.session.status, 'active')
@@ -2118,8 +2233,8 @@ test('a finished demo board can be swapped in and waits for the rail', () => {
   assert.equal(restarted.phase, 'demo')
   assert.equal(restarted.session.status, 'active')
   assert.notEqual(restarted.session.id, swapped.session.id)
-  assert.equal(restarted.mainEngineId, 'random')
-  // The new cycle reassigns the rail in registry order.
+  assert.equal(restarted.mainEngineId, railEngineIds[1])
+  // The new cycle reassigns the rail in selected order.
   assert.deepEqual(
     restarted.demoBoards.map((board) => board.engineId),
     railEngineIds,
@@ -2131,12 +2246,12 @@ test('a fresh board set keeps the swapped engine and re-applies the rail slots',
   const reducer = createGameReducer(deps)
   const demo = createInitialState(deps, 'demo')
   const swapped = reducer(demo, { type: 'swapBoard', boardId: 'demo-slot-1' })
-  assert.equal(swapped.mainEngineId, 'delphi5')
+  assert.equal(swapped.mainEngineId, railEngineIds[0])
 
   const started = reducer(swapped, { type: 'start' })
   assert.equal(started.phase, 'playing')
   // A player game must not throw the player's chosen demo engine away.
-  assert.equal(started.mainEngineId, 'delphi5')
+  assert.equal(started.mainEngineId, railEngineIds[0])
   assert.deepEqual(
     started.demoBoards.map((board) => board.engineId),
     railEngineIds,
@@ -2147,7 +2262,7 @@ test('a fresh board set keeps the swapped engine and re-applies the rail slots',
   )
 
   const restarted = reducer(swapped, { type: 'restart' })
-  assert.equal(restarted.mainEngineId, 'delphi5')
+  assert.equal(restarted.mainEngineId, railEngineIds[0])
   assert.deepEqual(
     restarted.demoBoards.map((board) => board.engineId),
     railEngineIds,
@@ -2158,8 +2273,8 @@ test('steps planned before a swap are ignored after it', () => {
   const deps = createDeps([0, 1])
   const reducer = createGameReducer(deps)
   const demo = createInitialState(deps, 'demo')
-  const delphi = demoBoardByEngine(demo, 'delphi5')
-  const random = demoBoardByEngine(demo, 'random')
+  const delphi = demoBoardByEngine(demo, railEngineIds[0])
+  const random = demoBoardByEngine(demo, railEngineIds[1])
   const mainStep = demoActionStep(demo, 'H')
   const slotStep = demoBoardActionStep(delphi, 'H')
 
@@ -2189,7 +2304,7 @@ test('a level change after a swap retunes the rail and keeps the engines', () =>
   const deps = createDeps([0, 1])
   const reducer = createGameReducer(deps)
   const demo = createInitialState(deps, 'demo', settings({ startingLevel: 2 }))
-  const random = demoBoardByEngine(demo, 'random')
+  const random = demoBoardByEngine(demo, railEngineIds[1])
   const swapped = reducer(demo, { type: 'swapBoard', boardId: random.id })
 
   const retuned = reducer(swapped, { type: 'setStartingLevel', level: 7 })
@@ -2199,7 +2314,7 @@ test('a level change after a swap retunes the rail and keeps the engines', () =>
   for (const board of retuned.demoBoards) {
     assert.equal(board.session.statistics.level, 7)
   }
-  assert.equal(retuned.mainEngineId, 'random')
+  assert.equal(retuned.mainEngineId, railEngineIds[1])
   const swappedEngines = [...railEngineIds]
   swappedEngines[1] = 'delphi5'
   assert.deepEqual(
@@ -2221,7 +2336,7 @@ test('a swapped-in main demo restarts after the whole board set ends', () => {
   const next = reducer(over, { type: 'tick' })
 
   assert.equal(next.phase, 'demo-over')
-  assert.equal(next.mainEngineId, 'delphi5')
+  assert.equal(next.mainEngineId, railEngineIds[0])
   assert.equal(next.session.id, swapped.session.id)
   // No player-facing cooldown is armed for the attract loop.
   assert.equal(next.gameOverReady, true)
@@ -2240,7 +2355,7 @@ test('a swapped-in main demo restarts after the whole board set ends', () => {
   assert.equal(restarted.phase, 'demo')
   assert.equal(restarted.session.status, 'active')
   assert.notEqual(restarted.session.id, swapped.session.id)
-  assert.equal(restarted.mainEngineId, 'delphi5')
+  assert.equal(restarted.mainEngineId, railEngineIds[0])
 })
 
 test('the main board names the player or the demo engine', () => {
@@ -2256,9 +2371,9 @@ test('the main board names the player or the demo engine', () => {
   assert.equal(mainBoardName(demo), 'Delphi 5')
   assert.equal(mainBoardName({ ...demo, phase: 'demo-over' }), 'Delphi 5')
 
-  const random = demoBoardByEngine(demo, 'random')
-  const swapped = reducer(demo, { type: 'swapBoard', boardId: random.id })
-  assert.equal(mainBoardName(swapped), 'Random')
+  const second = demoBoardByEngine(demo, railEngineIds[1])
+  const swapped = reducer(demo, { type: 'swapBoard', boardId: second.id })
+  assert.equal(mainBoardName(swapped), getDemoEngine(railEngineIds[1]).name)
 })
 
 const UTC_DATE = '2026-11-29T10:00:00.000Z'
@@ -4176,7 +4291,12 @@ test('a page without browser storage holds no token', () => {
 test('the settings cache keeps one snapshot per user', () => {
   const storage = createTokenStorage()
   const adaSnapshot = {
-    settings: { game: { rotateDirection: 'clockwise' } },
+    settings: {
+      game: {
+        rotateDirection: 'clockwise',
+        demoEngines: ['gemini-4-argon-high', 'kimi-k3-1-pro-max'],
+      },
+    },
     updated: '2026-12-08T10:00:00.000Z',
   }
   const bobSnapshot = {
@@ -4191,6 +4311,22 @@ test('the settings cache keeps one snapshot per user', () => {
   assert.deepEqual(readCachedUserSettings(storage, 'ada'), adaSnapshot)
   assert.deepEqual(readCachedUserSettings(storage, 'bob'), bobSnapshot)
   assert.equal(readCachedUserSettings(storage, 'guest'), undefined)
+})
+
+test('a cached rail selection survives a settings fallback', () => {
+  const storage = createTokenStorage()
+  writeCachedUserSettings(storage, 'ada', {
+    settings: {
+      game: { demoEngines: ['gemini-4-argon-high', 'kimi-k3-1-pro-max'] },
+    },
+    updated: null,
+  })
+
+  const cached = readCachedUserSettings(storage, 'ada')
+  assert.deepEqual(
+    gameSettingsFromUserSettings(cached.settings).demoEngineIds,
+    ['gemini-4-argon-high', 'kimi-k3-1-pro-max'],
+  )
 })
 
 test('a malformed or older settings cache entry is ignored', () => {
@@ -4220,6 +4356,32 @@ test('a malformed or older settings cache entry is ignored', () => {
     JSON.stringify({
       version: 1,
       settings: { highScores: { showAi: 'yes' } },
+      updated: null,
+    }),
+    JSON.stringify({
+      version: 1,
+      settings: { game: { demoEngines: 'gemini-4-argon-high' } },
+      updated: null,
+    }),
+    JSON.stringify({
+      version: 1,
+      settings: { game: { demoEngines: [''] } },
+      updated: null,
+    }),
+    JSON.stringify({
+      version: 1,
+      settings: {
+        game: { demoEngines: ['gemini-4-argon-high', 'gemini-4-argon-high'] },
+      },
+      updated: null,
+    }),
+    JSON.stringify({
+      version: 1,
+      settings: {
+        game: {
+          demoEngines: Array.from({ length: 13 }, () => 'gemini-4-argon-high'),
+        },
+      },
       updated: null,
     }),
     JSON.stringify({ version: 1, settings: { other: true }, updated: null }),
@@ -4695,6 +4857,7 @@ test('a stored settings document merges over the defaults', () => {
       rotateDirection: 'clockwise',
       showNextPiece: DEFAULT_SETTINGS.showNextPiece,
       startingLevel: 3,
+      demoEngineIds: DEFAULT_SETTINGS.demoEngineIds,
     },
   )
   assert.equal(
@@ -4715,6 +4878,7 @@ test('the full settings document carries every screen value', () => {
         rotateDirection: 'clockwise',
         startingLevel: 4,
         showNextPiece: true,
+        demoEngineIds: DEFAULT_SETTINGS.demoEngineIds,
       },
       true,
     ),
@@ -4724,6 +4888,7 @@ test('the full settings document carries every screen value', () => {
         rotateDirection: 'clockwise',
         startingLevel: 4,
         showNextPiece: true,
+        demoEngines: DEFAULT_SETTINGS.demoEngineIds,
       },
     },
   )
@@ -4735,6 +4900,7 @@ test('applying stored settings changes no running session', () => {
     rotateDirection: 'clockwise',
     startingLevel: 3,
     showNextPiece: true,
+    demoEngineIds: DEFAULT_SETTINGS.demoEngineIds,
   }
   const next = gameReducerFor()(state, { type: 'applySettings', settings })
 
@@ -4742,6 +4908,99 @@ test('applying stored settings changes no running session', () => {
   assert.equal(next.session, state.session)
   assert.equal(next.phase, state.phase)
   assert.equal(next.demoBoards, state.demoBoards)
+})
+
+test('a hydrated settings object keeps its identity for the save gate', () => {
+  const state = gameState('playing')
+  const settings = gameSettingsFromUserSettings({
+    game: { demoEngines: ['gemini-4-argon-high', 'kimi-k3-1-pro-max'] },
+  })
+  const next = gameReducerFor()(state, { type: 'applySettings', settings })
+
+  assert.equal(next.settings, settings)
+  assert.deepEqual(
+    settingsSaveDecision(next.settings, false, {
+      settings,
+      showAi: false,
+    }),
+    { wait: true, saveAfterHydration: false },
+  )
+})
+
+test('a stored rail selection overrides the default and drops unknown ids', () => {
+  const settings = gameSettingsFromUserSettings({
+    game: {
+      demoEngines: [
+        'gemini-4-argon-high',
+        'missing-engine',
+        'gemini-4-argon-high',
+        'delphi5',
+      ],
+    },
+  })
+
+  assert.deepEqual(settings.demoEngineIds, ['gemini-4-argon-high'])
+})
+
+test('the chooser keeps checked engines in selected order and stops at twelve', () => {
+  const groups = availableEngineGroups()
+  const displayOrder = groups.flatMap((group) =>
+    group.engines.map((engine) => engine.id),
+  )
+
+  assert.equal(groups.some((group) => group.provider === 'Google'), true)
+  assert.equal(displayOrder.includes('delphi5'), false)
+  assert.equal(displayOrder.includes('random'), false)
+
+  let selected = []
+  for (const engineId of displayOrder) {
+    selected = toggleEngineSelection(selected, engineId)
+  }
+  assert.equal(selected.length, MAX_SELECTED_DEMO_ENGINE_COUNT)
+  assert.deepEqual(selected, displayOrder.slice(0, MAX_SELECTED_DEMO_ENGINE_COUNT))
+
+  assert.deepEqual(
+    toggleEngineSelection(selected, displayOrder[4]),
+    displayOrder
+      .slice(0, MAX_SELECTED_DEMO_ENGINE_COUNT)
+      .filter((id) => id !== displayOrder[4]),
+  )
+
+  const storedOrder = ['qwen-4-max-xhigh', 'gemini-4-argon-high']
+  assert.deepEqual(
+    toggleEngineSelection(storedOrder, 'kimi-k3-1-pro-max'),
+    ['qwen-4-max-xhigh', 'gemini-4-argon-high', 'kimi-k3-1-pro-max'],
+  )
+})
+
+test('the engine chooser is wired to the rail and the settings document', () => {
+  const dialogSource = readFileSync(
+    new URL(
+      '../apps/pentix-web/src/games/pentix/SelectDemoEnginesDialog.tsx',
+      import.meta.url,
+    ),
+    'utf8',
+  )
+  const panelSource = readFileSync(
+    new URL(
+      '../apps/pentix-web/src/games/pentix/RightPanel.tsx',
+      import.meta.url,
+    ),
+    'utf8',
+  )
+  const gameSource = readFileSync(
+    new URL('../apps/pentix-web/src/games/pentix/Game.tsx', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(dialogSource, /availableEngineGroups/)
+  assert.match(dialogSource, /MAX_SELECTED_DEMO_ENGINE_COUNT/)
+  assert.match(dialogSource, /Slot \{slot\}/)
+  assert.match(dialogSource, /engine\.provider/)
+  assert.match(panelSource, /onOpenEngines/)
+  assert.match(panelSource, /Engines/)
+  assert.match(gameSource, /type: 'setDemoEngines'/)
+  assert.match(gameSource, /settings\.demoEngineIds/)
 })
 
 test('the settings hook reads per identity and saves only when ready', () => {

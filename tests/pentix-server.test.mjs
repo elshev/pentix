@@ -98,6 +98,7 @@ import {
   decodeTimestamp,
   encodeTimestamp,
   DEFAULT_DEMO_STARTING_LEVEL,
+  defaultDemoEngineIds,
   demoEngineRegistry,
   GAME_HIGH_SCORE_ROW_COUNT,
   gameSessionEngine,
@@ -828,6 +829,7 @@ test('a user reads and replaces its own settings', async () => {
         rotateDirection: 'clockwise',
         startingLevel: 3,
         showNextPiece: true,
+        demoEngines: ['gemini-4-argon-high', 'kimi-k3-1-pro-max'],
       },
     }
 
@@ -866,6 +868,19 @@ test('a user reads and replaces its own settings', async () => {
     )
     assert.equal(userResponse.status, 200)
     assert.deepEqual(await userResponse.json(), session.user)
+  })
+})
+
+test('an empty demo engine list is accepted', async () => {
+  await withServerHandle(() => startTestServer(), async (handle) => {
+    const session = await registerTestAccount(handle, 'Ada')
+    const path = apiPath(`/users/${session.user.id}/settings`)
+    const document = { game: { demoEngines: [] } }
+
+    const response = await putAs(handle.url, path, { settings: document }, session.token)
+    assert.equal(response.status, 200)
+    const body = UserSettingsResponseSchema.parse(await response.json())
+    assert.deepEqual(body.settings, document)
   })
 })
 
@@ -919,6 +934,26 @@ test('a settings request rejects an invalid document and writes nothing', async 
       JSON.stringify({ settings: { game: { softDrop: true } } }),
       JSON.stringify({ settings: { highScores: { showAi: 'yes' } } }),
       JSON.stringify({ settings: { game: { rotateDirection: 'sideways' } } }),
+      JSON.stringify({ settings: { game: { demoEngines: 'gemini' } } }),
+      JSON.stringify({
+        settings: { game: { demoEngines: ['missing-engine'] } },
+      }),
+      JSON.stringify({
+        settings: {
+          game: {
+            demoEngines: ['gemini-4-argon-high', 'gemini-4-argon-high'],
+          },
+        },
+      }),
+      JSON.stringify({ settings: { game: { demoEngines: ['delphi5'] } } }),
+      JSON.stringify({ settings: { game: { demoEngines: ['random'] } } }),
+      JSON.stringify({
+        settings: {
+          game: {
+            demoEngines: [...defaultDemoEngineIds(), 'minimax-m4-xhigh'],
+          },
+        },
+      }),
     ]) {
       const response = await fetch(`${handle.url}${path}`, {
         method: 'PUT',
@@ -3111,7 +3146,7 @@ test('the document matches the registered routes', async () => {
     ])
     assert.deepEqual(
       Object.keys(settingsSchema.properties.game.properties).sort(),
-      ['rotateDirection', 'showNextPiece', 'startingLevel'],
+      ['demoEngines', 'rotateDirection', 'showNextPiece', 'startingLevel'],
     )
     assert.deepEqual(
       Object.keys(settingsSchema.properties.highScores.properties),
@@ -6587,6 +6622,23 @@ test('an AI replay stores statistics and replaces the older result', async () =>
     assert.equal(highScores.find(better.session.id).score, 1200)
     assert.equal(retained.has(first.session.id), false)
     assert.equal(retained.has(better.session.id), true)
+
+    // an equal or lower AI replay stores nothing
+    assert.deepEqual(
+      await recordReplayedSession(
+        { storage, highScores, lifecycle },
+        replayOf(1200),
+      ),
+      { stored: false },
+    )
+    assert.deepEqual(
+      await recordReplayedSession(
+        { storage, highScores, lifecycle },
+        replayOf(300),
+      ),
+      { stored: false },
+    )
+    assert.equal((await storage.sessions.load()).results.length, 1)
   } finally {
     storage.close()
   }
