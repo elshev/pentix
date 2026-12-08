@@ -14,6 +14,7 @@ import { adaptAuthoredPlan } from '../demo-engine-toolkit.js'
 
 export const id = 'claude-sonnet-5-5-extra'
 export const name = 'Claude Sonnet 5.5 Extra'
+export const provider = 'Anthropic'
 export const description =
   'Claude Sonnet 5.5 in Extra mode (40 min of thinking): exact-replay reachability, a twelve-feature board weight vector, and a one-piece lookahead over every catalog block. It adds a side-step after H only for cells that no other route reaches.'
 

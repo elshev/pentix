@@ -1,8 +1,9 @@
 /**
  * The pluggable demo-engine contract and the registry that owns engine lookup.
  *
- * An engine is one module with four exports (`id`, `name`, `description`, and
- * `plan`) and is a pure planner: it returns the active piece's action log and
+ * An engine is one module with five exports (`id`, `name`, `description`,
+ * `provider`, and `plan`) and is a pure planner: it returns the active piece's
+ * action log and
  * never mutates the session or advances gravity. The log must never contain
  * `T`: the demo driver applies Action then Tick.
  */
@@ -27,6 +28,8 @@ export interface DemoEngine {
   readonly id: DemoEngineId
   readonly name: string
   readonly description: string
+  /** The vendor or model family that owns the engine. */
+  readonly provider: string
   plan(
     board: DemoBoard,
     piece: DemoPiece,
@@ -39,6 +42,7 @@ export interface DemoEngineSummary {
   readonly id: DemoEngineId
   readonly name: string
   readonly description: string
+  readonly provider: string
 }
 
 /** The engine the demo uses when no other engine is selected. */
@@ -67,6 +71,15 @@ function assertDemoEngine(engine: DemoEngine): void {
   ) {
     throw new Error(
       `Demo engine '${engine.id}' must have a non-empty description.`,
+    )
+  }
+
+  if (
+    typeof engine.provider !== 'string' ||
+    engine.provider.trim().length === 0
+  ) {
+    throw new Error(
+      `Demo engine '${engine.id}' must have a non-empty provider.`,
     )
   }
 
@@ -110,6 +123,7 @@ export class DemoEngineRegistry {
           id: engine.id,
           name: engine.name,
           description: engine.description,
+          provider: engine.provider,
         }),
       ),
     )

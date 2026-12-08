@@ -11,6 +11,7 @@ import { adaptAuthoredPlan } from '../demo-engine-toolkit.js'
 
 export const id = 'chat-gpt-6-luna-extra-high'
 export const name = 'Chat GPT 6 Luna Extra High'
+export const provider = 'OpenAI'
 export const description =
   'Chat GPT 6 in Luna Extra High mode (10 min of thinking): searches reachable action and fall states, then scores each lock by points and board shape. A last-tick move is used only for a pocket that no straight drop can reach.'
 

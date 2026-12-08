@@ -7,6 +7,7 @@ import {
   GAME_HIGH_SCORE_ROW_COUNT,
   LOG_LEVELS,
   MAX_GAME_LEVEL,
+  MAX_SELECTED_DEMO_ENGINE_COUNT,
   MIN_GAME_LEVEL,
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
@@ -14,6 +15,7 @@ import {
   USER_NAME_MAX_LENGTH,
   USER_TYPES,
   UTC_DATE_PATTERN,
+  isSelectableDemoEngineId,
   type ActivePieceState,
   type BoardCell,
   type BoardSnapshot,
@@ -338,11 +340,37 @@ export const UserListSchema = z
 
 const USER_SETTINGS_LEVEL_MESSAGE = `Game startingLevel must be an integer from ${MIN_GAME_LEVEL} to ${MAX_GAME_LEVEL}.`
 const USER_SETTINGS_BODY_MESSAGE = 'User settings request body must be a JSON object.'
+const USER_SETTINGS_ENGINE_COUNT_MESSAGE = `Game demoEngines must hold at most ${MAX_SELECTED_DEMO_ENGINE_COUNT} ids.`
+const USER_SETTINGS_ENGINE_UNIQUE_MESSAGE = 'Game demoEngines must hold unique ids.'
 
 /** The rotate direction of one user's game settings. */
 export const UserSettingsRotateDirectionSchema = z
   .enum(['clockwise', 'counterclockwise'])
   .openapi('UserSettingsRotateDirection')
+
+/** The ordered rail selection of one user's game settings. */
+export const UserSettingsDemoEnginesSchema = z
+  .array(EngineIdSchema)
+  .max(MAX_SELECTED_DEMO_ENGINE_COUNT, USER_SETTINGS_ENGINE_COUNT_MESSAGE)
+  .superRefine((ids, context) => {
+    if (new Set(ids).size !== ids.length) {
+      context.addIssue({
+        code: 'custom',
+        message: USER_SETTINGS_ENGINE_UNIQUE_MESSAGE,
+      })
+    }
+
+    for (const id of ids) {
+      if (!isSelectableDemoEngineId(id)) {
+        context.addIssue({
+          code: 'custom',
+          message: `Game demoEngines holds an unknown or unselectable id '${id}'.`,
+        })
+      }
+    }
+  })
+  .readonly()
+  .openapi('UserSettingsDemoEngines')
 
 /** One user's stored settings document. Every group and field is optional. */
 export const UserSettingsSchema = z
@@ -363,6 +391,7 @@ export const UserSettingsSchema = z
           .max(MAX_GAME_LEVEL, USER_SETTINGS_LEVEL_MESSAGE)
           .optional(),
         showNextPiece: z.boolean().optional(),
+        demoEngines: UserSettingsDemoEnginesSchema.optional(),
       })
       .strict()
       .optional(),

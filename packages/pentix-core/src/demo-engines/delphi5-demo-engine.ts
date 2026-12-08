@@ -21,6 +21,7 @@ import type {
 
 export const id = 'delphi5'
 export const name = 'Delphi 5'
+export const provider = 'Classic'
 export const description =
   "The original Delphi 5 client's CalcDemoDest heuristic: prefers low placements, fewer holes, and more cleared lines."
 

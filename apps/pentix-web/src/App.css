@@ -888,6 +888,126 @@
   max-height: none;
 }
 
+/* The engine chooser lists providers in catalog order and scrolls its rows, so
+   thirteen engines never grow the page. */
+.engine-choice__card {
+  display: grid;
+  gap: 0.6rem;
+  width: min(42rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 1rem;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: #0b1220;
+  box-shadow: 0 24px 80px rgba(4, 10, 24, 0.55);
+}
+
+.engine-choice__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
+.engine-choice__title {
+  margin: 0;
+  font-size: 1.2rem;
+  letter-spacing: 0.04em;
+}
+
+.engine-choice__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.engine-choice__button {
+  padding: 0.25rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.engine-choice__button--primary {
+  border-color: rgba(247, 199, 95, 0.7);
+  background: rgba(247, 199, 95, 0.16);
+  color: #f7c75f;
+}
+
+.engine-choice__button:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.engine-choice__hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: rgba(233, 239, 255, 0.72);
+}
+
+.engine-choice__scroll {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.engine-choice__group {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.45rem 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.engine-choice__provider {
+  margin: 0;
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(247, 199, 95, 0.88);
+}
+
+.engine-choice__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.15rem 0.5rem;
+  align-items: center;
+  padding: 0.25rem 0.35rem;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.engine-choice__row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.engine-choice__name {
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.engine-choice__row-provider {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 400;
+  color: rgba(233, 239, 255, 0.56);
+}
+
+.engine-choice__slot {
+  font-size: 0.7rem;
+  color: #f7c75f;
+}
+
+.engine-choice__description {
+  grid-column: 2 / -1;
+  font-size: 0.72rem;
+  color: rgba(233, 239, 255, 0.64);
+}
+
+.right-panel__button--engines {
+  flex: 0 0 auto;
+}
+
 /* The loading layer covers the page and the dialog. It takes no focus and does
    not pause a game timer. */
 .loading-overlay {

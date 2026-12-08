@@ -11,6 +11,8 @@ import type { HighScoreRead } from './useHighScores.ts'
 interface RightPanelProps {
   readonly panel: RightPanelId
   readonly onSelectPanel: (panel: RightPanelId) => void
+  /** Opens the engine chooser from the toggle group. */
+  readonly onOpenEngines: (trigger: HTMLButtonElement) => void
   readonly demoBoards: readonly DemoBoardState[]
   readonly dispatch: Dispatch<GameAction>
   /** True while the main board runs the attract demo, so a double-click swaps. */
@@ -39,6 +41,7 @@ interface RightPanelProps {
 export function RightPanel({
   panel,
   onSelectPanel,
+  onOpenEngines,
   demoBoards,
   dispatch,
   canSwap,
@@ -68,6 +71,13 @@ export function RightPanel({
           onClick={() => onSelectPanel('high-scores')}
         >
           High scores
+        </button>
+        <button
+          type="button"
+          className="right-panel__button right-panel__button--engines"
+          onClick={(event) => onOpenEngines(event.currentTarget)}
+        >
+          Engines
         </button>
       </div>
       <section

@@ -11,6 +11,7 @@ import { adaptAuthoredPlan } from '../demo-engine-toolkit.js'
 
 export const id = 'minimax-m3-1-flash-extra'
 export const name = 'MiniMax M3.1 Flash Extra'
+export const provider = 'MiniMax'
 export const description =
   'MiniMax M3.1 Flash in Extra mode (3-4 hours of thinking): a breadth-first search over reachable states that scores each landing with the caller\'s exact points plus tuned stack-quality weights.'
 

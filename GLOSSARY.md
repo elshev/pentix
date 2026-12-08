@@ -54,7 +54,7 @@ Avoid: score card, score page, row expansion.
 
 **Compact high-score row** — One entry of the `GET /v1/high-scores` list. It is one array of five positions. Position `0` is the session id as a UUIDv7 string. Position `1` is the name, and position `2` is the score. Position `3` is the achievement date as base64 of its `6`-byte big-endian Unix millisecond count. Position `4` is the user type, `human` or `ai`. `encodeTimestamp` and `decodeTimestamp` in `packages/pentix-core/src/compact-values.ts` convert the date. The entry carries no property name.
 
-**High-score panel** (`RightPanel`) — The right column of the game screen. A two-button toggle offers `Demo boards` or `High scores`, and exactly one panel shows at a time. `High scores` is the default and reads on the first paint. The hidden panel stays mounted, so the rail keeps auto-playing. The table lists every row of one `GET /v1/high-scores` read plus the current-player row, and its `AI` checkbox selects `type=human` or `type=both`. Each stored row carries one `...` button and one `Play` button, and a double-click on the row opens the same game high scores as the `...` button. The `Play` button starts the replay of that row's game. The two action columns carry no visible header. An AI row uses a gray text gradient. A running player game disables both buttons, because a replay would replace the session that the player watches.
+**High-score panel** (`RightPanel`) — The right column of the game screen. A toggle offers `Demo boards` or `High scores`, an `Engines` button opens the demo-engine chooser, and exactly one panel shows at a time. `High scores` is the default and reads on the first paint. The hidden panel stays mounted, so the rail keeps auto-playing. The table lists every row of one `GET /v1/high-scores` read plus the current-player row, and its `AI` checkbox selects `type=human` or `type=both`. Each stored row carries one `...` button and one `Play` button, and a double-click on the row opens the same game high scores as the `...` button. The `Play` button starts the replay of that row's game. The two action columns carry no visible header. An AI row uses a gray text gradient. A running player game disables both buttons, because a replay would replace the session that the player watches.
 Avoid: score board, leaderboard panel, tab bar.
 Avoid: score tuple, short row.
 
@@ -204,8 +204,17 @@ Avoid: playback, re-run.
 
 ## Demo mode
 
-**Demo engine** (`DemoEngine`) — A pluggable planner module with `id`, `name`, `description`, and `plan`. A demo engine is pure and its action log never contains `T`.
+**Demo engine** (`DemoEngine`) — A pluggable planner module with `id`, `name`, `description`, `provider`, and `plan`. A demo engine is pure and its action log never contains `T`.
 Avoid: bot, AI player, strategy, agent.
+
+**Provider** (`DemoEngine.provider`) - The model vendor or family that owns a demo engine, such as `Anthropic`, `Google`, `Zhipu AI`, `Moonshot AI`, `Xiaomi`, or `Alibaba`. The rail uses it to build a provider-diverse default selection.
+Avoid: engine owner, vendor id, model family id.
+
+**Demo engine selection** (`game.demoEngines`) — The ordered list of up to `12` AI engine ids that the rail plays. It excludes `delphi5` and `random`, holds no duplicate, and each id must be registered. The user settings store the list, and the `Engines` chooser applies it to the live rail.
+Avoid: rail list, engine filter, selected bots.
+
+**Default demo-engine selection** (`defaultDemoEngineIds`) - The rail selection of a user who stored none. It walks the available catalog in registration order, keeps the first engine of each provider, then fills the remaining slots in registration order up to `12`.
+Avoid: built-in rail, first twelve engines.
 
 **Demo action log** (`DemoActionLog`) — The replayable plan of one piece. It uses `L`, `R`, `C`, `A`, and `H` only.
 Avoid: demo moves, plan text.
@@ -225,7 +234,7 @@ Avoid: demo history, run log, replay file.
 **Attract demo** — The browser demo that runs while no player game is active. It cycles as one board set.
 Avoid: screensaver, idle mode, auto play.
 
-**Demo board rail** — The strip of demo boards beside the main board. Its capacity is `12` slots (`MAX_DEMO_BOARDS`).
+**Demo board rail** — The strip of demo boards beside the main board. Its capacity is `12` slots (`MAX_SELECTED_DEMO_ENGINE_COUNT`).
 Avoid: sidebar, engine list, panel.
 
 **Demo board** (`demo-slot-N`) — One board on the rail that one registered engine owns. Each board keeps its own session, statistics, and piece index.

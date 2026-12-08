@@ -1,5 +1,9 @@
 /** Maps one stored settings document to the values the game screen shows. */
-import { mergeUserSettings, type UserSettings } from '#pentix/core'
+import {
+  mergeUserSettings,
+  normalizeDemoEngineIds,
+  type UserSettings,
+} from '#pentix/core'
 
 import type { GameSettings } from './gameReducer.ts'
 
@@ -13,6 +17,7 @@ export function gameSettingsFromUserSettings(
     rotateDirection: merged.game.rotateDirection,
     showNextPiece: merged.game.showNextPiece,
     startingLevel: merged.game.startingLevel,
+    demoEngineIds: normalizeDemoEngineIds(settings),
   }
 }
 
@@ -34,6 +39,7 @@ export function userSettingsFromGameSettings(
       rotateDirection: settings.rotateDirection,
       startingLevel: settings.startingLevel,
       showNextPiece: settings.showNextPiece,
+      demoEngines: settings.demoEngineIds,
     },
   }
 }

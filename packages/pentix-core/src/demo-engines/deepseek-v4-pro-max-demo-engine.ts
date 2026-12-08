@@ -14,6 +14,7 @@ import { adaptAuthoredPlan } from '../demo-engine-toolkit.js'
 
 export const id = 'deepseek-v4-pro-max'
 export const name = 'DeepSeek v4 Pro Max'
+export const provider = 'DeepSeek'
 export const description =
   'DeepSeek v4 Pro Max (12 min of thinking): replays every orientation, target column, and trailing side step through a model of the caller, scores the lock points, the drop points, the cleared rows, and the empty board, and subtracts covered holes, stack height, and bumpiness before it returns the shortest winning log.'
 

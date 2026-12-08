@@ -10,6 +10,7 @@
 import {
   isUtcDate,
   MAX_GAME_LEVEL,
+  MAX_SELECTED_DEMO_ENGINE_COUNT,
   MIN_GAME_LEVEL,
   type UserSettings,
   type UserSettingsSnapshot,
@@ -65,12 +66,26 @@ function isHighScoreSettings(value: unknown): boolean {
 }
 
 /** True when one game group holds only the documented values. */
+function isDemoEngines(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_SELECTED_DEMO_ENGINE_COUNT &&
+    value.every((id) => typeof id === 'string' && id.length > 0) &&
+    new Set(value).size === value.length
+  )
+}
+
 function isGameSettings(value: unknown): boolean {
   if (!isRecord(value) || !hasOnlyKeys(value, [
     'rotateDirection',
     'startingLevel',
     'showNextPiece',
+    'demoEngines',
   ])) {
+    return false
+  }
+
+  if (value.demoEngines !== undefined && !isDemoEngines(value.demoEngines)) {
     return false
   }
 
