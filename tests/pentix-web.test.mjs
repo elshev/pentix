@@ -3483,6 +3483,18 @@ test('the high-score table is the first panel', () => {
   assert.equal(DEFAULT_RIGHT_PANEL, 'high-scores')
 })
 
+test('the score table skips a game tick when its rows stay unchanged', () => {
+  const source = readFileSync(
+    new URL('../apps/pentix-web/src/games/pentix/ScoreTable.tsx', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(source, /memo\(ScoreTableView, sameTableProps\)/)
+  assert.match(source, /previous\.rows === next\.rows/)
+  assert.match(source, /previous\.currentRow === next\.currentRow/)
+  assert.match(source, /previous\.actionsDisabled === next\.actionsDisabled/)
+})
+
 test('a replay game over offers a new game rather than play again', () => {
   assert.equal(restartActionLabel(false), 'Play again')
   assert.equal(restartActionLabel(true), 'New game')
