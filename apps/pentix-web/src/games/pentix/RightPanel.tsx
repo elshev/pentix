@@ -4,6 +4,10 @@ import type { Dispatch } from 'react'
 import type { HighScoreRow } from '../../api/highScores.ts'
 import type { DemoBoardState, GameAction } from '../../engine/gameReducer.ts'
 import { DemoBoard } from './DemoBoard.tsx'
+import {
+  demoRailColumnCount,
+  demoRailRowCount,
+} from './demoRailLayout.ts'
 import { HighScoreTable } from './HighScoreTable.tsx'
 import type { RightPanelId } from './rightPanel.ts'
 import type { HighScoreRead } from './useHighScores.ts'
@@ -53,6 +57,9 @@ export function RightPanel({
   onStartReplay,
   actionsDisabled,
 }: RightPanelProps) {
+  const columnCount = demoRailColumnCount(demoBoards.length)
+  const rowCount = demoRailRowCount(demoBoards.length)
+
   return (
     <aside className="right-panel">
       <div className="right-panel__toggle" role="group" aria-label="Right panel">
@@ -85,7 +92,11 @@ export function RightPanel({
         aria-label="Demo boards"
         hidden={panel !== 'demo-boards'}
       >
-        <div className="demo-rail__grid">
+        <div
+          className="demo-rail__grid"
+          data-column-count={columnCount}
+          data-row-count={rowCount}
+        >
           {demoBoards.map((board) => (
             <DemoBoard
               key={board.id}

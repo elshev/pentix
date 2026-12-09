@@ -4,6 +4,7 @@ import test from 'node:test'
 
 import {
   DEFAULT_BOARD_SIZE,
+  DEFAULT_DEMO_ENGINE_COUNT,
   DEFAULT_USER_SETTINGS,
   PIECE_CATALOG,
   USER_TYPES,
@@ -80,9 +81,13 @@ import {
 import { replayStartState } from '../apps/pentix-web/src/games/pentix/replayStartState.ts'
 import { DEFAULT_RIGHT_PANEL } from '../apps/pentix-web/src/games/pentix/rightPanel.ts'
 import {
-  availableEngineGroups,
+  availableEngines,
   toggleEngineSelection,
 } from '../apps/pentix-web/src/games/pentix/engineChoice.ts'
+import {
+  demoRailColumnCount,
+  demoRailRowCount,
+} from '../apps/pentix-web/src/games/pentix/demoRailLayout.ts'
 import {
   restartActionLabel,
   restartActionTitle,
@@ -1511,8 +1516,8 @@ test('a fresh state starts one demo board per selected engine', () => {
   const state = gameState('demo', [0, 1])
   const expectedEngines = railEngineIds
 
-  assert.equal(expectedEngines.length, MAX_SELECTED_DEMO_ENGINE_COUNT)
-  assert.equal(state.demoBoards.length, MAX_SELECTED_DEMO_ENGINE_COUNT)
+  assert.equal(expectedEngines.length, DEFAULT_DEMO_ENGINE_COUNT)
+  assert.equal(state.demoBoards.length, DEFAULT_DEMO_ENGINE_COUNT)
   assert.deepEqual(
     state.demoBoards.map((board) => board.engineId),
     expectedEngines,
@@ -4955,14 +4960,25 @@ test('a stored rail selection overrides the default and drops unknown ids', () =
 })
 
 test('the chooser keeps checked engines in selected order and stops at twelve', () => {
-  const groups = availableEngineGroups()
-  const displayOrder = groups.flatMap((group) =>
-    group.engines.map((engine) => engine.id),
-  )
+  const engines = availableEngines()
+  const displayOrder = engines.map((engine) => engine.id)
 
-  assert.equal(groups.some((group) => group.provider === 'Google'), true)
-  assert.equal(displayOrder.includes('delphi5'), false)
-  assert.equal(displayOrder.includes('random'), false)
+  assert.equal(engines.some((engine) => engine.provider === 'Google'), true)
+  assert.deepEqual(displayOrder, [
+    'claude-opus-5-5-extra',
+    'claude-sonnet-5-5-extra',
+    'deepseek-v4-flash-1107-max',
+    'deepseek-v4-pro-max',
+    'glm-5-3-flash-extra',
+    'minimax-m3-1-flash-extra',
+    'chat-gpt-6-luna-extra-high',
+    'gemini-4-argon-high',
+    'glm-5-3-max',
+    'kimi-k3-1-pro-max',
+    'mimo-v2-6-pro-max',
+    'minimax-m4-xhigh',
+    'qwen-4-max-xhigh',
+  ])
 
   let selected = []
   for (const engineId of displayOrder) {
@@ -4985,6 +5001,31 @@ test('the chooser keeps checked engines in selected order and stops at twelve', 
   )
 })
 
+test('the rail grid follows the selected board count', () => {
+  assert.equal(demoRailColumnCount(0), 4)
+  assert.equal(demoRailColumnCount(1), 1)
+  assert.equal(demoRailColumnCount(2), 2)
+  assert.equal(demoRailColumnCount(3), 2)
+  assert.equal(demoRailColumnCount(4), 2)
+  assert.equal(demoRailColumnCount(5), 3)
+  assert.equal(demoRailColumnCount(6), 3)
+  assert.equal(demoRailColumnCount(7), 3)
+  assert.equal(demoRailColumnCount(9), 3)
+  assert.equal(demoRailColumnCount(10), 4)
+  assert.equal(demoRailColumnCount(12), 4)
+  assert.equal(demoRailColumnCount(13), 4)
+  assert.equal(demoRailRowCount(0), 1)
+  assert.equal(demoRailRowCount(1), 1)
+  assert.equal(demoRailRowCount(2), 1)
+  assert.equal(demoRailRowCount(3), 2)
+  assert.equal(demoRailRowCount(4), 2)
+  assert.equal(demoRailRowCount(6), 2)
+  assert.equal(demoRailRowCount(7), 3)
+  assert.equal(demoRailRowCount(9), 3)
+  assert.equal(demoRailRowCount(10), 3)
+  assert.equal(demoRailRowCount(12), 3)
+})
+
 test('the engine chooser is wired to the rail and the settings document', () => {
   const dialogSource = readFileSync(
     new URL(
@@ -5005,12 +5046,20 @@ test('the engine chooser is wired to the rail and the settings document', () => 
     'utf8',
   )
 
-  assert.match(dialogSource, /availableEngineGroups/)
+  assert.match(dialogSource, /availableEngines/)
   assert.match(dialogSource, /MAX_SELECTED_DEMO_ENGINE_COUNT/)
-  assert.match(dialogSource, /Slot \{slot\}/)
-  assert.match(dialogSource, /engine\.provider/)
+  assert.match(dialogSource, /title=\{engine\.description\}/)
+  assert.match(dialogSource, /aria-label=\{`About \$\{engine\.name\}/)
+  assert.match(dialogSource, /aria-description=\{engine\.description\}/)
+  assert.match(dialogSource, /engine-choice__scroll/)
+  assert.doesNotMatch(dialogSource, /engine\.provider/)
+  assert.doesNotMatch(dialogSource, /Slot \{slot\}/)
   assert.match(panelSource, /onOpenEngines/)
   assert.match(panelSource, /Engines/)
+  assert.match(panelSource, /demoRailColumnCount/)
+  assert.match(panelSource, /demoRailRowCount/)
+  assert.match(panelSource, /data-column-count=\{columnCount\}/)
+  assert.match(panelSource, /data-row-count=\{rowCount\}/)
   assert.match(gameSource, /type: 'setDemoEngines'/)
   assert.match(gameSource, /settings\.demoEngineIds/)
 })

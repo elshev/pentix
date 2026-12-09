@@ -5,11 +5,13 @@
   --mini-cell-size: calc(14px * 1.2);
   --piece-mini-cell: 5px;
 
-  /* Small demo-board minos. The rail holds the planned wall of four boards per
-     row and three rows, so the mino is the largest that keeps four boards plus
-     three horizontal gaps inside the rail column: 11px is that maximum at the
-     1100px shell, and the media queries below step it down with the viewport. */
+  /* The four-column wall holds three rows of four. The 11px mino is the largest
+     that keeps four boards plus three horizontal gaps inside the rail column.
+     The media queries below step it down with the viewport. The grid fits a
+     smaller count to the same column and to the main-column height. */
   --demo-cell-size: 11px;
+  /* A single demo board stays smaller than the main board. */
+  --demo-cell-size-max: 26px;
   --demo-gap: 1px;
   --demo-board-pad: 4px;
   --demo-card-pad: 4px;
@@ -181,12 +183,75 @@
   color: #f7c75f;
 }
 
-/* The rail fills from its top-left corner and reserves four slots per row, so
-   the planned twelve boards need no re-layout. The horizontal gap is 0.25rem
-   wider than the row gap. */
+.demo-rail__grid[data-column-count='1'] {
+  --demo-rail-column-count: 1;
+}
+
+.demo-rail__grid[data-column-count='2'] {
+  --demo-rail-column-count: 2;
+}
+
+.demo-rail__grid[data-column-count='3'] {
+  --demo-rail-column-count: 3;
+}
+
+.demo-rail__grid[data-column-count='4'] {
+  --demo-rail-column-count: 4;
+}
+
+.demo-rail__grid[data-row-count='1'] {
+  --demo-rail-row-count: 1;
+}
+
+.demo-rail__grid[data-row-count='2'] {
+  --demo-rail-row-count: 2;
+}
+
+.demo-rail__grid[data-row-count='3'] {
+  --demo-rail-row-count: 3;
+}
+
+/* The rail fills from its top-left corner. Each slot takes an equal share of
+   the fixed rail width. The mino is the smaller of that width share and the
+   share of the measured main-column height. The height share subtracts the
+   panel toggle, the row gaps, and each card's text and padding chrome. */
 .demo-rail__grid {
+  --demo-cell-size-by-width: calc(
+    (
+        (
+            var(--rail-width) -
+              (var(--demo-rail-column-count, 4) - 1) * var(--demo-rail-gap)
+          ) /
+          var(--demo-rail-column-count, 4) - 31px
+      ) /
+      12
+  );
+  --demo-cell-size-by-height: calc(
+    (
+        var(--board-height, 60rem) - 2.66rem -
+          (var(--demo-rail-row-count, 2) - 1) * 0.6rem -
+          var(--demo-rail-row-count, 2) * 4.86rem
+      ) /
+      (var(--demo-rail-row-count, 2) * 22)
+  );
+  --demo-cell-size: max(
+    4px,
+    round(
+      down,
+      min(
+        var(--demo-cell-size-max),
+        var(--demo-cell-size-by-width),
+        var(--demo-cell-size-by-height)
+      ),
+      1px
+    )
+  );
+  --demo-slot-width: calc(
+    12 * var(--demo-cell-size) + 11 * var(--demo-gap) + 2 * var(--demo-board-pad) +
+      2 * var(--demo-card-pad) + 4px
+  );
   display: grid;
-  grid-template-columns: repeat(4, var(--demo-slot-width));
+  grid-template-columns: repeat(var(--demo-rail-column-count, 4), var(--demo-slot-width));
   row-gap: 0.6rem;
   column-gap: var(--demo-rail-gap);
   align-content: start;
@@ -888,13 +953,15 @@
   max-height: none;
 }
 
-/* The engine chooser lists providers in catalog order and scrolls its rows, so
+/* The engine chooser lists engines in catalog order and scrolls its rows, so
    thirteen engines never grow the page. */
 .engine-choice__card {
   display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
   gap: 0.6rem;
   width: min(42rem, calc(100vw - 2rem));
   max-height: calc(100vh - 2rem);
+  min-height: 0;
   padding: 1rem;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -952,27 +1019,12 @@
   min-height: 0;
 }
 
-.engine-choice__group {
-  display: grid;
-  gap: 0.3rem;
-  padding: 0.45rem 0;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.engine-choice__provider {
-  margin: 0;
-  font-size: 0.68rem;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: rgba(247, 199, 95, 0.88);
-}
-
 .engine-choice__row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 0.15rem 0.5rem;
+  gap: 0.5rem;
   align-items: center;
-  padding: 0.25rem 0.35rem;
+  padding: 0.35rem;
   border-radius: 8px;
   cursor: pointer;
 }
@@ -981,27 +1033,34 @@
   background: rgba(255, 255, 255, 0.06);
 }
 
+.engine-choice__row input {
+  cursor: pointer;
+}
+
 .engine-choice__name {
   font-size: 0.86rem;
   font-weight: 600;
+  cursor: pointer;
 }
 
-.engine-choice__row-provider {
-  display: block;
-  font-size: 0.68rem;
-  font-weight: 400;
-  color: rgba(233, 239, 255, 0.56);
+/* The `i` icon carries the description as its native hint. */
+.engine-choice__info {
+  display: grid;
+  place-items: center;
+  width: 0.95rem;
+  height: 0.95rem;
+  border-radius: 50%;
+  border: 1px solid rgba(233, 239, 255, 0.5);
+  font-size: 0.56rem;
+  font-weight: 700;
+  line-height: 1;
+  color: rgba(233, 239, 255, 0.82);
+  cursor: help;
 }
 
-.engine-choice__slot {
-  font-size: 0.7rem;
-  color: #f7c75f;
-}
-
-.engine-choice__description {
-  grid-column: 2 / -1;
-  font-size: 0.72rem;
-  color: rgba(233, 239, 255, 0.64);
+.engine-choice__info:focus-visible {
+  outline: 2px solid rgba(247, 199, 95, 0.85);
+  outline-offset: 1px;
 }
 
 .right-panel__button--engines {
@@ -1128,7 +1187,9 @@
     --rail-width: calc(2 * var(--demo-slot-width) + var(--demo-rail-gap));
   }
 
-  .demo-rail__grid {
+  .demo-rail__grid,
+  .demo-rail__grid[data-column-count] {
+    --demo-rail-column-count: 2;
     grid-template-columns: repeat(2, var(--demo-slot-width));
   }
 }
