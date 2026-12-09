@@ -98,7 +98,7 @@ import {
   decodeTimestamp,
   encodeTimestamp,
   DEFAULT_DEMO_STARTING_LEVEL,
-  defaultDemoEngineIds,
+  demoEngineAvailableIds,
   demoEngineRegistry,
   GAME_HIGH_SCORE_ROW_COUNT,
   gameSessionEngine,
@@ -950,7 +950,7 @@ test('a settings request rejects an invalid document and writes nothing', async 
       JSON.stringify({
         settings: {
           game: {
-            demoEngines: [...defaultDemoEngineIds(), 'minimax-m4-xhigh'],
+            demoEngines: demoEngineAvailableIds(),
           },
         },
       }),

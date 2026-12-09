@@ -7,25 +7,11 @@ import {
   type DemoEngineSummary,
 } from '#pentix/core'
 
-/** One provider's engines, in catalog order. */
-export interface ProviderGroup {
-  readonly provider: string
-  readonly engines: readonly DemoEngineSummary[]
-}
-
-/** Returns the rail choices grouped by provider, in catalog order. */
-export function availableEngineGroups(): readonly ProviderGroup[] {
-  const groups = new Map<string, DemoEngineSummary[]>()
-  for (const engine of demoEngineRegistry.summaries()) {
-    if (!isSelectableDemoEngineId(engine.id)) {
-      continue
-    }
-    const engines = groups.get(engine.provider) ?? []
-    engines.push(engine)
-    groups.set(engine.provider, engines)
-  }
-
-  return [...groups].map(([provider, engines]) => ({ provider, engines }))
+/** Returns the rail choices in catalog order. */
+export function availableEngines(): readonly DemoEngineSummary[] {
+  return demoEngineRegistry
+    .summaries()
+    .filter((engine) => isSelectableDemoEngineId(engine.id))
 }
 
 /**

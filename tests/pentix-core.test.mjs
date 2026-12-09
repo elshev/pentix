@@ -43,6 +43,7 @@ import {
   planDemoDestinationForOrientations,
   planDemoLastTickMove,
   DEFAULT_DEMO_ENGINE_ID,
+  DEFAULT_DEMO_ENGINE_COUNT,
   DEMO_ACTION_CODES,
   MAX_SELECTED_DEMO_ENGINE_COUNT,
   SESSION_ACTIONS,
@@ -1914,14 +1915,15 @@ test('the default selection fills one engine per provider first', () => {
   const ids = defaultDemoEngineIds()
   const engines = ids.map((id) => getDemoEngine(id))
 
-  assert.equal(ids.length, MAX_SELECTED_DEMO_ENGINE_COUNT)
+  assert.equal(ids.length, DEFAULT_DEMO_ENGINE_COUNT)
   assert.equal(ids.includes('delphi5'), false)
   assert.equal(ids.includes('random'), false)
-  assert.equal(new Set(engines.slice(0, 9).map((engine) => engine.provider)).size, 9)
-  assert.deepEqual(ids.slice(9), [
-    'claude-sonnet-5-5-extra',
-    'deepseek-v4-pro-max',
-    'glm-5-3-max',
+  assert.equal(new Set(engines.map((engine) => engine.provider)).size, 4)
+  assert.deepEqual(ids, [
+    'claude-opus-5-5-extra',
+    'deepseek-v4-flash-1107-max',
+    'glm-5-3-flash-extra',
+    'minimax-m3-1-flash-extra',
   ])
 })
 
@@ -1957,6 +1959,11 @@ test('the stored selection is normalized before use', () => {
       game: { demoEngines: ['delphi5', 'random', 'glm-5-3-max'] },
     }),
     ['glm-5-3-max'],
+  )
+  const twelve = demoEngineAvailableIds().slice(0, 12)
+  assert.deepEqual(
+    normalizeDemoEngineIds({ game: { demoEngines: twelve } }),
+    twelve,
   )
   const thirteen = [
     ...demoEngineAvailableIds(),
@@ -3325,6 +3332,7 @@ test('the built package exports the settings snapshot type', () => {
   )
 
   assert.match(declaration, /UserSettingsSnapshot/)
+  assert.match(declaration, /DEFAULT_DEMO_ENGINE_COUNT/)
   assert.match(declaration, /defaultDemoEngineIds/)
   assert.match(declaration, /normalizeDemoEngineIds/)
 

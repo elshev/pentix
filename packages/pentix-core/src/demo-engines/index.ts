@@ -31,6 +31,9 @@ import * as random from './random-demo-engine.js'
 /** The most demo engines a player may put on the rail. */
 export const MAX_SELECTED_DEMO_ENGINE_COUNT = 12
 
+/** The number of demo engines the default rail holds. */
+export const DEFAULT_DEMO_ENGINE_COUNT = 4
+
 /** The two engines that the rail never offers. */
 const NON_SELECTABLE_ENGINE_IDS: readonly DemoEngineId[] = Object.freeze([
   'delphi5',
@@ -134,12 +137,12 @@ function defaultIdsForRegistry(
     }
   }
 
-  return Object.freeze(selected.slice(0, MAX_SELECTED_DEMO_ENGINE_COUNT))
+  return Object.freeze(selected.slice(0, DEFAULT_DEMO_ENGINE_COUNT))
 }
 
 /**
  * Returns the default rail selection. It keeps one engine per provider first,
- * then fills the remaining slots in registration order.
+ * then fills the remaining slots in registration order, up to the default count.
  */
 export function defaultDemoEngineIds(): readonly DemoEngineId[] {
   return defaultIdsForRegistry(demoEngineRegistry)

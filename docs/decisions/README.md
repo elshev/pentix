@@ -76,6 +76,7 @@ Allowed status values:
 | 2026-12-03 | [add-extra-levels](../../openspec/changes/archive/2026-12-03-add-extra-levels/design.md) | Extra levels `1` to `3` at `500`, `1000`, and `1500` pieces, a draw limited by mino count, the `9.1` to `9.3` label, and no stored field | Accepted |
 | 2026-12-04 | [replay-high-score-games](../../openspec/changes/archive/2026-12-04-replay-high-score-games/design.md) | Replay target read keyed by session id, replay import naming its stored game, one-result-per-user replacement rule, and one overlay with a `3`/`2`/`1` countdown | Accepted |
 | 2026-12-05 | [add-modal-view](../../openspec/changes/archive/2026-12-05-add-modal-view/design.md) | One modal view and one modal store for every popup, topmost-only Escape, and a `modalOpen` rule that keeps game keys out of the page. The change also deleted the high-score and session rows one time | Accepted |
+| 2026-12-09 | [refine-demo-rail-layout](../../openspec/changes/archive/2026-12-09-refine-demo-rail-layout/design.md) | Four-engine default, count-driven rail layout fitted to the rail width and the main-column height, and a flat chooser with an info hint | Accepted |
 
 
 

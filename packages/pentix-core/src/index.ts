@@ -170,6 +170,7 @@ export type {
   DemoEngineSummary,
 } from './demo-engine.js'
 export {
+  DEFAULT_DEMO_ENGINE_COUNT,
   MAX_SELECTED_DEMO_ENGINE_COUNT,
   builtInDemoEngines,
   chatGpt6LunaExtraHighDemoEngine,

@@ -213,8 +213,8 @@ Avoid: engine owner, vendor id, model family id.
 **Demo engine selection** (`game.demoEngines`) — The ordered list of up to `12` AI engine ids that the rail plays. It excludes `delphi5` and `random`, holds no duplicate, and each id must be registered. The user settings store the list, and the `Engines` chooser applies it to the live rail.
 Avoid: rail list, engine filter, selected bots.
 
-**Default demo-engine selection** (`defaultDemoEngineIds`) - The rail selection of a user who stored none. It walks the available catalog in registration order, keeps the first engine of each provider, then fills the remaining slots in registration order up to `12`.
-Avoid: built-in rail, first twelve engines.
+**Default demo-engine selection** (`defaultDemoEngineIds`) - The rail selection of a user who stored none. It walks the available catalog in registration order, keeps the first engine of each provider, then fills the remaining slots in registration order up to `4` (`DEFAULT_DEMO_ENGINE_COUNT`).
+Avoid: built-in rail, first four engines.
 
 **Demo action log** (`DemoActionLog`) — The replayable plan of one piece. It uses `L`, `R`, `C`, `A`, and `H` only.
 Avoid: demo moves, plan text.
@@ -234,7 +234,7 @@ Avoid: demo history, run log, replay file.
 **Attract demo** — The browser demo that runs while no player game is active. It cycles as one board set.
 Avoid: screensaver, idle mode, auto play.
 
-**Demo board rail** — The strip of demo boards beside the main board. Its capacity is `12` slots (`MAX_SELECTED_DEMO_ENGINE_COUNT`).
+**Demo board rail** — The strip of demo boards beside the main board. Its capacity is `12` slots (`MAX_SELECTED_DEMO_ENGINE_COUNT`). It uses one row for one or two boards, two rows for three to six, and three rows for seven to twelve. Four boards use a `2 × 2` wall. The mino fits both the rail width and the measured main board height, so a third row stays above the column bottom.
 Avoid: sidebar, engine list, panel.
 
 **Demo board** (`demo-slot-N`) — One board on the rail that one registered engine owns. Each board keeps its own session, statistics, and piece index.

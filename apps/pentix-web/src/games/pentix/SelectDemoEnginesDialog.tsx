@@ -8,7 +8,7 @@ import {
 
 import { Modal } from '../../modal/Modal.tsx'
 import {
-  availableEngineGroups,
+  availableEngines,
   toggleEngineSelection,
 } from './engineChoice.ts'
 
@@ -24,7 +24,7 @@ interface SelectDemoEnginesDialogProps {
 
 /**
  * The engine chooser. The checked ids start in the current rail order, so the
- * slot number beside a row matches the rail position the engine will receive.
+ * checked order matches the rail position each engine will receive.
  */
 export function SelectDemoEnginesDialog({
   selectedIds,
@@ -33,7 +33,7 @@ export function SelectDemoEnginesDialog({
   onClose,
 }: SelectDemoEnginesDialogProps) {
   const closeRef = useRef<HTMLButtonElement>(null)
-  const groups = availableEngineGroups()
+  const engines = availableEngines()
   const [selected, setSelected] =
     useState<readonly DemoEngineId[]>(selectedIds)
 
@@ -76,40 +76,34 @@ export function SelectDemoEnginesDialog({
         sets the rail order.
       </p>
       <div className="engine-choice__scroll">
-        {groups.map((group) => (
-          <section className="engine-choice__group" key={group.provider}>
-            <h3 className="engine-choice__provider">{group.provider}</h3>
-            {group.engines.map((engine) => {
-              const checked = selected.includes(engine.id)
-              const slot = selected.indexOf(engine.id) + 1
-              return (
-                <label className="engine-choice__row" key={engine.id}>
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={
-                      !checked &&
-                      selected.length >= MAX_SELECTED_DEMO_ENGINE_COUNT
-                    }
-                    onChange={() => toggle(engine.id)}
-                  />
-                  <span className="engine-choice__name">
-                    {engine.name}
-                    <span className="engine-choice__row-provider">
-                      {engine.provider}
-                    </span>
-                  </span>
-                  {checked ? (
-                    <span className="engine-choice__slot">Slot {slot}</span>
-                  ) : null}
-                  <span className="engine-choice__description">
-                    {engine.description}
-                  </span>
-                </label>
-              )
-            })}
-          </section>
-        ))}
+        {engines.map((engine) => {
+          const checked = selected.includes(engine.id)
+          return (
+            <label className="engine-choice__row" key={engine.id}>
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={
+                  !checked &&
+                  selected.length >= MAX_SELECTED_DEMO_ENGINE_COUNT
+                }
+                onChange={() => toggle(engine.id)}
+              />
+              <span className="engine-choice__name">{engine.name}</span>
+              <span
+                className="engine-choice__info"
+                role="img"
+                tabIndex={0}
+                title={engine.description}
+                aria-label={`About ${engine.name}`}
+                aria-description={engine.description}
+                onClick={(event) => event.preventDefault()}
+              >
+                i
+              </span>
+            </label>
+          )
+        })}
       </div>
     </Modal>
   )
