@@ -491,7 +491,12 @@ test('user initializer creates a frozen snapshot with a trimmed name', () => {
     name: '  Ada  ',
   })
 
-  assert.deepEqual(user, { id: 'user-1', name: 'Ada', type: 'human' })
+  assert.deepEqual(user, {
+    id: 'user-1',
+    name: 'Ada',
+    type: 'human',
+    isAdmin: false,
+  })
   assert.equal(Object.isFrozen(user), true)
   assert.doesNotThrow(() => JSON.stringify(user))
 })
@@ -509,7 +514,27 @@ test('an AI user keeps its engine binding', () => {
     name: 'Random',
     type: 'ai',
     engineId: 'random',
+    isAdmin: false,
   })
+})
+
+test('user initializer keeps an admin flag and defaults it to false', () => {
+  const admin = createUser({ id: 'user-1', name: 'Ada', isAdmin: true })
+  const player = createUser({ id: 'user-2', name: 'Grace' })
+
+  assert.equal(admin.isAdmin, true)
+  assert.equal(player.isAdmin, false)
+})
+
+test('user initializer rejects a non-boolean admin flag', () => {
+  assert.throws(
+    () => createUser({ id: 'user-1', name: 'Ada', isAdmin: 'yes' }),
+    /User isAdmin must be a boolean/,
+  )
+  assert.throws(
+    () => createUser({ id: 'user-1', name: 'Ada', isAdmin: 1 }),
+    /User isAdmin must be a boolean/,
+  )
 })
 
 test('user initializer rejects an empty engine id', () => {

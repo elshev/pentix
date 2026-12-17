@@ -62,6 +62,11 @@ session record SHALL hold its optional opening level and its optional demo seed
 column as their own columns. A high-score record SHALL hold its session id, user
 id, user name, user type, score, and achievement date as their own fields.
 
+A user record SHALL also hold its admin flag as the `is_admin` column. The column
+SHALL be `INTEGER NOT NULL DEFAULT 0`, and the store SHALL write `0` for `false`
+and `1` for `true`. A loaded value outside `0` and `1` SHALL throw a
+`StorageError`.
+
 #### Scenario: A game persists its compact sequence and board
 
 - **GIVEN** a game with a piece sequence and an empty `12 × 22` board
@@ -109,6 +114,19 @@ id, user name, user type, score, and achievement date as their own fields.
 - **GIVEN** an AI user with `type` `ai` and `engineId` `delphi5`
 - **WHEN** the user is saved to and reloaded from storage
 - **THEN** both values are recovered unchanged
+
+#### Scenario: A user stores its admin flag
+
+- **GIVEN** a user with `isAdmin` `true`
+- **WHEN** the user is saved to and reloaded from SQLite storage
+- **THEN** its `is_admin` column holds `1`
+- **AND** the reloaded user reports `isAdmin` `true`
+
+#### Scenario: A bad admin flag value is rejected
+
+- **GIVEN** a `users` row whose `is_admin` column holds `2`
+- **WHEN** the user repository loads that row
+- **THEN** it throws a `StorageError`
 
 #### Scenario: A high-score row keeps every field
 
@@ -222,7 +240,7 @@ The SQLite implementation SHALL set `PRAGMA journal_mode = WAL` and `PRAGMA sync
 - **AND** the store sets no journal mode on that file
 
 ### Requirement: A new schema version resets game, session, and high-score rows
-The SQLite store SHALL create the current tables and SHALL write `PRAGMA user_version = 5` on every open. It SHALL NOT repair the shape of an existing table. `scripts/migrate-db.mjs` SHALL add a missing `user_settings.updated` column, SHALL keep every settings row, and SHALL drop no table. An open of a version `5` file SHALL keep every row. An open of a new file SHALL drop nothing.
+The SQLite store SHALL create the current tables and SHALL write `PRAGMA user_version = 6` on every open. It SHALL NOT repair the shape of an existing table. `scripts/migrate-db.mjs` SHALL add a missing `user_settings.updated` column, SHALL add a missing `users.is_admin` column, SHALL keep every row, and SHALL drop no table. An open of a version `6` file SHALL keep every row. An open of a new file SHALL drop nothing.
 
 #### Scenario: A version 4 file gains the update column
 
@@ -231,21 +249,31 @@ The SQLite store SHALL create the current tables and SHALL write `PRAGMA user_ve
   it
 - **THEN** the user and the settings document load unchanged
 - **AND** the document reports `updated` `null`
-- **AND** `PRAGMA user_version` reports `5`
+- **AND** the user reports `isAdmin` `false`
+- **AND** `PRAGMA user_version` reports `6`
 
-#### Scenario: A repeated open keeps the version 5 rows
+#### Scenario: A version 5 file gains the admin column
 
-- **GIVEN** a version `5` file with one user, one game, and one settings document
+- **GIVEN** a version `5` file with one user
+- **WHEN** the migration script runs on that file and `createSqliteStorage` opens
+  it
+- **THEN** the user loads unchanged
+- **AND** the user reports `isAdmin` `false`
+- **AND** `PRAGMA user_version` reports `6`
+
+#### Scenario: A repeated open keeps the version 6 rows
+
+- **GIVEN** a version `6` file with one user, one game, and one settings document
 - **WHEN** `createSqliteStorage` opens the file again
 - **THEN** the user, game, and settings rows load unchanged
 - **AND** the store drops no table
 
-#### Scenario: A new file starts empty at version 5
+#### Scenario: A new file starts empty at version 6
 
 - **GIVEN** a data file path that does not exist yet
 - **WHEN** `createSqliteStorage` opens that path
 - **THEN** every collection loads empty
-- **AND** `PRAGMA user_version` reports `5`
+- **AND** `PRAGMA user_version` reports `6`
 
 ### Requirement: A stored achievement date is a UTC date string
 

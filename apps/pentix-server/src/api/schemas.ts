@@ -329,6 +329,7 @@ export const UserSchema = z
     name: NameTextSchema,
     type: UserTypeSchema,
     engineId: EngineIdSchema.optional(),
+    isAdmin: z.boolean(),
   })
   .openapi('User') satisfies z.ZodType<User>
 

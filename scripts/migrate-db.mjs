@@ -112,6 +112,15 @@ if (
 }
 if (
   addColumn(
+    'users',
+    'is_admin',
+    'ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0',
+  )
+) {
+  added.push('users.is_admin')
+}
+if (
+  addColumn(
     'game_sessions',
     'status',
     'ALTER TABLE game_sessions ADD COLUMN status TEXT',

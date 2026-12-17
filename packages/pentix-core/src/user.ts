@@ -27,6 +27,8 @@ export interface User {
   readonly type: UserType
   /** The demo engine an AI user belongs to. Absent on a human user. */
   readonly engineId?: DemoEngineId
+  /** True only for an operator user. A new user is not an admin. */
+  readonly isAdmin: boolean
 }
 
 export interface CreateUserOptions {
@@ -35,6 +37,8 @@ export interface CreateUserOptions {
   /** Defaults to `human`. */
   readonly type?: UserType
   readonly engineId?: DemoEngineId
+  /** Defaults to `false`. */
+  readonly isAdmin?: boolean
 }
 
 export function createUser(options: CreateUserOptions): User {
@@ -43,11 +47,19 @@ export function createUser(options: CreateUserOptions): User {
       ? undefined
       : requireNonEmptyText(options.engineId, 'User engineId')
 
+  if (
+    options.isAdmin !== undefined &&
+    typeof options.isAdmin !== 'boolean'
+  ) {
+    throw new Error('User isAdmin must be a boolean.')
+  }
+
   return Object.freeze({
     id: requireNonEmptyText(options.id, 'User id'),
     name: requireNonEmptyText(options.name, 'User name'),
     type: options.type ?? 'human',
     ...(engineId === undefined ? {} : { engineId }),
+    isAdmin: options.isAdmin ?? false,
   })
 }
 
