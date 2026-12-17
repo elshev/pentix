@@ -50,6 +50,9 @@ import {
   DemoEngineRegistry,
   actionsToward,
   adaptAuthoredPlan,
+  comparePentixClear,
+  comparePentixGapDecrease,
+  scorePentixCandidate,
   builtInDemoEngines,
   chatGpt6LunaExtraHighDemoEngine,
   defaultDemoEngineIds,
@@ -97,11 +100,6 @@ import {
   replayPentixGameSession,
   toGameSessionResult,
 } from '#pentix/core'
-import {
-  comparePentixClear,
-  comparePentixGapDecrease,
-  scorePentixCandidate,
-} from '#pentix/core-internal'
 
 const expectedCatalog = [
   [0, '1Line', 'none', [[0, 0]]],
@@ -1966,7 +1964,7 @@ test('the pentix engine enters a pocket with a last-tick action', () => {
   assert.equal(log, 'HR')
 })
 
-test('the pentix engine takes a large clear in branch 1', () => {
+test('the pentix engine takes a clear in branch 2', () => {
   // ...
   // ...
   // .##
@@ -1977,7 +1975,7 @@ test('the pentix engine takes a large clear in branch 1', () => {
   assert.equal(log, 'H')
 })
 
-test('the pentix engine takes a three-mino clear in branch 1', () => {
+test('the pentix engine takes a three-mino clear in branch 2', () => {
   // .....
   // .....
   // ##...
@@ -1994,7 +1992,7 @@ test('the pentix engine takes a three-mino clear in branch 1', () => {
   assert.equal(log, 'H')
 })
 
-test('the pentix engine takes a one-row clear in branch 2', () => {
+test('the pentix engine takes a one-row clear in branch 3', () => {
   // ......
   // ......
   // ......
@@ -2013,7 +2011,7 @@ test('the pentix engine takes a one-row clear in branch 2', () => {
   assert.equal(log, 'H')
 })
 
-test('the pentix engine prefers the fewest new holes in branch 4', () => {
+test('the pentix engine prefers the fewest holes in the last branch', () => {
   // ....
   // ....
   // ....

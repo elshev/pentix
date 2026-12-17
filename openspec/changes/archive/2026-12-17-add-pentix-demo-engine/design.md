@@ -6,7 +6,7 @@
 
 The main board opens on `delphi5`. `MAIN_DEMO_ENGINE_ID` in the browser client and `DEFAULT_DEMO_ENGINE_ID` in the shared core both name it. The rail excludes `delphi5` and `random`. This change gives the main board to `pentix` and a rail slot to `delphi5`.
 
-The maintainer defined a new placement rule. It groups candidates into four branches. It ranks them by cleared lines, board holes, piece density, piece top row, hole stack, and cleared-row height. The rule has no implementation today.
+The maintainer defined a new placement rule. It groups candidates into seven branches. It ranks them by gap count, cleared lines, piece density, piece position, hole stack, and cleared-row height. The rule has no implementation today.
 
 Constraints:
 
@@ -114,7 +114,7 @@ The highest-ranked branch with a candidate decides the placement. Lower branches
 
 `packages/pentix-core/src/demo-engines/pentix-demo-engine.ts` exports `id` `pentix`, `name` `Pentix`, `provider` `Pentix`, a one-sentence `description`, and `plan`.
 
-The description is: "Scores every reachable placement and picks the best by cleared lines, piece density, piece top row, hole stack, and cleared-row height."
+The description is: "Scores every reachable placement after the line clears and picks the best by gap count, cleared lines, piece density, piece position, hole stack, and cleared-row height."
 
 `demo-engines/index.ts` imports the module and names the constant `pentixDemoEngine`. It appends the engine to `builtInDemoEngines` after `qwen4MaxXhighDemoEngine`. The catalog holds sixteen engines. `packages/pentix-core/src/index.ts` adds the named export.
 

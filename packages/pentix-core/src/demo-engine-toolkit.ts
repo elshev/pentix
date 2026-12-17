@@ -36,6 +36,16 @@ export type {
   DemoPosition,
 } from './demo-actions.js'
 export { planDemoDestinationForOrientations } from './demo.js'
+export {
+  comparePentixClear,
+  comparePentixClearNoGap,
+  comparePentixGapDecrease,
+  comparePentixGapFirst,
+  comparePentixHoleFirst,
+  comparePentixLast,
+  scorePentixCandidate,
+} from './pentix-demo-engine-metrics.js'
+export type { PentixMetrics } from './pentix-demo-engine-metrics.js'
 export type {
   DemoDestination,
   DemoOrientationDestination,

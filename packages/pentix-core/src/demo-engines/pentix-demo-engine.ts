@@ -1,6 +1,6 @@
 /**
  * The Pentix engine: a state graph finds every reachable final placement, and a
- * four-branch comparator picks the best one.
+ * seven-branch comparator picks the best one.
  *
  * The graph models the demo rhythm Action then Tick. A state is the rotation
  * point and an orientation index. A non-drop action is followed by one gravity
@@ -17,8 +17,8 @@ import {
   comparePentixHoleFirst,
   comparePentixLast,
   scorePentixCandidate,
-} from '../pentix-demo-engine-metrics.js'
-import type { PentixMetrics } from '../pentix-demo-engine-metrics.js'
+} from '../demo-engine-toolkit.js'
+import type { PentixMetrics } from '../demo-engine-toolkit.js'
 import type {
   DemoActionLog,
   DemoBoard,
@@ -31,7 +31,7 @@ export const id = 'pentix'
 export const name = 'Pentix'
 export const provider = 'Pentix'
 export const description =
-  'Scores every reachable placement after the line clears and picks the best by cleared lines, remaining-minos density, piece top row, hole stack, and cleared-row height.'
+  'Scores every reachable placement after the line clears and picks the best by gap count, cleared lines, piece density, piece position, hole stack, and cleared-row height.'
 
 interface State {
   readonly row: number

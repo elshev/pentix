@@ -2,8 +2,8 @@
  * The Pentix placement metrics and comparator chains, kept apart from the state
  * graph so a unit test can score one placement.
  *
- * This module is internal to `pentix-core`. It is not re-exported by the package
- * index.
+ * This module sits behind the demo-engine toolkit and `pentix-core` public
+ * index, so a test can score one placement without a second import subpath.
  */
 import type { DemoBoard, DemoPieceCell } from './demo-engine-toolkit.js'
 
