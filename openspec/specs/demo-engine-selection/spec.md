@@ -5,14 +5,14 @@ TBD - created by archiving change select-demo-engines. Update Purpose after arch
 ## Requirements
 ### Requirement: The rail chooses from the AI-authored catalog
 
-The browser client SHALL build the rail from an available engine set, not from the registry's first twelve entries. The available set SHALL be every registered engine whose id is neither `delphi5` nor `random`. The available set SHALL preserve registry order. The main board's attract-demo engine SHALL NOT join the available set.
+The browser client SHALL build the rail from an available engine set, not from the registry's first twelve entries. The available set SHALL be every registered engine whose id is neither `pentix` nor `random`. The available set SHALL hold `delphi5`, because `delphi5` is selectable after this change. The available set SHALL preserve registry order. The main board's attract-demo engine SHALL NOT join the available set.
 
 #### Scenario: The available set excludes the main-board and random engines
 
 - **GIVEN** the built-in catalog
 - **WHEN** the client reads the available demo engines
-- **THEN** the set holds `claude-opus-5-5-extra`, `claude-sonnet-5-5-extra`, `deepseek-v4-flash-1107-max`, `deepseek-v4-pro-max`, `glm-5-3-flash-extra`, `glm-5-3-max`, `minimax-m3-1-flash-extra`, `minimax-m4-xhigh`, `chat-gpt-6-luna-extra-high`, `gemini-4-argon-high`, `kimi-k3-1-pro-max`, `mimo-v2-6-pro-max`, and `qwen-4-max-xhigh`
-- **AND** the set holds no `delphi5`
+- **THEN** the set holds `delphi5`, `claude-opus-5-5-extra`, `claude-sonnet-5-5-extra`, `deepseek-v4-flash-1107-max`, `deepseek-v4-pro-max`, `glm-5-3-flash-extra`, `minimax-m3-1-flash-extra`, `chat-gpt-6-luna-extra-high`, `gemini-4-argon-high`, `glm-5-3-max`, `kimi-k3-1-pro-max`, `mimo-v2-6-pro-max`, `minimax-m4-xhigh`, and `qwen-4-max-xhigh`
+- **AND** the set holds no `pentix`
 - **AND** the set holds no `random`
 
 #### Scenario: The chooser lists the available engines in catalog order
@@ -22,7 +22,7 @@ The browser client SHALL build the rail from an available engine set, not from t
 - **THEN** every row names one available engine
 - **AND** the rows follow catalog order
 - **AND** no provider heading groups the rows
-- **AND** no row names `delphi5` or `random`
+- **AND** no row names `pentix` or `random`
 
 ### Requirement: The default selection prefers different providers
 
@@ -30,16 +30,17 @@ The browser client SHALL build the rail from an available engine set, not from t
 
 #### Scenario: The default fills one engine per provider first
 
-- **GIVEN** the built-in catalog and nine providers
+- **GIVEN** the built-in catalog and ten providers
 - **WHEN** the client reads the default selection
 - **THEN** the list holds four ids
 - **AND** the four ids name four different providers
-- **AND** the ids are `claude-opus-5-5-extra`, `deepseek-v4-flash-1107-max`, `glm-5-3-flash-extra`, and `minimax-m3-1-flash-extra`, in that order
+- **AND** the ids are `delphi5`, `claude-opus-5-5-extra`, `deepseek-v4-flash-1107-max`, and `glm-5-3-flash-extra`, in that order
+- **AND** the list holds no `pentix`
 
-#### Scenario: The default excludes the main-board and random engines
+#### Scenario: The default excludes the main engine and the random engine
 
 - **WHEN** the client reads the default selection
-- **THEN** the list holds no `delphi5`
+- **THEN** the list holds no `pentix`
 - **AND** the list holds no `random`
 
 #### Scenario: A small catalog fills its available engines
@@ -168,12 +169,12 @@ An applied selection SHALL replace the rail's demo boards with fresh sessions fo
 - **THEN** the player session keeps advancing
 - **AND** the rail boards keep advancing
 
-#### Scenario: The main board stays Delphi 5 on first load
+#### Scenario: The main board stays Pentix on first load
 
 - **GIVEN** a fresh page with no stored selection
 - **WHEN** the first board set opens
-- **THEN** the main board's attract demo engine is `delphi5`
-- **AND** no rail board is `delphi5`
+- **THEN** the main board's attract demo engine is `pentix`
+- **AND** the first rail board is `delphi5`
 
 ### Requirement: A replay runs every selected engine
 

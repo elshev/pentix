@@ -6,7 +6,7 @@ Define the demo-engine contract in `pentix-core`, the registry that resolves eng
 ## Requirements
 ### Requirement: The shared core exposes a demo-engine contract
 
-`pentix-core` SHALL define a demo engine as a named planning strategy with a stable `id`, a human-readable `name`, a non-empty one-sentence `description`, and exactly one operation, `plan(board, piece, position)`. That operation SHALL return a `DemoActionLog` for the active piece. `board` SHALL be the visible board as rows of `0` (free) and `1` (occupied). `piece` SHALL be the active piece's reachable orientations, each a list of cells relative to the rotation point. The current orientation comes first, and each `C` selects the next. `position` SHALL be the rotation point on the board. A `DemoActionLog` SHALL be a string of demo action codes from the shared alphabet: `L` (move left), `R` (move right), `C` (rotate clockwise), `A` (rotate anticlockwise), and `H` (hard drop). The log SHALL NOT contain `T` (tick): ticks belong to the demo driver, which applies Action then Tick. The alphabet SHALL be the session action vocabulary without `T`, defined once in the shared core rather than declared again. An empty log SHALL mean the engine has no actions for that piece. A log SHALL be permitted to carry exactly one code after its `H`. That code SHALL be the piece's last-tick move, one lateral action (`L` or `R`). The driver SHALL apply it after the hard drop and before that interval's gravity tick. The piece can then side-step one column into a placement a straight drop cannot reach. A log SHALL NOT carry more than one last-tick move. It SHALL NOT carry `C`, `A`, or a second `H` after the drop. An engine that plans no side-step SHALL end its log with `H`. The destination the classic planner returns SHALL carry the last-tick move (`L`, `R`, or none). The shared toolkit SHALL let an engine emit it with one call, `actionsToward(orientation, position, column, lastTickMove)`. An engine SHALL plan only. It SHALL NOT mutate the board, piece, or position, advance gravity, or move or rotate the active piece itself. It SHALL NOT lock a piece, side-step a piece itself, score, or detect game over. The three inputs SHALL be unchanged when the call returns.
+`pentix-core` SHALL define a demo engine as a named planning strategy with a stable `id`, a human-readable `name`, a non-empty one-sentence `description`, and exactly one operation, `plan(board, piece, position)`. That operation SHALL return a `DemoActionLog` for the active piece. `board` SHALL be the visible board as rows of `0` (free) and `1` (occupied). `piece` SHALL be the active piece's reachable orientations, each a list of cells relative to the rotation point. The current orientation comes first, and each `C` selects the next. `position` SHALL be the rotation point on the board. A `DemoActionLog` SHALL be a string of demo action codes from the shared alphabet: `L` (move left), `R` (move right), `C` (rotate clockwise), `A` (rotate anticlockwise), and `H` (hard drop). The log SHALL NOT contain `T` (tick): ticks belong to the demo driver, which applies Action then Tick. The alphabet SHALL be the session action vocabulary without `T`, defined once in the shared core rather than declared again. An empty log SHALL mean the engine has no actions for that piece. A log SHALL be permitted to carry exactly one code after its `H`. That code SHALL be the piece's last-tick action, one of `L`, `R`, `C`, or `A`. The driver SHALL apply it after the hard drop and before that interval's gravity tick. The piece can then move one column, or rotate, into a placement a straight drop cannot reach. A log SHALL NOT carry more than one last-tick action. It SHALL NOT carry a second `H` after the drop. An engine that plans no last-tick action SHALL end its log with `H`. The destination the classic planner returns SHALL carry the last-tick move (`L`, `R`, or none). The shared toolkit SHALL let an engine emit it with one call, `actionsToward(orientation, position, column, lastTickMove)`. An engine SHALL plan only. It SHALL NOT mutate the board, piece, or position, advance gravity, or move or rotate the active piece itself. It SHALL NOT lock a piece, side-step a piece itself, score, or detect game over. The three inputs SHALL be unchanged when the call returns.
 
 #### Scenario: An engine plans an action log for the active piece
 
@@ -29,13 +29,13 @@ Define the demo-engine contract in `pentix-core`, the registry that resolves eng
 - **THEN** the returned log contains no `T`
 - **AND** the driver, not the engine, advances gravity
 
-#### Scenario: A log plans its last-tick side-step after the drop
+#### Scenario: A log plans its last-tick action after the drop
 
-- **GIVEN** a board on which the best placement is reachable only by dropping in the neighbouring column and side-stepping one column on the last tick
+- **GIVEN** a board on which the best placement is reachable only by dropping in a neighbouring column and acting on the last tick
 - **WHEN** the engine's `plan` returns
-- **THEN** the log ends with `H` followed by exactly one `L` or `R` code
-- **AND** that code points from the drop column toward the settlement column
-- **AND** the log carries no rotation or second drop after `H`
+- **THEN** the log ends with `H` followed by exactly one `L`, `R`, `C`, or `A` code
+- **AND** that code reaches the settlement placement
+- **AND** the log carries no second drop after `H`
 
 #### Scenario: A log without a side-step ends with the drop
 
@@ -60,7 +60,7 @@ Define the demo-engine contract in `pentix-core`, the registry that resolves eng
 
 ### Requirement: A demo engine registry resolves engines by id
 
-`pentix-core` SHALL provide a demo engine registry. The registry SHALL register engines under their `id` and resolve a registered engine by id. It SHALL list the registered engines in registration order. It SHALL also summarize them as `{ id, name, description, provider }` for consumers that render engines but never plan with them. Registration SHALL reject an engine whose `id` is not a non-empty lowercase kebab-case token. It SHALL reject an engine whose `name`, `description`, or `provider` is empty. It SHALL reject an engine whose `plan` is not a function. Every rejection SHALL raise an error that names the engine or the offending member. The registry SHALL reject a duplicate id and SHALL reject an unknown id with an error that names the id. The engine contract, the action alphabet, the registry, the default engine id, and every built-in engine SHALL be exported from the `pentix-core` public API. The default engine id SHALL be `delphi5`.
+`pentix-core` SHALL provide a demo engine registry. The registry SHALL register engines under their `id` and resolve a registered engine by id. It SHALL list the registered engines in registration order. It SHALL also summarize them as `{ id, name, description, provider }` for consumers that render engines but never plan with them. Registration SHALL reject an engine whose `id` is not a non-empty lowercase kebab-case token. It SHALL reject an engine whose `name`, `description`, or `provider` is empty. It SHALL reject an engine whose `plan` is not a function. Every rejection SHALL raise an error that names the engine or the offending member. The registry SHALL reject a duplicate id and SHALL reject an unknown id with an error that names the id. The engine contract, the action alphabet, the registry, the default engine id, and every built-in engine SHALL be exported from the `pentix-core` public API. The default engine id SHALL be `pentix`.
 
 #### Scenario: A registered engine is resolved by id
 
@@ -106,10 +106,10 @@ Define the demo-engine contract in `pentix-core`, the registry that resolves eng
 - **AND** every entry has a non-empty `provider`
 - **AND** a summary exposes no planner
 
-#### Scenario: The default engine is the classic heuristic
+#### Scenario: The default engine is the Pentix engine
 
 - **WHEN** the client resolves the default demo engine
-- **THEN** it receives the engine with id `delphi5`
+- **THEN** it receives the engine with id `pentix`
 
 ### Requirement: The `delphi5` engine preserves the classic heuristic
 
@@ -192,13 +192,13 @@ Every demo engine SHALL live in its own TypeScript module under `packages/pentix
 - **GIVEN** the demo-engine folder
 - **WHEN** its modules are listed
 - **THEN** each engine module is named `<engine-id>-demo-engine.ts`
-- **AND** the built-in modules are `delphi5-demo-engine.ts`, `random-demo-engine.ts`, `claude-opus-5-5-extra-demo-engine.ts`, `claude-sonnet-5-5-extra-demo-engine.ts`, `deepseek-v4-flash-1107-max-demo-engine.ts`, `deepseek-v4-pro-max-demo-engine.ts`, `glm-5-3-flash-extra-demo-engine.ts`, `glm-5-3-max-demo-engine.ts`, `minimax-m3-1-flash-extra-demo-engine.ts`, `minimax-m4-xhigh-demo-engine.ts`, `chat-gpt-6-luna-extra-high-demo-engine.ts`, `gemini-4-argon-high-demo-engine.ts`, `kimi-k3-1-pro-max-demo-engine.ts`, `mimo-v2-6-pro-max-demo-engine.ts`, and `qwen-4-max-xhigh-demo-engine.ts`
+- **AND** the built-in modules are `delphi5-demo-engine.ts`, `random-demo-engine.ts`, `claude-opus-5-5-extra-demo-engine.ts`, `claude-sonnet-5-5-extra-demo-engine.ts`, `deepseek-v4-flash-1107-max-demo-engine.ts`, `deepseek-v4-pro-max-demo-engine.ts`, `glm-5-3-flash-extra-demo-engine.ts`, `glm-5-3-max-demo-engine.ts`, `minimax-m3-1-flash-extra-demo-engine.ts`, `minimax-m4-xhigh-demo-engine.ts`, `chat-gpt-6-luna-extra-high-demo-engine.ts`, `gemini-4-argon-high-demo-engine.ts`, `kimi-k3-1-pro-max-demo-engine.ts`, `mimo-v2-6-pro-max-demo-engine.ts`, `qwen-4-max-xhigh-demo-engine.ts`, and `pentix-demo-engine.ts`
 - **AND** no module is named `qwen-4-max-demo-engine.ts`
 - **AND** every module's `id` equals its file-name prefix
 
 #### Scenario: The built-in engines follow the module convention
 
-- **GIVEN** every built-in engine, the two classic ones and the thirteen authored ones
+- **GIVEN** every built-in engine, the two classic ones, the hand-written `pentix` engine, and the thirteen authored ones
 - **WHEN** their modules are inspected
 - **THEN** each exports `id`, `name`, `description`, `provider`, and `plan`
 - **AND** each `description` is non-empty
@@ -222,15 +222,16 @@ Every demo engine SHALL live in its own TypeScript module under `packages/pentix
 
 ### Requirement: AI-authored engines join the catalog under a self-describing id
 
-`pentix-core` SHALL register the AI-authored planners produced from `docs/demo-engine-task.md` as built-in demo engines, after the existing `delphi5` and `random` engines, in this catalog order: `claude-opus-5-5-extra`, `claude-sonnet-5-5-extra`, `deepseek-v4-flash-1107-max`, `deepseek-v4-pro-max`, `glm-5-3-flash-extra`, `minimax-m3-1-flash-extra`, `chat-gpt-6-luna-extra-high`, `gemini-4-argon-high`, `glm-5-3-max`, `kimi-k3-1-pro-max`, `mimo-v2-6-pro-max`, `minimax-m4-xhigh`, and `qwen-4-max-xhigh`. The `qwen-4-max` module SHALL NOT be registered, because `qwen-4-max-xhigh` replaces it. The `GigaChat` answer SHALL NOT be registered, because it adds no strategy the other engines do not cover. An AI-authored engine module SHALL be named `<engine-id>-demo-engine.ts`. `<engine-id>` SHALL follow `<vendor>-<version>[-<variant>]-<mode>` in lowercase kebab-case. Every optional segment SHALL keep its stated position. `<vendor>` is the model family. `<version>` is the version, with dots written as dashes and the model's `v`/`M`/`K` prefix kept. `<variant>` is the optional size or build token. `<mode>` is the reasoning mode named by the source (`extra`, `high`, `max`, `xhigh`). A segment the source name does not provide SHALL be omitted rather than invented. The bracketed reproduction note SHALL NOT appear in the id. That note covers thinking time, `Chat`, and credit or cost commentary. Each module SHALL export the display `name` in the model's own capitalization. Each module SHALL also export a `description` that repeats the name in more detail. That description SHALL include the bracketed note when the source run had one.
+`pentix-core` SHALL register the AI-authored planners produced from `docs/demo-engine-task.md` as built-in demo engines, after the existing `delphi5` and `random` engines, in this catalog order: `claude-opus-5-5-extra`, `claude-sonnet-5-5-extra`, `deepseek-v4-flash-1107-max`, `deepseek-v4-pro-max`, `glm-5-3-flash-extra`, `minimax-m3-1-flash-extra`, `chat-gpt-6-luna-extra-high`, `gemini-4-argon-high`, `glm-5-3-max`, `kimi-k3-1-pro-max`, `mimo-v2-6-pro-max`, `minimax-m4-xhigh`, and `qwen-4-max-xhigh`. The `qwen-4-max` module SHALL NOT be registered, because `qwen-4-max-xhigh` replaces it. The `GigaChat` answer SHALL NOT be registered, because it adds no strategy the other engines do not cover. The hand-written `pentix` engine SHALL follow the authored engines in the catalog. An AI-authored engine module SHALL be named `<engine-id>-demo-engine.ts`. `<engine-id>` SHALL follow `<vendor>-<version>[-<variant>]-<mode>` in lowercase kebab-case. Every optional segment SHALL keep its stated position. `<vendor>` is the model family. `<version>` is the version, with dots written as dashes and the model's `v`/`M`/`K` prefix kept. `<variant>` is the optional size or build token. `<mode>` is the reasoning mode named by the source (`extra`, `high`, `max`, `xhigh`). A segment the source name does not provide SHALL be omitted rather than invented. The bracketed reproduction note SHALL NOT appear in the id. That note covers thinking time, `Chat`, and credit or cost commentary. Each module SHALL export the display `name` in the model's own capitalization. Each module SHALL also export a `description` that repeats the name in more detail. That description SHALL include the bracketed note when the source run had one.
 
-#### Scenario: The catalog lists the authored engines after the built-ins
+#### Scenario: The catalog lists the authored engines before `pentix`
 
 - **GIVEN** the built-in demo-engine catalog
 - **WHEN** a consumer lists the engine ids
 - **THEN** the list starts with `delphi5` and `random`
 - **AND** it continues with `claude-opus-5-5-extra`, `claude-sonnet-5-5-extra`, `deepseek-v4-flash-1107-max`, `deepseek-v4-pro-max`, `glm-5-3-flash-extra`, `minimax-m3-1-flash-extra`, `chat-gpt-6-luna-extra-high`, `gemini-4-argon-high`, `glm-5-3-max`, `kimi-k3-1-pro-max`, `mimo-v2-6-pro-max`, `minimax-m4-xhigh`, and `qwen-4-max-xhigh` in that order
-- **AND** the list holds fifteen engines in total
+- **AND** the list ends with `pentix`
+- **AND** the list holds sixteen engines in total
 - **AND** no engine with id `qwen-4-max` is registered
 - **AND** no engine with id `gigachat` is registered
 
@@ -274,7 +275,7 @@ Every demo engine SHALL live in its own TypeScript module under `packages/pentix
 
 ### Requirement: A plan drops before it side-steps
 
-An engine's action log SHALL end at `H` whenever the placement it chose is reachable by a straight drop in the target column. The single post-drop lateral code SHALL be emitted only when the chosen placement cannot be reached by a straight drop. Such a placement is a pocket under an overhang. Only a drop in a neighbouring column followed by one side-step can enter that pocket. When the log carries that code, it SHALL still be the final character, with no rotation or second hard drop after it. An engine that does not need a side-step SHALL NOT emit one. A plan for a placement reachable by a drop SHALL be the same log with the trailing code removed.
+An engine's action log SHALL end at `H` whenever the placement it chose is reachable by a straight drop in the target column. The single post-drop action code SHALL be emitted only when the chosen placement cannot be reached by a straight drop. Such a placement is a pocket under an overhang. Only a drop in a neighbouring column followed by one last-tick action can enter that pocket. When the log carries that code, it SHALL still be the final character, with no second hard drop after it. An engine that does not need a last-tick action SHALL NOT emit one. A plan for a placement reachable by a drop SHALL be the same log with the trailing code removed.
 
 #### Scenario: A drop-reachable placement ends at the drop
 
@@ -294,12 +295,12 @@ An engine's action log SHALL end at `H` whenever the placement it chose is reach
 
 - **GIVEN** a board whose best placement sits under an overhanging settled cell, reachable only by dropping one column aside and side-stepping on the last tick
 - **WHEN** the engine plans that placement
-- **THEN** the log ends with `H` followed by exactly one `L` or `R`
-- **AND** no rotation or second drop follows it
+- **THEN** the log ends with `H` followed by exactly one `L`, `R`, `C`, or `A`
+- **AND** no second drop follows it
 
 ### Requirement: An authored plan function is adapted by one shared wrapper
 
-`pentix-core` SHALL provide one shared adapter on the demo-engine toolkit that turns an authored plan function — typed `(board: number[][], piece: { row: number; column: number }[][], position: { row: number; column: number }) => string` — into a contract `plan(board, piece, position): DemoActionLog`. On every call the adapter SHALL deep-copy the read-only board rows and piece cells into fresh mutable arrays. It SHALL clone the position. It SHALL run the authored function inside `try`/`catch` and return the empty log when the function throws. It SHALL normalize the result to a legal log. It SHALL keep only `L`, `R`, `C`, `A`, and `H`. It SHALL keep at most one `L` or `R` after the first `H`. It SHALL drop everything after that code. The adapter SHALL return the empty log for an empty result or a non-string result. Every AI-authored engine module SHALL expose `plan` through that adapter and SHALL keep the authored body as its planner. It SHALL NOT hand-edit the strategy.
+`pentix-core` SHALL provide one shared adapter on the demo-engine toolkit that turns an authored plan function — typed `(board: number[][], piece: { row: number; column: number }[][], position: { row: number; column: number }) => string` — into a contract `plan(board, piece, position): DemoActionLog`. On every call the adapter SHALL deep-copy the read-only board rows and piece cells into fresh mutable arrays. It SHALL clone the position. It SHALL run the authored function inside `try`/`catch` and return the empty log when the function throws. It SHALL normalize the result to a legal log. It SHALL keep only `L`, `R`, `C`, `A`, and `H`. It SHALL keep at most one `L`, `R`, `C`, or `A` after the first `H`. It SHALL drop everything after that code. The adapter SHALL return the empty log for an empty result or a non-string result. Every AI-authored engine module SHALL expose `plan` through that adapter and SHALL keep the authored body as its planner. It SHALL NOT hand-edit the strategy.
 
 #### Scenario: The contract inputs are copied before the authored plan runs
 
@@ -319,7 +320,7 @@ An engine's action log SHALL end at `H` whenever the placement it chose is reach
 - **GIVEN** an authored plan that returns `"RHHLC"`
 - **WHEN** the adapter normalizes the result
 - **THEN** the returned log is `RHL`
-- **AND** no rotation or second drop follows the first `H`
+- **AND** no second drop follows the first `H`
 
 #### Scenario: A throwing plan yields no actions
 
@@ -350,4 +351,145 @@ Every `DemoEngine` SHALL expose a non-empty `provider` string beside `id`, `name
 - **WHEN** the registry registers it
 - **THEN** the registry raises an error that names the engine or the provider
 - **AND** the registry keeps the engines it already accepted
+
+### Requirement: The `pentix` engine ranks placements by selection branches
+
+`pentix-core` SHALL register a hand-written demo engine with id `pentix`, name `Pentix`, provider `Pentix`, and a non-empty description. The engine SHALL be the registry default and the main board's attract engine. Its `plan` SHALL select one placement from a candidate set and return the action log that reaches it.
+
+The engine SHALL search a graph of action-slot states. A state SHALL be `(row, column, orientationIndex)`, and the start state SHALL be the received position and orientation `0`. From a state, the engine SHALL apply `L`, `R`, `C`, or `A` when every cell fits inside the board and no settled cell blocks it. It SHALL then apply one gravity tick. It SHALL add the next state only when that tick moves the piece down.
+
+From every state, the engine SHALL add two candidate families. The first is `H` to the lowest row of the state's column and orientation. The second is `H` followed by one `L`, `R`, `C`, or `A` when every cell fits, settled by gravity. Candidate cells SHALL be the settled cells. The engine SHALL drop a candidate whose occupied cell set equals another candidate's set. The log SHALL be the parent action chain, then `H`, then the optional action. A log SHALL end at `H` or at exactly one `L`, `R`, `C`, or `A` after `H`. A log SHALL NOT carry a second `H`. A rotation SHALL use an in-place fit check and SHALL NOT model a wall kick.
+
+For each candidate, the engine SHALL place the piece on a copy of the board. It SHALL remove every full row with the game's row shift. It SHALL then compute these metrics on the resulting board.
+
+- `clearedLineCount` is the number of removed rows.
+- `holeCount` counts the empty cells with at least one occupied cell above them in the same column, at any distance.
+- `newHoleCount` is `holeCount` of the result minus `holeCount` of the input board. It can be negative.
+- A well cell is an empty cell with an occupied cell or a board wall on both sides. No mino lies directly above it.
+- A deep well cell is a well cell with at least two well cells directly above in the same column. No occupied cell lies between them.
+- `deepWellCellCount` counts the deep well cells on the board.
+- `gapCount` is `holeCount + deepWellCellCount`. A cell that is both a hole and a deep well cell adds `2`.
+- `newGapCount` is `gapCount` of the result minus `gapCount` of the input board. It can be negative.
+- `holeStackCount` sums, over every hole, the count of occupied cells above that hole in its column.
+- `pieceDensityCount` sums, over every final candidate cell that survives the clears, the count of its `4` orthogonal neighbours that are occupied or outside the board. A border neighbour counts as occupied. The metric adds `4` for every final candidate cell that a clear removes.
+- `pieceTopRow` is the smallest row index among the final candidate cells that survive the clears. It is `-1` when every final candidate cell is cleared.
+- `pieceBottomRow` is the largest row index among the final candidate cells that survive the clears. It is `-1` when every final candidate cell is cleared.
+- `pieceLowestPosition` compares `pieceTopRow` high, then `pieceBottomRow` high.
+- `clearedTopRow` is the smallest row index among the removed rows before the removal, or the board height when the candidate clears no row.
+
+The engine SHALL keep the highest-ranked branch that holds a candidate, then SHALL rank that branch's candidates with this order.
+
+1. Branch 1 holds every candidate whose `newGapCount` is negative. It ranks by `gapCount` low, `clearedLineCount` high, `pieceDensityCount` high, `pieceLowestPosition`, `holeStackCount` low, then `clearedTopRow` low.
+2. Branch 2 holds every candidate whose `clearedLineCount` is positive and greater than or equal to the orientation's mino count minus `2`, when branch 1 holds no candidate. It ranks by `clearedLineCount` high, `gapCount` low, `pieceDensityCount` high, `pieceLowestPosition`, `holeStackCount` low, then `clearedTopRow` low.
+3. Branch 3 runs only when branch 1 and branch 2 hold no candidate. It holds every remaining candidate with a positive `clearedLineCount` and a `newGapCount` of zero or less. It ranks by `clearedLineCount` high, `pieceDensityCount` high, `pieceLowestPosition`, `holeStackCount` low, then `clearedTopRow` low.
+4. Branch 4 runs only when branches 1, 2, and 3 hold no candidate. It holds every remaining candidate with a positive `clearedLineCount` and a `newHoleCount` of zero or less. It ranks by `clearedLineCount` high, `gapCount` low, `pieceDensityCount` high, `pieceLowestPosition`, `holeStackCount` low, then `clearedTopRow` low.
+5. Branch 5 runs only when branches 1, 2, 3, and 4 hold no candidate. It holds every remaining candidate with a `newGapCount` of zero or less. It ranks by `holeCount` low, `pieceLowestPosition`, `pieceDensityCount` high, then `holeStackCount` low.
+6. Branch 6 runs only when branch 5 holds no candidate. It holds every remaining candidate with a `newHoleCount` of zero or less. It ranks by `gapCount` low, `pieceDensityCount` high, `pieceLowestPosition`, then `holeStackCount` low.
+7. Branch 7 runs when every remaining candidate raises the hole count. It ranks by `holeCount` low, `gapCount` low, `pieceDensityCount` high, `pieceLowestPosition`, then `holeStackCount` low.
+
+A remaining tie after the last comparator SHALL select one candidate uniformly at random. When the candidate set is empty, `plan` SHALL return the empty log. `plan` SHALL NOT mutate the board, the piece, or the position.
+
+The node tests for this engine SHALL display each compared placement as an ASCII board picture. Each picture SHALL use `#` for an occupied cell and `.` for a free cell, and SHALL keep the board rows in board order.
+
+#### Scenario: The candidate set includes a last-tick pocket
+
+- **GIVEN** a board whose only hole is a bottom-row cell under an overhang, with a clear drop column beside it
+- **WHEN** the `pentix` engine plans the one-mino piece
+- **THEN** its log ends with `H` and one `R`
+- **AND** the piece settles in the pocket
+- **AND** the resulting board holds no hole
+
+#### Scenario: The candidate set includes a last-tick rotation
+
+- **GIVEN** a board whose chosen placement is reachable only by a rotation after the drop
+- **WHEN** the `pentix` engine plans
+- **THEN** its log ends with `H` and one `C` or `A`
+- **AND** no second `H` follows it
+
+#### Scenario: The graph reaches a lower-row placement
+
+- **GIVEN** a board whose chosen placement is reachable only by a rotation at a lower row before the hard drop
+- **WHEN** the `pentix` engine plans
+- **THEN** the log carries that rotation before `H`
+- **AND** the piece settles in the chosen placement
+
+#### Scenario: A straight drop ends the log
+
+- **GIVEN** a board where the chosen placement is reachable by a straight drop
+- **WHEN** the `pentix` engine plans
+- **THEN** the log ends at `H`
+- **AND** no code follows it
+
+#### Scenario: A gap decrease outranks a large clear
+
+- **GIVEN** a board where one candidate lowers `gapCount` and another candidate clears three rows but raises `gapCount`
+- **WHEN** the `pentix` engine plans
+- **THEN** it chooses the candidate that lowers `gapCount`
+
+#### Scenario: Branch 2 outranks a hole-free one-line clear
+
+- **GIVEN** a board where one candidate clears three rows and adds a hole, and another candidate clears one row and adds no hole
+- **WHEN** the `pentix` engine plans
+- **THEN** it chooses the three-row clear
+- **AND** the result carries the extra hole
+
+#### Scenario: Branch 3 accepts a gap-neutral one-row clear
+
+- **GIVEN** a board where no candidate clears two rows, one candidate clears one row and adds no gap, and another clears no row
+- **WHEN** the `pentix` engine plans
+- **THEN** it chooses the one-row clear
+
+#### Scenario: Branch 5 prefers a lower piece top mino when no row clears
+
+- **GIVEN** a board where no candidate clears a row, every candidate adds no gap, the hole counts are equal, and the candidates differ in `pieceTopRow`
+- **WHEN** the `pentix` engine plans
+- **THEN** it chooses the candidate with the largest `pieceTopRow`
+
+#### Scenario: Last branch prefers the fewest holes
+
+- **GIVEN** a board where every candidate adds at least one hole and the candidates add different hole counts
+- **WHEN** the `pentix` engine plans
+- **THEN** it chooses the candidate with the smallest `holeCount`
+
+#### Scenario: Density and hole stack break a full tie
+
+- **GIVEN** two candidates with equal cleared lines, `newHoleCount`, and `pieceTopRow`
+- **WHEN** the candidates differ in `pieceDensityCount` and then in `holeStackCount`
+- **THEN** the engine chooses the higher `pieceDensityCount`
+- **AND** when that count also ties, it chooses the lower `holeStackCount`
+
+#### Scenario: The cleared row height breaks a clearing tie
+
+- **GIVEN** two candidates with equal cleared lines, density, `pieceTopRow`, and hole stack, and clears at different row heights
+- **WHEN** the `pentix` engine plans
+- **THEN** it chooses the candidate with the smaller `clearedTopRow`
+
+#### Scenario: A full tie uses the random source
+
+- **GIVEN** a board whose candidates tie on every comparator in their branch
+- **WHEN** `Math.random` answers `0`
+- **THEN** the engine chooses the first tied candidate
+- **AND** when `Math.random` answers a value close to `1`, it chooses the last tied candidate
+
+#### Scenario: A blocked board yields no actions
+
+- **GIVEN** a board on which the piece has no placement
+- **WHEN** the `pentix` engine plans
+- **THEN** it returns the empty log
+
+#### Scenario: The plan is legal and leaves its inputs unchanged
+
+- **GIVEN** any board with a placement
+- **WHEN** the `pentix` engine plans
+- **THEN** the log holds only `L`, `R`, `C`, `A`, and `H`
+- **AND** the log holds no `T`
+- **AND** the log ends at `H` or at exactly one `L`, `R`, `C`, or `A` after `H`
+- **AND** the board, the piece, and the position are unchanged
+
+#### Scenario: A placement test displays its board as ASCII
+
+- **GIVEN** the node test of a branch or a tiebreak
+- **WHEN** a reader opens the test
+- **THEN** the compared placement appears as rows of `#` and `.`
+- **AND** the rows follow board order from top to bottom
 

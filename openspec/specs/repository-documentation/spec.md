@@ -12,7 +12,7 @@ The documentation SHALL describe:
 
 - the glossary terms `Mino`, `Piece`, `Board`, `BoardCell`, `GameLevel`, `Tick`, `PentixGame`, `PentixGameSession`, `User`, `Demo engine`, `Provider`, `Demo engine selection`, and `Next piece`, using the vocabulary of `shared-game-primitives`, `game-piece-set`, and `game-session-start` (a piece has a single `key` and no `name` field),
 - the shared-code direction: `apps/pentix-web` (browser client), `apps/pentix-server` (`PentixServer`), and `packages/pentix-core`, which both applications consume,
-- the capabilities as built: the shared primitives and `GameSessionEngine`, the REST endpoints and their persistence, and the browser client. That client has a board, a statistics popup, a level selector, an attract demo, and a demo-board rail. The rail holds one board per selected AI engine. The default selection holds four engines and prefers one engine per provider. The main board keeps `delphi5`, and the rail excludes `delphi5` and `random`. The rail uses three columns for one to nine boards and four columns for ten to twelve boards. The three-column boards use the larger mino. The `Engines` chooser is a flat list in catalog order. Each row holds a checkbox, the name, and an `i` info hint that reveals the description. It applies the ordered selection and stores it as `game.demoEngines`. Fifteen built-in engines exist: the classic `delphi5` and `random` engines, followed by the thirteen AI-authored engines `claude-opus-5-5-extra`, `claude-sonnet-5-5-extra`, `deepseek-v4-flash-1107-max`, `deepseek-v4-pro-max`, `glm-5-3-flash-extra`, `minimax-m3-1-flash-extra`, `chat-gpt-6-luna-extra-high`, `gemini-4-argon-high`, `glm-5-3-max`, `kimi-k3-1-pro-max`, `mimo-v2-6-pro-max`, `minimax-m4-xhigh`, and `qwen-4-max-xhigh`. Every engine carries a `provider`. The capabilities also cover the one-module-per-engine convention that the registry loads, and the file-naming grammar `<vendor>-<version>[-<variant>]-<mode>-demo-engine.ts` that an AI-authored engine follows. That grammar makes the vendor, version, variant, and mode readable from the file name,
+- the capabilities as built: the shared primitives and `GameSessionEngine`, the REST endpoints and their persistence, and the browser client. That client has a board, a statistics popup, a level selector, an attract demo, and a demo-board rail. The rail holds one board per selected AI engine. The default selection holds four engines and prefers one engine per provider. The main board keeps `pentix`, and the rail excludes `pentix` and `random` while it offers `delphi5`. The rail uses three columns for one to nine boards and four columns for ten to twelve boards. The three-column boards use the larger mino. The `Engines` chooser is a flat list in catalog order. Each row holds a checkbox, the name, and an `i` info hint that reveals the description. It applies the ordered selection and stores it as `game.demoEngines`. Sixteen built-in engines exist: the classic `delphi5` and `random` engines, the thirteen AI-authored engines `claude-opus-5-5-extra`, `claude-sonnet-5-5-extra`, `deepseek-v4-flash-1107-max`, `deepseek-v4-pro-max`, `glm-5-3-flash-extra`, `minimax-m3-1-flash-extra`, `chat-gpt-6-luna-extra-high`, `gemini-4-argon-high`, `glm-5-3-max`, `kimi-k3-1-pro-max`, `mimo-v2-6-pro-max`, `minimax-m4-xhigh`, and `qwen-4-max-xhigh`, and the hand-written `pentix` engine in the last catalog position. The main board opens on `pentix`. Every engine carries a `provider`. The capabilities also cover the one-module-per-engine convention that the registry loads, and the file-naming grammar `<vendor>-<version>[-<variant>]-<mode>-demo-engine.ts` that an AI-authored engine follows. That grammar makes the vendor, version, variant, and mode readable from the file name,
 - and the capabilities that are not built yet, stated as such rather than as finished work.
 
 The documentation SHALL NOT describe shipped behaviour as future work. It SHALL NOT describe contracts that were removed. It SHALL NOT present a historical increment as the current scope.
@@ -51,11 +51,11 @@ The documentation SHALL NOT describe shipped behaviour as future work. It SHALL 
 - **AND** it describes the checkbox, the engine name, and the `i` info hint per row
 - **AND** it states that the chooser applies at most twelve engines
 
-#### Scenario: The AI-authored engines and their naming convention are documented
+#### Scenario: The built-in engines and their naming convention are documented
 
 - **GIVEN** a developer reading how demo engines are structured
 - **WHEN** they look for the built-in catalog and the engine module convention
-- **THEN** the documentation lists the fifteen built-in engines, the classic two first and the thirteen AI-authored ones after them
+- **THEN** the documentation lists the sixteen built-in engines, the classic two first, the thirteen AI-authored ones after them, and the hand-written `pentix` engine last
 - **AND** it states the `<vendor>-<version>[-<variant>]-<mode>-demo-engine.ts` grammar and what each segment means, and that the bracketed run note is not part of the id
 - **AND** it states that an authored plan function is wrapped by the shared adapter
 
@@ -76,7 +76,7 @@ The documentation SHALL NOT describe shipped behaviour as future work. It SHALL 
 
 ### Requirement: The repository documents how to author a demo engine
 
-The repository SHALL contain `docs/demo-engine-task.md`, a self-contained authoring brief that can be handed unchanged to an AI with no access to this repository. The brief SHALL ask only for the planning function, not for an engine id, name, description, file path, imports, or registration. The brief SHALL state the exact `plan(board, piece, position): string` signature and result type. It SHALL define `board` as rows of `0` (free) and `1` (occupied). It SHALL define `piece` as the active piece's reachable orientations, each a list of cells relative to its rotation point, whose point is `{ row: 0, column: 0 }`. It SHALL define `position` as the rotation point on the board. It SHALL explain that an absolute cell is `position + cell`. The brief SHALL explain the game and the action alphabet: `L` move left, `R` move right, `C` rotate clockwise, `A` rotate anticlockwise, and `H` hard drop. It SHALL state the rule that only `L`, `R`, `C`, `A`, and `H` are accepted. It SHALL explain the driving rhythm: a piece appears, then one tick follows every action and moves the piece down or locks it. One more action is allowed at the last position before the locking tick. The brief SHALL explain the rotation and wall-kick rules, with the advice to rotate before moving. It SHALL explain what the function may and may not do. The brief SHALL list every block of the shared catalog, all 29 pieces, with key, rotation mode, and cell offsets. Each block SHALL have a shape diagram that marks the rotation point. An author can then reason about the whole piece set without repository access. The brief SHALL state which rotation mode gives how many reachable orientations. The brief SHALL explain the scoring the caller applies, because the score is the goal of a plan. Locking a piece scores `minos × level`. The hard drop scores `floor(minos × (height − dropRow) × level ÷ 10)`, so a piece dropped earlier, while it is higher up, is worth more. Each row the lock clears scores `clearedIndex × (10 + (height − row)) × level`. Emptying the board scores a flat `1000`. The level multiplier rises by one every 30 locked pieces up to `9`. The brief SHALL state that the plan's goal is the highest score and SHALL connect the placement advice to it. The brief SHALL explain the last-tick move after the hard drop. One `L` or `R` placed after `H` is applied as the action after the drop, before the tick that locks the piece. That tick then locks the piece in the shifted column or lets it fall further. No rotation or second drop may follow `H`. The brief SHALL include a worked pocket example with a settled mino on the row before last. The brief SHALL require a TypeScript answer. The returned function SHALL be TypeScript with annotated parameters. Every example in the brief SHALL be TypeScript. The brief SHALL NOT admit plain JavaScript answers. The brief SHALL NOT assume a particular AI, model, editor, or chat tool. It SHALL NOT require the author to modify any other file. It SHALL be the same text for every engine, with only the strategy idea supplied by the requester. `docs/foundation.md` SHALL summarize the engine module convention, the last-tick move after the drop, and point at the brief.
+The repository SHALL contain `docs/demo-engine-task.md`, a self-contained authoring brief that can be handed unchanged to an AI with no access to this repository. The brief SHALL ask only for the planning function, not for an engine id, name, description, file path, imports, or registration. The brief SHALL state the exact `plan(board, piece, position): string` signature and result type. It SHALL define `board` as rows of `0` (free) and `1` (occupied). It SHALL define `piece` as the active piece's reachable orientations, each a list of cells relative to its rotation point, whose point is `{ row: 0, column: 0 }`. It SHALL define `position` as the rotation point on the board. It SHALL explain that an absolute cell is `position + cell`. The brief SHALL explain the game and the action alphabet: `L` move left, `R` move right, `C` rotate clockwise, `A` rotate anticlockwise, and `H` hard drop. It SHALL state the rule that only `L`, `R`, `C`, `A`, and `H` are accepted. It SHALL explain the driving rhythm: a piece appears, then one tick follows every action and moves the piece down or locks it. One more action is allowed at the last position before the locking tick. The brief SHALL explain the rotation and wall-kick rules, with the advice to rotate before moving. It SHALL explain what the function may and may not do. The brief SHALL list every block of the shared catalog, all 29 pieces, with key, rotation mode, and cell offsets. Each block SHALL have a shape diagram that marks the rotation point. An author can then reason about the whole piece set without repository access. The brief SHALL state which rotation mode gives how many reachable orientations. The brief SHALL explain the scoring the caller applies, because the score is the goal of a plan. Locking a piece scores `minos × level`. The hard drop scores `floor(minos × (height − dropRow) × level ÷ 10)`, so a piece dropped earlier, while it is higher up, is worth more. Each row the lock clears scores `clearedIndex × (10 + (height − row)) × level`. Emptying the board scores a flat `1000`. The level multiplier rises by one every 30 locked pieces up to `9`. The brief SHALL state that the plan's goal is the highest score and SHALL connect the placement advice to it. The brief SHALL explain the last-tick action after the hard drop. One `L`, `R`, `C`, or `A` placed after `H` is applied as the action after the drop, before the tick that locks the piece. That tick then locks the piece in the shifted column or lets it fall further. No rotation or second drop may follow `H`. The brief SHALL include a worked pocket example with a settled mino on the row before last. The brief SHALL require a TypeScript answer. The returned function SHALL be TypeScript with annotated parameters. Every example in the brief SHALL be TypeScript. The brief SHALL NOT admit plain JavaScript answers. The brief SHALL NOT assume a particular AI, model, editor, or chat tool. It SHALL NOT require the author to modify any other file. It SHALL be the same text for every engine, with only the strategy idea supplied by the requester. `docs/foundation.md` SHALL summarize the engine module convention, the last-tick action after the drop, and point at the brief.
 
 #### Scenario: The brief is enough without other context
 
@@ -110,13 +110,13 @@ The repository SHALL contain `docs/demo-engine-task.md`, a self-contained author
 - **AND** it explains that a piece dropped earlier, while it is higher up, scores more for the fall
 - **AND** it explains that the level multiplies those points and how the level rises
 
-#### Scenario: The brief explains the move after the drop
+#### Scenario: The brief explains the action after the drop
 
 - **GIVEN** an author reading only `docs/demo-engine-task.md`
-- **WHEN** they decide whether to side-step after a hard drop
-- **THEN** the brief explains that one `L` or `R` after `H` is applied as the action after the drop, before the tick that locks the piece
+- **WHEN** they decide whether to act after a hard drop
+- **THEN** the brief explains that one `L`, `R`, `C`, or `A` after `H` is applied as the action after the drop, before the tick that locks the piece
 - **AND** it shows a worked pocket example under a settled mino on the row before last
-- **AND** it forbids a rotation or a second drop after `H`
+- **AND** it forbids a second drop after `H`
 
 #### Scenario: The brief advises rotating before moving
 
@@ -155,7 +155,7 @@ The repository SHALL contain `docs/demo-engine-task.md`, a self-contained author
 
 ### Requirement: The authoring brief demands a self-contained answer with an algorithm note
 
-`docs/demo-engine-task.md` SHALL require the author to answer from that document alone. The reply SHALL be produced fresh for the request. It SHALL NOT reuse or quote code, notes, or context from another chat. It SHALL NOT import a helper from another answer. It SHALL contain only the complete TypeScript `function plan(...)` that the request asks for. The brief SHALL also require a short comment block above the function that describes the algorithm in a few lines. The comment SHALL state what the plan enumerates, how it scores a placement, and why it ends where it does. The brief SHALL make clear that this leading comment is required, while prose after the function is not. The brief SHALL state that the log ends at `H` whenever the chosen placement is reachable by a straight drop. It SHALL state that the single post-drop side-step is a last resort for a pocket under an overhang. Its last-tick section, worked pocket example, and self-check list SHALL all express that rule.
+`docs/demo-engine-task.md` SHALL require the author to answer from that document alone. The reply SHALL be produced fresh for the request. It SHALL NOT reuse or quote code, notes, or context from another chat. It SHALL NOT import a helper from another answer. It SHALL contain only the complete TypeScript `function plan(...)` that the request asks for. The brief SHALL also require a short comment block above the function that describes the algorithm in a few lines. The comment SHALL state what the plan enumerates, how it scores a placement, and why it ends where it does. The brief SHALL make clear that this leading comment is required, while prose after the function is not. The brief SHALL state that the log ends at `H` whenever the chosen placement is reachable by a straight drop. It SHALL state that the single post-drop action is a last resort for a pocket under an overhang. Its last-tick section, worked pocket example, and self-check list SHALL all express that rule.
 
 #### Scenario: The brief asks for a fresh, self-contained answer
 
@@ -173,20 +173,20 @@ The repository SHALL contain `docs/demo-engine-task.md`, a self-contained author
 - **AND** the brief does not forbid that comment
 - **AND** it still forbids prose after the function
 
-#### Scenario: The brief prefers a drop to a side-step
+#### Scenario: The brief prefers a drop to a last-tick action
 
-- **GIVEN** an author choosing between a placement reached by a straight drop and one reached by a side-step
+- **GIVEN** an author choosing between a placement reached by a straight drop and one reached by a last-tick action
 - **WHEN** they read the brief's last-tick section and self-check
 - **THEN** the brief says the log ends at `H` when a straight drop reaches the placement
-- **AND** it reserves the one post-drop `L` or `R` for placements a drop cannot reach
+- **AND** it reserves the one post-drop `L`, `R`, `C`, or `A` for placements a drop cannot reach
 - **AND** its worked pocket example is presented as the exception, not the default
 
-#### Scenario: The brief's checks reject an unnecessary side-step
+#### Scenario: The brief's checks reject an unnecessary last-tick action
 
-- **GIVEN** an answer whose log always appends a lateral move after `H`
+- **GIVEN** an answer whose log always appends an action after `H`
 - **WHEN** the brief's self-check list is applied to it
 - **THEN** the answer fails at least one check
-- **AND** the failing check names the side-step that the placement did not need
+- **AND** the failing check names the action that the placement did not need
 
 ### Requirement: The documentation describes the server demo batches
 
