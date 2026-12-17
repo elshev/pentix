@@ -184,7 +184,7 @@ The built-in catalog holds sixteen engines, in registration order: the classic `
 - `qwen-4-max-xhigh` - Qwen 4 Max XHigh
 - `pentix` - Pentix
 
-`pentix` is the hand-written engine and the registry default. It searches a state graph over `(row, column, orientationIndex)`, applies each non-drop action and then one gravity tick, and adds the hard drop and the hard drop plus one last-tick action from every state. It scores each settled placement with cleared lines, board holes, piece density, piece top row, hole stack, and the cleared row, and it compares candidates in four branches. The main board's attract demo opens on it.
+`pentix` is the hand-written engine and the registry default. It searches a state graph over `(row, column, orientationIndex)`. It applies each non-drop action and then one gravity tick. From every state it adds the hard drop and the hard drop plus one last-tick action. It scores each settled placement with cleared lines, board holes, gap count, piece density, piece position, hole stack, and the cleared row. It compares candidates in seven branches. The main board's attract demo opens on it.
 
 `qwen-4-max-xhigh` replaces `qwen-4-max`, which is no longer registered. Each engine carries a `provider` such as `Anthropic`, `Google`, `Zhipu AI`, `Moonshot AI`, `Xiaomi`, or `Alibaba`. The rail uses that value to prefer different providers in the default selection.
 

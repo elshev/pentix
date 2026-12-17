@@ -47,11 +47,11 @@ The demo SHALL plan the active piece's actions with the demo engine selected fro
 - **GIVEN** a demo session whose steering step hard-drops the piece onto the floor
 - **WHEN** that step is applied
 - **THEN** the dropped piece stays where it landed, unlocked, for a full interval
-- **AND** the step after the drop is another action — the log's last-tick move, when it carries one — not the locking tick
+- **AND** the step after the drop is another action — the log's last-tick action, when it carries one — not the locking tick
 - **AND** the tick that locks it and spawns the next piece comes a full interval after the drop
 - **AND** the spawned piece's first action comes half an interval after that tick
 
-#### Scenario: The demo applies the last-tick move after the hard drop
+#### Scenario: The demo applies the last-tick action after the hard drop
 
 - **GIVEN** an active demo session whose log reaches `H` and carries one `R` after it, with the piece on the floor beside a pocket on its right
 - **WHEN** the drop's step and the step after it are applied
@@ -59,7 +59,7 @@ The demo SHALL plan the active piece's actions with the demo engine selected fro
 - **AND** the next step moves it one column right, half an interval later
 - **AND** the tick a full interval after the drop locks it in the pocket column rather than the column it was dropped in
 
-#### Scenario: A drop that settles drops the last-tick move with the old log
+#### Scenario: A drop that settles drops the last-tick action with the old log
 
 - **GIVEN** a log whose next codes are `H` and `R` and a piece that cannot move down at the moment of the drop
 - **WHEN** that steering step is applied
@@ -155,7 +155,7 @@ After a player game over, the final board SHALL remain visible. Pressing Space S
 
 ### Requirement: The demo advances one action and one gravity step per interval
 
-The browser gameplay client SHALL advance the demo on one timer per board. That timer SHALL run at half of that board's gravity interval. The client SHALL alternate between two board-addressed steps. A gravity step SHALL apply exactly one `GameSessionEngine.tick`. A steering step SHALL apply exactly one action from the selected engine's log when the log still has an unplayed action. The steering step SHALL NOT apply a gravity tick. The client SHALL NOT advance demo gravity from any other timer or from the steering step. After a hard drop the client SHALL schedule the next step as a steering step again. The log's last-tick move then lands half an interval after the drop. The gravity step that locks the dropped piece comes a full interval after the drop, rather than at the next tick boundary. Once the log has no unplayed actions the steering step SHALL apply no action and the gravity step SHALL keep running once per interval. Each step SHALL name the board it belongs to. The steering step SHALL also name the session id and piece index it was planned for. The client SHALL ignore a steering step that no longer matches the addressed board, the current demo session, or the current piece. It SHALL also ignore a gravity step addressed to a board that no longer exists or whose session is not `active`.
+The browser gameplay client SHALL advance the demo on one timer per board. That timer SHALL run at half of that board's gravity interval. The client SHALL alternate between two board-addressed steps. A gravity step SHALL apply exactly one `GameSessionEngine.tick`. A steering step SHALL apply exactly one action from the selected engine's log when the log still has an unplayed action. The steering step SHALL NOT apply a gravity tick. The client SHALL NOT advance demo gravity from any other timer or from the steering step. After a hard drop the client SHALL schedule the next step as a steering step again. The log's last-tick action then lands half an interval after the drop. The gravity step that locks the dropped piece comes a full interval after the drop, rather than at the next tick boundary. Once the log has no unplayed actions the steering step SHALL apply no action and the gravity step SHALL keep running once per interval. Each step SHALL name the board it belongs to. The steering step SHALL also name the session id and piece index it was planned for. The client SHALL ignore a steering step that no longer matches the addressed board, the current demo session, or the current piece. It SHALL also ignore a gravity step addressed to a board that no longer exists or whose session is not `active`.
 
 #### Scenario: The action and the tick never land together
 
@@ -172,7 +172,7 @@ The browser gameplay client SHALL advance the demo on one timer per board. That 
 - **THEN** the piece moves one column and keeps its row
 - **AND** no gravity tick is applied by that step
 
-#### Scenario: The last-tick move is the step after the drop
+#### Scenario: The last-tick action is the step after the drop
 
 - **GIVEN** an active demo session at a log position whose code is `H` and whose following code is `R`
 - **WHEN** the steering step is applied

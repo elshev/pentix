@@ -121,12 +121,21 @@ Avoid: board blob, cell map, cell string.
 Avoid: block, cell, box, square.
 
 **Hole** (`holeCount`) — An empty board cell with at least one mino above it in the same column. The covering mino does not need to be adjacent.
-Avoid: gap, well, covered cell.
+Avoid: covered cell, buried cell.
 
 **Hole stack** (`holeStackCount`) — The count of minos above one hole in its column. The minos do not need to be contiguous.
 Avoid: hole depth, cover height.
 
-**Piece density** (`pieceDensityCount`) — The contact score of one placement. A surviving piece cell adds its count of orthogonal non-empty neighbours, and a removed piece cell adds `4`. A cell outside the board counts as non-empty. The maximum is `4 × minoCount`.
+**Well cell** — An empty cell with occupied minos or board walls on the left and right, and no mino directly above it.
+Avoid: shaft, gap cell.
+
+**Deep well cell** (`deepWellCellCount`) — A well cell with at least two consecutive well cells directly above in the same column.
+Avoid: deep gap, well bottom.
+
+**Gap count** (`gapCount`) — `holeCount` plus `deepWellCellCount`. A cell that is both a hole and a deep well cell adds `2`.
+Avoid: hole total, gap total.
+
+**Piece density** (`pieceDensityCount`) — The contact score of one placement. A surviving piece cell adds its count of orthogonal non-empty neighbours, and a cleared piece cell adds `4`. A cell outside the board counts as non-empty. The maximum is `4 × minoCount`.
 Avoid: remaining density, contact score.
 
 **Piece** (`Piece`) — A Pentix figure that contains from 1 to 5 minos. A piece has a single `key` and no `name`. The class exposes `minoCount`.

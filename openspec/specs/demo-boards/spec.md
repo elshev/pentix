@@ -203,7 +203,7 @@ Each demo board SHALL plan once per spawned piece with the engine assigned to it
 - **AND** the board hard-drops the piece at the midpoint of the interval that tick opened
 - **AND** the dropped piece stays in place until the next tick locks it
 
-#### Scenario: A demo board takes its last-tick move after the drop
+#### Scenario: A demo board takes its last-tick action after the drop
 
 - **GIVEN** a demo board whose log reaches `H` followed by one `R`, and a piece that can still be placed one row lower
 - **WHEN** the drop's step and the step after it are applied
@@ -211,7 +211,7 @@ Each demo board SHALL plan once per spawned piece with the engine assigned to it
 - **AND** the next step moves it one column right, half an interval later
 - **AND** the tick a full interval after the drop locks it, and only the addressed board advances
 
-#### Scenario: A settling drop drops the last-tick move
+#### Scenario: A settling drop drops the last-tick action
 
 - **GIVEN** a demo board whose piece cannot move down and whose log's next codes are `H` and `R`
 - **WHEN** that steering step is applied
@@ -231,7 +231,7 @@ Each demo board SHALL plan once per spawned piece with the engine assigned to it
 - **GIVEN** the `delphi5` demo board and a placed active piece
 - **WHEN** the board replays the engine's log
 - **THEN** the log rotates and moves the piece toward the engine's chosen destination
-- **AND** it contains a hard drop, followed by the engine's last-tick move when the destination needs one
+- **AND** it contains a hard drop, followed by the engine's last-tick action when the destination needs one
 - **AND** every step goes through the shared `GameSessionEngine`
 
 #### Scenario: A blocked action still ticks

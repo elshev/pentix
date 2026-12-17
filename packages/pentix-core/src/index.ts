@@ -161,8 +161,17 @@ export type {
   DemoPieceOrientation,
   DemoPosition,
 } from './demo-actions.js'
-export { adaptAuthoredPlan } from './demo-engine-toolkit.js'
-export type { AuthoredPlan } from './demo-engine-toolkit.js'
+export {
+  adaptAuthoredPlan,
+  comparePentixClear,
+  comparePentixClearNoGap,
+  comparePentixGapDecrease,
+  comparePentixGapFirst,
+  comparePentixHoleFirst,
+  comparePentixLast,
+  scorePentixCandidate,
+} from './demo-engine-toolkit.js'
+export type { AuthoredPlan, PentixMetrics } from './demo-engine-toolkit.js'
 export { DEFAULT_DEMO_ENGINE_ID, DemoEngineRegistry } from './demo-engine.js'
 export type {
   DemoEngine,
