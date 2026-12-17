@@ -148,14 +148,14 @@ export {
   demoOffsetCells,
   demoPieceCells,
   isDemoAction,
-  isDemoLastTickMove,
+  isDemoLastTickAction,
 } from './demo-actions.js'
 export type {
   DemoAction,
   DemoActionLog,
   DemoBoard,
   DemoEngineInput,
-  DemoLastTickMove,
+  DemoLastTickAction,
   DemoPiece,
   DemoPieceCell,
   DemoPieceOrientation,
@@ -192,6 +192,7 @@ export {
   minimaxM31FlashExtraDemoEngine,
   minimaxM4XhighDemoEngine,
   normalizeDemoEngineIds,
+  pentixDemoEngine,
   qwen4MaxXhighDemoEngine,
   randomDemoEngine,
 } from './demo-engines/index.js'

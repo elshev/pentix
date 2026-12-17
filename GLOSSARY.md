@@ -120,6 +120,15 @@ Avoid: board blob, cell map, cell string.
 **Mino** — One square of a piece.
 Avoid: block, cell, box, square.
 
+**Hole** (`holeCount`) — An empty board cell with at least one mino above it in the same column. The covering mino does not need to be adjacent.
+Avoid: gap, well, covered cell.
+
+**Hole stack** (`holeStackCount`) — The count of minos above one hole in its column. The minos do not need to be contiguous.
+Avoid: hole depth, cover height.
+
+**Piece density** (`pieceDensityCount`) — The contact score of one placement. A surviving piece cell adds its count of orthogonal non-empty neighbours, and a removed piece cell adds `4`. A cell outside the board counts as non-empty. The maximum is `4 × minoCount`.
+Avoid: remaining density, contact score.
+
 **Piece** (`Piece`) — A Pentix figure that contains from 1 to 5 minos. A piece has a single `key` and no `name`. The class exposes `minoCount`.
 Avoid: block, shape, figure, tetromino.
 
@@ -210,7 +219,7 @@ Avoid: bot, AI player, strategy, agent.
 **Provider** (`DemoEngine.provider`) - The model vendor or family that owns a demo engine, such as `Anthropic`, `Google`, `Zhipu AI`, `Moonshot AI`, `Xiaomi`, or `Alibaba`. The rail uses it to build a provider-diverse default selection.
 Avoid: engine owner, vendor id, model family id.
 
-**Demo engine selection** (`game.demoEngines`) — The ordered list of up to `12` AI engine ids that the rail plays. It excludes `delphi5` and `random`, holds no duplicate, and each id must be registered. The user settings store the list, and the `Engines` chooser applies it to the live rail.
+**Demo engine selection** (`game.demoEngines`) — The ordered list of up to `12` engine ids that the rail plays. It excludes `pentix` and `random`, holds no duplicate, and each id must be registered. The user settings store the list, and the `Engines` chooser applies it to the live rail.
 Avoid: rail list, engine filter, selected bots.
 
 **Default demo-engine selection** (`defaultDemoEngineIds`) - The rail selection of a user who stored none. It walks the available catalog in registration order, keeps the first engine of each provider, then fills the remaining slots in registration order up to `4` (`DEFAULT_DEMO_ENGINE_COUNT`).
@@ -219,7 +228,7 @@ Avoid: built-in rail, first four engines.
 **Demo action log** (`DemoActionLog`) — The replayable plan of one piece. It uses `L`, `R`, `C`, `A`, and `H` only.
 Avoid: demo moves, plan text.
 
-**Last-tick move** — One `L` or `R` after `H`. It applies before the locking tick, and it is a last resort for a pocket under an overhang.
+**Last-tick action** — One `L`, `R`, `C`, or `A` after `H`. It applies before the locking tick. The engine emits it only for a placement a straight drop cannot reach.
 Avoid: post-drop step, side shift, extra move.
 
 **Demo engine registry** (`DemoEngineRegistry`) — The registry that maps an engine ID to its engine. It rejects a duplicate ID and an unknown ID.

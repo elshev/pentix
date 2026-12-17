@@ -55,12 +55,14 @@ export const DEMO_ACTION_CODES = Object.freeze({
 } satisfies Record<string, DemoAction>)
 
 /**
- * The one-column side-step a demo may take after its hard drop: the code that
- * follows `H` in a `DemoActionLog`.
+ * The one action a demo may take after its hard drop: the code that follows `H`
+ * in a `DemoActionLog`. It moves the piece one column or rotates it in place.
  */
-export type DemoLastTickMove =
+export type DemoLastTickAction =
   | (typeof DEMO_ACTION_CODES)['left']
   | (typeof DEMO_ACTION_CODES)['right']
+  | (typeof DEMO_ACTION_CODES)['clockwise']
+  | (typeof DEMO_ACTION_CODES)['anticlockwise']
 
 const DEMO_ACTION_VALUES: ReadonlySet<string> = new Set(
   Object.values(DEMO_ACTION_CODES),
@@ -71,9 +73,12 @@ export function isDemoAction(code: string): code is DemoAction {
   return DEMO_ACTION_VALUES.has(code)
 }
 
-/** True when `code` is a legal last-tick move (a one-column side-step). */
-export function isDemoLastTickMove(code: string): code is DemoLastTickMove {
+/** True when `code` is a legal last-tick action: `L`, `R`, `C`, or `A`. */
+export function isDemoLastTickAction(code: string): code is DemoLastTickAction {
   return (
-    code === DEMO_ACTION_CODES.left || code === DEMO_ACTION_CODES.right
+    code === DEMO_ACTION_CODES.left ||
+    code === DEMO_ACTION_CODES.right ||
+    code === DEMO_ACTION_CODES.clockwise ||
+    code === DEMO_ACTION_CODES.anticlockwise
   )
 }

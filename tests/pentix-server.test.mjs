@@ -829,7 +829,7 @@ test('a user reads and replaces its own settings', async () => {
         rotateDirection: 'clockwise',
         startingLevel: 3,
         showNextPiece: true,
-        demoEngines: ['gemini-4-argon-high', 'kimi-k3-1-pro-max'],
+        demoEngines: ['delphi5', 'gemini-4-argon-high', 'kimi-k3-1-pro-max'],
       },
     }
 
@@ -945,7 +945,7 @@ test('a settings request rejects an invalid document and writes nothing', async 
           },
         },
       }),
-      JSON.stringify({ settings: { game: { demoEngines: ['delphi5'] } } }),
+      JSON.stringify({ settings: { game: { demoEngines: ['pentix'] } } }),
       JSON.stringify({ settings: { game: { demoEngines: ['random'] } } }),
       JSON.stringify({
         settings: {

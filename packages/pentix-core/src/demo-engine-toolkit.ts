@@ -8,7 +8,7 @@
 import {
   DEMO_ACTION_CODES,
   isDemoAction,
-  isDemoLastTickMove,
+  isDemoLastTickAction,
 } from './demo-actions.js'
 import type { DemoActionLog } from './demo-actions.js'
 import type { DemoEngine } from './demo-engine.js'
@@ -22,14 +22,14 @@ export {
   demoLandingRow,
   demoPieceCells,
   isDemoAction,
-  isDemoLastTickMove,
+  isDemoLastTickAction,
 } from './demo-actions.js'
 export type {
   DemoAction,
   DemoActionLog,
   DemoBoard,
   DemoEngineInput,
-  DemoLastTickMove,
+  DemoLastTickAction,
   DemoPiece,
   DemoPieceCell,
   DemoPieceOrientation,
@@ -56,7 +56,8 @@ export type AuthoredPlan = (
 
 /**
  * Trims an authored result to a legal `DemoActionLog`: only the demo action
- * codes survive, and at most one `L`/`R` may follow the first `H`.
+ * codes survive, and at most one `L`, `R`, `C`, or `A` may follow the first
+ * `H`.
  */
 function toDemoActionLog(value: unknown): DemoActionLog {
   if (typeof value !== 'string') {
@@ -69,7 +70,7 @@ function toDemoActionLog(value: unknown): DemoActionLog {
       continue
     }
     if (log.includes(DEMO_ACTION_CODES.hardDrop)) {
-      if (!isDemoLastTickMove(code)) {
+      if (!isDemoLastTickAction(code)) {
         continue
       }
       log += code

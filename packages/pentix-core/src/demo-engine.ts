@@ -46,7 +46,7 @@ export interface DemoEngineSummary {
 }
 
 /** The engine the demo uses when no other engine is selected. */
-export const DEFAULT_DEMO_ENGINE_ID: DemoEngineId = 'delphi5'
+export const DEFAULT_DEMO_ENGINE_ID: DemoEngineId = 'pentix'
 
 const DEMO_ENGINE_ID_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 

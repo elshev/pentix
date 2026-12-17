@@ -25,6 +25,7 @@ import * as kimiK31ProMax from './kimi-k3-1-pro-max-demo-engine.js'
 import * as mimoV26ProMax from './mimo-v2-6-pro-max-demo-engine.js'
 import * as minimaxM31FlashExtra from './minimax-m3-1-flash-extra-demo-engine.js'
 import * as minimaxM4Xhigh from './minimax-m4-xhigh-demo-engine.js'
+import * as pentix from './pentix-demo-engine.js'
 import * as qwen4MaxXhigh from './qwen-4-max-xhigh-demo-engine.js'
 import * as random from './random-demo-engine.js'
 
@@ -36,7 +37,7 @@ export const DEFAULT_DEMO_ENGINE_COUNT = 4
 
 /** The two engines that the rail never offers. */
 const NON_SELECTABLE_ENGINE_IDS: readonly DemoEngineId[] = Object.freeze([
-  'delphi5',
+  'pentix',
   'random',
 ])
 
@@ -56,6 +57,7 @@ export const kimiK31ProMaxDemoEngine: DemoEngine = kimiK31ProMax
 export const mimoV26ProMaxDemoEngine: DemoEngine = mimoV26ProMax
 export const minimaxM4XhighDemoEngine: DemoEngine = minimaxM4Xhigh
 export const qwen4MaxXhighDemoEngine: DemoEngine = qwen4MaxXhigh
+export const pentixDemoEngine: DemoEngine = pentix
 
 /** Every built-in engine, in registration order. */
 export const builtInDemoEngines: readonly DemoEngine[] = Object.freeze([
@@ -74,6 +76,7 @@ export const builtInDemoEngines: readonly DemoEngine[] = Object.freeze([
   mimoV26ProMaxDemoEngine,
   minimaxM4XhighDemoEngine,
   qwen4MaxXhighDemoEngine,
+  pentixDemoEngine,
 ])
 
 /** The application registry containing the built-in demo engines. */
