@@ -78,6 +78,7 @@ Allowed status values:
 | 2026-12-05 | [add-modal-view](../../openspec/changes/archive/2026-12-05-add-modal-view/design.md) | One modal view and one modal store for every popup, topmost-only Escape, and a `modalOpen` rule that keeps game keys out of the page. The change also deleted the high-score and session rows one time | Accepted |
 | 2026-12-09 | [refine-demo-rail-layout](../../openspec/changes/archive/2026-12-09-refine-demo-rail-layout/design.md) | Four-engine default, count-driven rail layout fitted to the rail width and the main-column height, and a flat chooser with an info hint | Accepted |
 | 2026-12-17 | [add-pentix-demo-engine](../../openspec/changes/archive/2026-12-17-add-pentix-demo-engine/design.md) | State-graph `pentix` engine with gap and deep well metrics, seven selection branches, last-tick rotation, `pentix` as main engine, and `delphi5` on the rail | Accepted |
+| 2026-12-17 | [add-user-admin-flag](../../openspec/changes/archive/2026-12-17-add-user-admin-flag/design.md) | `User` `isAdmin` boolean in every user JSON answer, `users.is_admin` column with schema version `6`, additive migration, no request that sets `true`, and no UI control | Accepted |
 
 
 

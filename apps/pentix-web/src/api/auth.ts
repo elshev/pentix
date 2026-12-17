@@ -18,6 +18,7 @@ export interface AuthUser {
   readonly name: string
   readonly type: UserType
   readonly engineId?: string
+  readonly isAdmin: boolean
 }
 
 /** The register and login answer. */

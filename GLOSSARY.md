@@ -19,6 +19,9 @@ Avoid: player, account, profile.
 **User type** (`UserType`) — The value `human` or `ai` that states whether a user is a person or a demo engine. The user field is `type`, and `createUser` defaults it to `human`.
 Avoid: role, kind, user flag.
 
+**Admin flag** (`isAdmin`) — The boolean field of a `User` that marks an operator. `createUser` defaults it to `false`, and the SQLite column `users.is_admin` stores `0` or `1`. Every user JSON answer carries the field. No request sets it to `true`, so an operator runs `UPDATE users SET is_admin = 1 WHERE id = '<userId>'` on the data file. The browser carries the field in `AuthUser` and shows it in no control.
+Avoid: role, privilege, superuser.
+
 **User settings** (`UserSettings`) — One JSON document per user, stored in the `user_settings` row and read or replaced through `GET /v1/users/{id}/settings` and `PUT /v1/users/{id}/settings`. The stored default is `{}`, which means `DEFAULT_USER_SETTINGS`: AI rows hidden, counterclockwise rotation, next piece hidden, and starting level `9`. The document holds `highScores.showAi`, `game.rotateDirection`, `game.startingLevel` (a `0`-`9` integer), and `game.showNextPiece`.
 Avoid: preferences, profile, config.
 

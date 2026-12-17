@@ -805,6 +805,45 @@ test('GET /users/{id} returns a user or rejects invalid ids', async () => {
   })
 })
 
+test('every user JSON answer carries isAdmin and creates a non-admin', async () => {
+  await withServerHandle(() => startTestServer(), async (handle) => {
+    const createdResponse = await post(handle.url, apiPath('/users'), {
+      name: 'Ada',
+      isAdmin: true,
+    })
+    assert.equal(createdResponse.status, 201)
+    const created = await createdResponse.json()
+    assert.equal(created.isAdmin, false)
+
+    const foundResponse = await fetch(apiUrl(handle.url, `/users/${created.id}`))
+    assert.equal(foundResponse.status, 200)
+    assert.equal((await foundResponse.json()).isAdmin, false)
+
+    const listResponse = await fetch(apiUrl(handle.url, '/users'))
+    assert.equal(listResponse.status, 200)
+    const listed = await listResponse.json()
+    assert.equal(listed.users.every((user) => user.isAdmin === false), true)
+
+    const registered = await registerTestAccount(handle, 'Grace')
+    assert.equal(registered.user.isAdmin, false)
+
+    const sessionResponse = await getAs(
+      handle.url,
+      apiPath('/auth/session'),
+      registered.token,
+    )
+    assert.equal(sessionResponse.status, 200)
+    assert.equal((await sessionResponse.json()).user.isAdmin, false)
+
+    const loginResponse = await post(handle.url, apiPath('/auth/login'), {
+      name: 'Grace',
+      password: 'correct horse',
+    })
+    assert.equal(loginResponse.status, 200)
+    assert.equal((await loginResponse.json()).user.isAdmin, false)
+  })
+})
+
 test('user settings start as the empty object', async () => {
   await withServerHandle(() => startTestServer(), async (handle) => {
     const session = await registerTestAccount(handle, 'Ada')
@@ -1414,7 +1453,8 @@ test('an older rollback-journal file moves to WAL and keeps its rows', async () 
       name TEXT NOT NULL,
       type TEXT NOT NULL DEFAULT 'human',
       engine_id TEXT,
-      password_hash TEXT
+      password_hash TEXT,
+      is_admin INTEGER NOT NULL DEFAULT 0
     );
   `)
   database.prepare('INSERT INTO users (id, name) VALUES (?, ?)').run(userId, 'Ada')
@@ -1428,7 +1468,7 @@ test('an older rollback-journal file moves to WAL and keeps its rows', async () 
   try {
     assert.equal(storage.pragmas().journalMode, 'wal')
     assert.deepEqual((await storage.users.load()).users, [
-      { id: userId, name: 'Ada', type: 'human' },
+      { id: userId, name: 'Ada', type: 'human', isAdmin: false },
     ])
   } finally {
     storage.close()
@@ -1594,7 +1634,8 @@ test('SQLite stores a game and an AI session result in compact rows', async () =
   try {
     const version = raw.prepare('PRAGMA user_version').get().user_version
     assert.equal(version, STORAGE_SCHEMA_VERSION)
-    assert.equal(STORAGE_SCHEMA_VERSION, 5)
+    assert.equal(STORAGE_SCHEMA_VERSION, 6)
+    assert.equal(raw.prepare('SELECT is_admin FROM users').get().is_admin, 0)
 
     const gameRow = raw.prepare('SELECT * FROM games').get()
     assert.deepEqual([gameRow.width, gameRow.height], [12, 22])
@@ -3008,6 +3049,12 @@ test('GET /openapi.json serves the documented API', async () => {
       { url: handle.url, description: 'This server' },
     ])
     assert.equal(Object.keys(apiDocument.paths).length, 19)
+
+    const userSchema = apiDocument.components.schemas.User
+    assert.equal(userSchema.properties.isAdmin.type, 'boolean')
+    assert.ok(userSchema.required.includes('isAdmin'))
+    const createUserSchema = apiDocument.components.schemas.CreateUserRequest
+    assert.equal(createUserSchema.properties.isAdmin, undefined)
 
     for (const path of Object.keys(apiDocument.paths)) {
       assert.ok(

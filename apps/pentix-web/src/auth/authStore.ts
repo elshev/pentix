@@ -86,6 +86,7 @@ function authUserOf(value: unknown): AuthUser | undefined {
     readonly name?: unknown
     readonly type?: unknown
     readonly engineId?: unknown
+    readonly isAdmin?: unknown
   }
 
   if (
@@ -94,7 +95,8 @@ function authUserOf(value: unknown): AuthUser | undefined {
     typeof user.name !== 'string' ||
     user.name.length === 0 ||
     !isUserType(user.type) ||
-    (user.engineId !== undefined && typeof user.engineId !== 'string')
+    (user.engineId !== undefined && typeof user.engineId !== 'string') ||
+    (user.isAdmin !== undefined && typeof user.isAdmin !== 'boolean')
   ) {
     return undefined
   }
@@ -104,6 +106,7 @@ function authUserOf(value: unknown): AuthUser | undefined {
     name: user.name,
     type: user.type,
     ...(user.engineId === undefined ? {} : { engineId: user.engineId }),
+    isAdmin: user.isAdmin === true,
   })
 }
 

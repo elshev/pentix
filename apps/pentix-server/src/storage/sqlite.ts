@@ -77,7 +77,7 @@ export interface SqliteStorage extends PentixStorage {
  * and performs no schema repair. A data file from another shape needs the
  * one-time migration script before this build opens it.
  */
-export const STORAGE_SCHEMA_VERSION = 5
+export const STORAGE_SCHEMA_VERSION = 6
 
 /** The rank clause of every high-score read, so one rule orders every table. */
 const HIGH_SCORE_RANK_ORDER = 'score DESC, achieved_at ASC, session_id ASC'
@@ -88,7 +88,8 @@ CREATE TABLE IF NOT EXISTS users (
   name TEXT NOT NULL,
   type TEXT NOT NULL DEFAULT 'human',
   engine_id TEXT,
-  password_hash TEXT
+  password_hash TEXT,
+  is_admin INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS auth_tokens (
@@ -146,6 +147,7 @@ interface UserRow {
   readonly name: string
   readonly type: string
   readonly engine_id: string | null
+  readonly is_admin: number
 }
 
 interface GameRow {
@@ -330,6 +332,18 @@ function readUserType(value: unknown): UserType {
   return value
 }
 
+function readUserAdminFlag(value: unknown): boolean {
+  if (value === 0) {
+    return false
+  }
+
+  if (value === 1) {
+    return true
+  }
+
+  throw new StorageError('Pentix storage contains an invalid user admin flag.')
+}
+
 function readUserRow(row: UserRow): User {
   const engineId =
     typeof row.engine_id === 'string' && row.engine_id.trim().length > 0
@@ -341,6 +355,7 @@ function readUserRow(row: UserRow): User {
     name: row.name,
     type: readUserType(row.type),
     ...(engineId === undefined ? {} : { engineId }),
+    isAdmin: readUserAdminFlag(row.is_admin),
   })
 }
 
@@ -662,7 +677,13 @@ function writeGameRow(statement: StatementSync, game: PentixGame): void {
 }
 
 function writeUserRow(statement: StatementSync, user: User): void {
-  statement.run(user.id, user.name, user.type, user.engineId ?? null)
+  statement.run(
+    user.id,
+    user.name,
+    user.type,
+    user.engineId ?? null,
+    user.isAdmin ? 1 : 0,
+  )
 }
 
 /**
@@ -722,18 +743,19 @@ function writeHighScoreRow(
 
 function createRepositories(database: DatabaseSync): SqliteStorage {
   const selectUsers = database.prepare(
-    'SELECT id, name, type, engine_id FROM users ORDER BY rowid',
+    'SELECT id, name, type, engine_id, is_admin FROM users ORDER BY rowid',
   )
   const selectUserById = database.prepare(
-    'SELECT id, name, type, engine_id FROM users WHERE id = ?',
+    'SELECT id, name, type, engine_id, is_admin FROM users WHERE id = ?',
   )
   const upsertUser = database.prepare(
-    `INSERT INTO users (id, name, type, engine_id)
-     VALUES (?, ?, ?, ?)
+    `INSERT INTO users (id, name, type, engine_id, is_admin)
+     VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name,
        type = excluded.type,
-       engine_id = excluded.engine_id`,
+       engine_id = excluded.engine_id,
+       is_admin = excluded.is_admin`,
   )
 
   const selectGames = database.prepare(

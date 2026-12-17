@@ -4433,7 +4433,7 @@ test('a missing or throwing settings storage keeps the game playable', () => {
 
 test('the stored profile belongs to its token only', async () => {
   const storage = createTokenStorage()
-  const user = { id: 'user-1', name: 'Ada', type: 'human' }
+  const user = { id: 'user-1', name: 'Ada', type: 'human', isAdmin: false }
   const expiresAt = '2030-01-01T00:00:00.000Z'
 
   await storeAuthUser(storage, SAMPLE_TOKEN, user, expiresAt)
@@ -4463,6 +4463,42 @@ test('the stored profile belongs to its token only', async () => {
   )
 
   clearStoredAuthUser(storage)
+  assert.equal(
+    await readStoredAuthUser(storage, SAMPLE_TOKEN, 0),
+    undefined,
+  )
+})
+
+test('the stored profile carries the admin flag with a false default', async () => {
+  const storage = createTokenStorage()
+  const expiresAt = '2030-01-01T00:00:00.000Z'
+  const admin = { id: 'user-1', name: 'Ada', type: 'human', isAdmin: true }
+
+  await storeAuthUser(storage, SAMPLE_TOKEN, admin, expiresAt)
+  assert.deepEqual(await readStoredAuthUser(storage, SAMPLE_TOKEN, 0), admin)
+
+  const stored = JSON.parse(storage.getItem(AUTH_PROFILE_STORAGE_KEY))
+  storage.setItem(
+    AUTH_PROFILE_STORAGE_KEY,
+    JSON.stringify({
+      ...stored,
+      user: { id: 'user-1', name: 'Ada', type: 'human' },
+    }),
+  )
+  assert.deepEqual(await readStoredAuthUser(storage, SAMPLE_TOKEN, 0), {
+    id: 'user-1',
+    name: 'Ada',
+    type: 'human',
+    isAdmin: false,
+  })
+
+  storage.setItem(
+    AUTH_PROFILE_STORAGE_KEY,
+    JSON.stringify({
+      ...stored,
+      user: { id: 'user-1', name: 'Ada', type: 'human', isAdmin: 'yes' },
+    }),
+  )
   assert.equal(
     await readStoredAuthUser(storage, SAMPLE_TOKEN, 0),
     undefined,
