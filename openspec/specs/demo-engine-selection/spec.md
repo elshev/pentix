@@ -58,7 +58,7 @@ The browser client SHALL build the rail from an available engine set, not from t
 
 ### Requirement: A stored selection is normalized before use
 
-The client SHALL normalize a stored `game.demoEngines` value through one shared helper. The helper SHALL drop an id that is not registered, is `delphi5`, or is `random`. It SHALL drop a repeated id and keep the first position. It SHALL keep at most twelve ids. It SHALL return the default selection when the field is absent.
+The client SHALL normalize a stored `game.demoEngines` value through one shared helper. The helper SHALL drop an id that is not registered, is `pentix`, or is `random`. It SHALL drop a repeated id and keep the first position. It SHALL keep at most twelve ids. It SHALL return the default selection when the field is absent.
 
 #### Scenario: An unknown stored id is dropped
 
@@ -80,7 +80,7 @@ The client SHALL normalize a stored `game.demoEngines` value through one shared 
 
 #### Scenario: A removed rail engine is dropped
 
-- **GIVEN** a stored selection that names `delphi5` or `random`
+- **GIVEN** a stored selection that names `pentix` or `random`
 - **WHEN** the client normalizes it
 - **THEN** the result holds neither id
 

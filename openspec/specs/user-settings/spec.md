@@ -141,7 +141,7 @@ The SQLite store SHALL keep at most one `user_settings` row per user, keyed by t
 - `game.showNextPiece` - a boolean that shows the next-piece preview.
 - `game.demoEngines` - an ordered list of demo-engine ids for the rail.
 
-`game.demoEngines` SHALL hold zero to twelve ids. Every id SHALL be a registered demo engine. It SHALL NOT be `delphi5` or `random`. It SHALL NOT repeat. An absent field SHALL mean the provider-diverse default selection, and an explicit empty array SHALL mean an empty rail.
+`game.demoEngines` SHALL hold zero to twelve ids. Every id SHALL be a registered demo engine. It SHALL NOT be `pentix` or `random`. It SHALL NOT repeat. An absent field SHALL mean the provider-diverse default selection, and an explicit empty array SHALL mean an empty rail.
 
 A document that holds a value outside this list SHALL fail with `400 Bad Request`, and the server SHALL keep the stored document unchanged.
 
@@ -190,7 +190,7 @@ A document that holds a value outside this list SHALL fail with `400 Bad Request
 #### Scenario: A main-board or random engine is rejected
 
 - **GIVEN** a signed-in user
-- **WHEN** the user sends a list that holds `delphi5` or `random`
+- **WHEN** the user sends a list that holds `pentix` or `random`
 - **THEN** the server answers `400 Bad Request`
 - **AND** the stored document keeps its previous value
 

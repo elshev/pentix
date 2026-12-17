@@ -85,7 +85,7 @@ for (const engine of builtInDemoEngines) {
   demoEngineRegistry.register(engine)
 }
 
-/** Returns a registered demo engine, defaulting to the classic heuristic. */
+/** Returns a registered demo engine, defaulting to the Pentix engine. */
 export function getDemoEngine(
   id: DemoEngineId = DEFAULT_DEMO_ENGINE_ID,
 ): DemoEngine {
