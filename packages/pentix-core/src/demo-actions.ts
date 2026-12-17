@@ -17,16 +17,16 @@ import { getActivePiece } from './placement.js'
 import { getOccupiedOffsets, normalizeAngle } from './piece.js'
 import type { Offset, RotationAngle, RotationMode } from './piece.js'
 import { DEMO_ACTION_CODES } from './session-action.js'
-import type { DemoLastTickMove } from './session-action.js'
+import type { DemoLastTickAction } from './session-action.js'
 import type { PentixGameSession } from './session.js'
 
 /** The demo action vocabularies, owned by `session-action.ts`. */
 export {
   DEMO_ACTION_CODES,
   isDemoAction,
-  isDemoLastTickMove,
+  isDemoLastTickAction,
 } from './session-action.js'
-export type { DemoAction, DemoLastTickMove } from './session-action.js'
+export type { DemoAction, DemoLastTickAction } from './session-action.js'
 
 /** A replayable sequence of demo actions for one piece. Never contains `T`. */
 export type DemoActionLog = string
@@ -229,13 +229,13 @@ export function demoLandingRow(
 /**
  * The log that rotates the piece clockwise `orientation` times, moves its
  * rotation point to `column`, hard-drops it, and — when given — applies the
- * last-tick side-step after the drop.
+ * last-tick action after the drop.
  */
 export function actionsToward(
   orientation: number,
   position: DemoPosition,
   column: number,
-  lastTickMove: DemoLastTickMove | null = null,
+  lastTickAction: DemoLastTickAction | null = null,
 ): DemoActionLog {
   const delta = column - position.column
   const lateral = delta < 0 ? DEMO_ACTION_CODES.left : DEMO_ACTION_CODES.right
@@ -244,6 +244,6 @@ export function actionsToward(
     DEMO_ACTION_CODES.clockwise.repeat(orientation) +
     lateral.repeat(Math.abs(delta)) +
     DEMO_ACTION_CODES.hardDrop +
-    (lastTickMove ?? '')
+    (lastTickAction ?? '')
   )
 }

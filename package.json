@@ -4,7 +4,8 @@
   "version": "0.1.0",
   "type": "module",
   "imports": {
-    "#pentix/core": "./packages/pentix-core/dist/index.js"
+    "#pentix/core": "./packages/pentix-core/dist/index.js",
+    "#pentix/core-internal": "./packages/pentix-core/dist/pentix-demo-engine-metrics.js"
   },
   "scripts": {
     "clean:core": "node -e \"require('node:fs').rmSync('packages/pentix-core/dist', { recursive: true, force: true })\"",

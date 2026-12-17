@@ -6,7 +6,7 @@ import {
   demoOffsetCells,
   orientationCells,
   type DemoBoard,
-  type DemoLastTickMove,
+  type DemoLastTickAction,
   type DemoPieceOrientation,
 } from './demo-actions.js'
 import { canPlace, getActivePiece, getOccupiedCells } from './placement.js'
@@ -35,7 +35,7 @@ export interface DemoDestination {
   readonly angle: RotationAngle
   readonly column: number
   /** The side-step the piece takes after its hard drop, or `null`. */
-  readonly lastTickMove: DemoLastTickMove | null
+  readonly lastTickMove: DemoLastTickAction | null
 }
 
 const HOLES_COEF = 1.5
@@ -363,7 +363,7 @@ function scoreSettledPlacement(
 }
 
 /** The one-column side-step that turns the drop column into the settled one. */
-function lastTickMoveOf(choice: DemoChoice): DemoLastTickMove | null {
+function lastTickMoveOf(choice: DemoChoice): DemoLastTickAction | null {
   if (!choice.shifted) {
     return null
   }
@@ -381,7 +381,7 @@ export interface DemoOrientationDestination {
   readonly orientation: number
   readonly column: number
   /** The side-step the piece takes after its hard drop, or `null`. */
-  readonly lastTickMove: DemoLastTickMove | null
+  readonly lastTickMove: DemoLastTickAction | null
 }
 
 /**

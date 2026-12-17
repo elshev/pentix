@@ -61,6 +61,7 @@ import {
   mimoV26ProMaxDemoEngine,
   minimaxM4XhighDemoEngine,
   normalizeDemoEngineIds,
+  pentixDemoEngine,
   qwen4MaxXhighDemoEngine,
   compareUtcDates,
   formatUtcDateInZone,
@@ -96,6 +97,11 @@ import {
   replayPentixGameSession,
   toGameSessionResult,
 } from '#pentix/core'
+import {
+  comparePentixClear,
+  comparePentixGapDecrease,
+  scorePentixCandidate,
+} from '#pentix/core-internal'
 
 const expectedCatalog = [
   [0, '1Line', 'none', [[0, 0]]],
@@ -145,6 +151,7 @@ const expectedDemoEngineIds = [
   'mimo-v2-6-pro-max',
   'minimax-m4-xhigh',
   'qwen-4-max-xhigh',
+  'pentix',
 ]
 
 function offsetsToPairs(offsets) {
@@ -1669,6 +1676,13 @@ function demoInput({
   return { board, piece: orientations, position: { row, column } }
 }
 
+/** Builds a demo board from ASCII rows: `#` occupied, `.` free. */
+function boardFromAscii(rows) {
+  return rows.map((row) =>
+    [...row].map((cell) => (cell === '#' ? 1 : 0)),
+  )
+}
+
 /** Calls an engine with the three minimal inputs. */
 function planWith(engine, input) {
   return engine.plan(input.board, input.piece, input.position)
@@ -1798,6 +1812,8 @@ test('the authored-plan adapter keeps only demo action codes', () => {
   assert.equal(adapt('LLXH!')(board, piece, position), 'LLH')
   assert.equal(adapt('RHHLC')(board, piece, position), 'RHL')
   assert.equal(adapt('CLRHR')(board, piece, position), 'CLRHR')
+  assert.equal(adapt('HC')(board, piece, position), 'HC')
+  assert.equal(adapt('HCA')(board, piece, position), 'HC')
 })
 
 test('the authored-plan adapter returns the empty log for a non-string result', () => {
@@ -1815,8 +1831,9 @@ test('the authored-plan adapter returns the empty log when the plan throws', () 
 })
 
 test('the demo engine registry resolves the built-in engines', () => {
-  assert.equal(DEFAULT_DEMO_ENGINE_ID, 'delphi5')
-  assert.equal(getDemoEngine(), delphi5DemoEngine)
+  assert.equal(DEFAULT_DEMO_ENGINE_ID, 'pentix')
+  assert.equal(getDemoEngine(), pentixDemoEngine)
+  assert.equal(getDemoEngine('pentix'), pentixDemoEngine)
   assert.equal(getDemoEngine('delphi5'), delphi5DemoEngine)
   assert.equal(getDemoEngine('random'), randomDemoEngine)
   assert.deepEqual(
@@ -1850,15 +1867,17 @@ test('the demo engine registry summarizes engines for the UI', () => {
   }
 })
 
-test('the built-in catalog holds the fifteen expected engines', () => {
-  assert.equal(expectedDemoEngineIds.length, 15)
-  assert.equal(builtInDemoEngines.length, 15)
+test('the built-in catalog holds the sixteen expected engines', () => {
+  assert.equal(expectedDemoEngineIds.length, 16)
+  assert.equal(builtInDemoEngines.length, 16)
   assert.equal(expectedDemoEngineIds.includes('qwen-4-max'), false)
   assert.equal(expectedDemoEngineIds.includes('qwen-4-max-xhigh'), true)
-  assert.equal(demoEngineAvailableIds().includes('delphi5'), false)
+  assert.equal(demoEngineAvailableIds().includes('delphi5'), true)
+  assert.equal(demoEngineAvailableIds().includes('pentix'), false)
   assert.equal(demoEngineAvailableIds().includes('random'), false)
   assert.equal(isSelectableDemoEngineId('gemini-4-argon-high'), true)
-  assert.equal(isSelectableDemoEngineId('delphi5'), false)
+  assert.equal(isSelectableDemoEngineId('delphi5'), true)
+  assert.equal(isSelectableDemoEngineId('pentix'), false)
 })
 
 test('the new engines expose their id, name, provider, and a legal plan', () => {
@@ -1911,19 +1930,306 @@ test('the new engines expose their id, name, provider, and a legal plan', () => 
   }
 })
 
+test('the pentix engine is the default and plans a legal log', () => {
+  assert.deepEqual(
+    [pentixDemoEngine.id, pentixDemoEngine.name, pentixDemoEngine.provider],
+    ['pentix', 'Pentix', 'Pentix'],
+  )
+  const board = boardFromAscii([
+    '....',
+    '....',
+    '....',
+    '....',
+  ])
+  const piece = [[{ row: 0, column: 0 }]]
+  const log = pentixDemoEngine.plan(board, piece, { row: 1, column: 0 })
+
+  assert.equal(actionAlphabetOnly(log), true)
+  assert.match(log, /H[LRCA]?$/)
+  assert.equal(log.includes('T'), false)
+})
+
+test('the pentix engine enters a pocket with a last-tick action', () => {
+  // ....
+  // ....
+  // .#..
+  // ....
+  const board = boardFromAscii([
+    '....',
+    '....',
+    '.#..',
+    '....',
+  ])
+  const piece = [[{ row: 0, column: 0 }]]
+  const log = pentixDemoEngine.plan(board, piece, { row: 1, column: 0 })
+
+  assert.equal(log, 'HR')
+})
+
+test('the pentix engine takes a large clear in branch 1', () => {
+  // ...
+  // ...
+  // .##
+  const board = boardFromAscii(['...', '...', '.##'])
+  const piece = [[{ row: 0, column: 0 }]]
+  const log = pentixDemoEngine.plan(board, piece, { row: 1, column: 0 })
+
+  assert.equal(log, 'H')
+})
+
+test('the pentix engine takes a three-mino clear in branch 1', () => {
+  // .....
+  // .....
+  // ##...
+  const board = boardFromAscii(['.....', '.....', '##...'])
+  const piece = [
+    [
+      { row: 0, column: 0 },
+      { row: 0, column: 1 },
+      { row: 0, column: 2 },
+    ],
+  ]
+  const log = pentixDemoEngine.plan(board, piece, { row: 1, column: 2 })
+
+  assert.equal(log, 'H')
+})
+
+test('the pentix engine takes a one-row clear in branch 2', () => {
+  // ......
+  // ......
+  // ......
+  // #####.
+  const board = boardFromAscii(['......', '......', '......', '#####.'])
+  const piece = [
+    [
+      { row: 0, column: 0 },
+      { row: 1, column: 0 },
+      { row: 2, column: 0 },
+      { row: 3, column: 0 },
+    ],
+  ]
+  const log = pentixDemoEngine.plan(board, piece, { row: 0, column: 5 })
+
+  assert.equal(log, 'H')
+})
+
+test('the pentix engine prefers the fewest new holes in branch 4', () => {
+  // ....
+  // ....
+  // ....
+  // #...
+  const board = boardFromAscii(['....', '....', '....', '#...'])
+  const piece = [
+    [
+      { row: 0, column: 0 },
+      { row: 0, column: 1 },
+      { row: 0, column: 2 },
+      { row: 1, column: 0 },
+    ],
+  ]
+  const log = pentixDemoEngine.plan(board, piece, { row: 1, column: 0 })
+
+  assert.equal(log, 'RH')
+})
+
+test('an empty board ends at the hard drop', () => {
+  const input = demoInput({
+    width: 4,
+    height: 4,
+    key: '1Line',
+    row: 1,
+    column: 1,
+  })
+
+  const log = withFixedRandom(0.9, () => planWith(pentixDemoEngine, input))
+
+  assert.match(log, /H$/)
+})
+
+test('the pentix engine breaks a full tie with its random source', () => {
+  const input = demoInput({
+    width: 4,
+    height: 4,
+    key: '1Line',
+    row: 1,
+    column: 1,
+  })
+
+  const first = withFixedRandom(0, () => planWith(pentixDemoEngine, input))
+  const second = withFixedRandom(0.5, () => planWith(pentixDemoEngine, input))
+
+  assert.notEqual(first, second)
+})
+
+/** One candidate metric row for comparator tests. */
+function metrics(overrides = {}) {
+  return {
+    clearedLineCount: 1,
+    holeCount: 0,
+    newHoleCount: 0,
+    deepWellCellCount: 0,
+    gapCount: 0,
+    newGapCount: 0,
+    holeStackCount: 0,
+    pieceDensityCount: 0,
+    pieceTopRow: 3,
+    pieceBottomRow: 3,
+    clearedTopRow: 2,
+    ...overrides,
+  }
+}
+
+test('a larger gap decrease wins the first chain', () => {
+  const moreDecrease = metrics({ newGapCount: -2, gapCount: 0 })
+  const lessDecrease = metrics({ newGapCount: -1, gapCount: 1 })
+
+  assert.ok(comparePentixGapDecrease(moreDecrease, lessDecrease) < 0)
+})
+
+test('a lower piece bottom breaks a piece top tie', () => {
+  const lower = metrics({ pieceTopRow: 3, pieceBottomRow: 5 })
+  const higher = metrics({ pieceTopRow: 3, pieceBottomRow: 4 })
+
+  assert.ok(comparePentixClear(lower, higher) < 0)
+})
+
+test('a lower board gap count wins the clear chain', () => {
+  const fewerGaps = metrics({ gapCount: 1 })
+  const moreGaps = metrics({ gapCount: 3 })
+
+  assert.ok(comparePentixClear(fewerGaps, moreGaps) < 0)
+})
+
+test('an open well counts its deep well cells as gaps', () => {
+  // #.#
+  // #.#
+  // #.#
+  const depthThree = boardFromAscii(['#.#', '#.#', '#.#'])
+  const depthSix = boardFromAscii([
+    '#.#',
+    '#.#',
+    '#.#',
+    '#.#',
+    '#.#',
+    '#.#',
+  ])
+
+  const three = scorePentixCandidate(depthThree, [])
+  const six = scorePentixCandidate(depthSix, [])
+
+  assert.equal(three.holeCount, 0)
+  assert.equal(three.deepWellCellCount, 1)
+  assert.equal(three.gapCount, 1)
+  assert.equal(six.deepWellCellCount, 4)
+  assert.equal(six.gapCount, 4)
+})
+
+test('a well at the board edge counts the border as a wall', () => {
+  // .##
+  // .##
+  // .##
+  const board = boardFromAscii(['.##', '.##', '.##'])
+
+  const scored = scorePentixCandidate(board, [])
+
+  assert.equal(scored.holeCount, 0)
+  assert.equal(scored.deepWellCellCount, 1)
+  assert.equal(scored.gapCount, 1)
+})
+
+test('covering an open well adds holes and removes deep well cells', () => {
+  // ##.#
+  // #.##
+  // #.##
+  const board = boardFromAscii(['##.#', '#.##', '#.##'])
+
+  const scored = scorePentixCandidate(board, [])
+
+  assert.equal(scored.holeCount, 2)
+  assert.equal(scored.deepWellCellCount, 0)
+  assert.equal(scored.gapCount, 2)
+})
+
+test('a cell can count as both a hole and a deep well cell', () => {
+  // ##.#
+  // #.##
+  // #.##
+  // #.##
+  // #.##
+  // #.##
+  const board = boardFromAscii([
+    '##.#',
+    '#.##',
+    '#.##',
+    '#.##',
+    '#.##',
+    '#.##',
+  ])
+
+  const scored = scorePentixCandidate(board, [])
+
+  assert.equal(scored.holeCount, 5)
+  assert.equal(scored.deepWellCellCount, 2)
+  assert.equal(scored.gapCount, 7)
+})
+
+test('a higher cleared row wins the branch 1 chain', () => {
+  const higher = metrics({ clearedTopRow: 1 })
+  const lower = metrics({ clearedTopRow: 3 })
+
+  assert.ok(comparePentixClear(higher, lower) < 0)
+})
+
+test('the density counts a removed piece cell as fully surrounded', () => {
+  // ###.
+  // ..##
+  // ..##
+  // ###.
+  const board = boardFromAscii(['###.', '..##', '..##', '###.'])
+  const clearing = scorePentixCandidate(board, [{ row: 3, column: 3 }])
+  const floating = scorePentixCandidate(board, [{ row: 0, column: 0 }])
+
+  assert.equal(clearing.clearedLineCount, 1)
+  assert.equal(clearing.pieceDensityCount, 4)
+  assert.ok(clearing.pieceDensityCount > floating.pieceDensityCount)
+})
+
+test('the pentix engine returns no actions on a blocked board', () => {
+  const board = boardFromAscii(['#'])
+  const piece = [[{ row: 0, column: 0 }]]
+
+  assert.equal(pentixDemoEngine.plan(board, piece, { row: 0, column: 0 }), '')
+})
+
+test('the pentix engine leaves its inputs unchanged', () => {
+  const board = boardFromAscii([
+    '....',
+    '....',
+    '.#..',
+    '....',
+  ])
+  const piece = [[{ row: 0, column: 0 }]]
+  const position = { row: 1, column: 0 }
+  const before = JSON.stringify({ board, piece, position })
+
+  pentixDemoEngine.plan(board, piece, position)
+
+  assert.equal(JSON.stringify({ board, piece, position }), before)
+})
+
 test('the default selection fills one engine per provider first', () => {
   const ids = defaultDemoEngineIds()
   const engines = ids.map((id) => getDemoEngine(id))
 
   assert.equal(ids.length, DEFAULT_DEMO_ENGINE_COUNT)
-  assert.equal(ids.includes('delphi5'), false)
+  assert.equal(ids.includes('pentix'), false)
   assert.equal(ids.includes('random'), false)
   assert.equal(new Set(engines.map((engine) => engine.provider)).size, 4)
   assert.deepEqual(ids, [
+    'delphi5',
     'claude-opus-5-5-extra',
     'deepseek-v4-flash-1107-max',
     'glm-5-3-flash-extra',
-    'minimax-m3-1-flash-extra',
   ])
 })
 
@@ -1956,9 +2262,9 @@ test('the stored selection is normalized before use', () => {
   )
   assert.deepEqual(
     normalizeDemoEngineIds({
-      game: { demoEngines: ['delphi5', 'random', 'glm-5-3-max'] },
+      game: { demoEngines: ['pentix', 'random', 'glm-5-3-max', 'delphi5'] },
     }),
-    ['glm-5-3-max'],
+    ['glm-5-3-max', 'delphi5'],
   )
   const twelve = demoEngineAvailableIds().slice(0, 12)
   assert.deepEqual(
@@ -2087,7 +2393,7 @@ test('every registered engine plans a legal log without mutating its input', () 
         log.slice(afterDrop + 1).length <= 1,
         `${engine.id} emits more than one action after the drop`,
       )
-      assert.equal(/^[LR]?$/.test(log.slice(afterDrop + 1)), true, engine.id)
+      assert.equal(/^[LRCA]?$/.test(log.slice(afterDrop + 1)), true, engine.id)
     }
     assert.equal(JSON.stringify(input.board), boardBefore, engine.id)
     assert.equal(JSON.stringify(input.piece), pieceBefore, engine.id)

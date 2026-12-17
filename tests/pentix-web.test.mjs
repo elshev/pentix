@@ -1526,7 +1526,7 @@ test('a fresh state starts one demo board per selected engine', () => {
     state.demoBoards.map((board) => board.id),
     expectedEngines.map((_, index) => `demo-slot-${index + 1}`),
   )
-  assert.equal(state.mainEngineId, 'delphi5')
+  assert.equal(state.mainEngineId, 'pentix')
 
   const sessionIds = new Set([state.session.id])
   for (const board of state.demoBoards) {
@@ -1609,7 +1609,7 @@ test('a removed rail engine leaves no finished board to import', () => {
   )
 })
 
-test('a replay keeps the selected rail engines and the delphi5 main board', () => {
+test('a replay keeps the selected rail engines and the pentix main board', () => {
   const deps = createDeps([0])
   const reducer = createGameReducer(deps)
   const state = createInitialState(deps, 'demo')
@@ -1626,7 +1626,7 @@ test('a replay keeps the selected rail engines and the delphi5 main board', () =
     level: 4,
   })
 
-  assert.equal(replayed.mainEngineId, 'delphi5')
+  assert.equal(replayed.mainEngineId, 'pentix')
   assert.equal(replayed.phase, 'playing')
   assert.equal(replayed.replay.gameId, 'stored-game')
   assert.equal(replayed.boardSetOrigin, 'player')
@@ -2147,7 +2147,7 @@ test('double-clicking a demo board exchanges it with the main board', () => {
   const first = demoBoardByEngine(demo, railEngineIds[0])
   const second = demoBoardByEngine(demo, railEngineIds[1])
 
-  // The main board opens on delphi5, so the second slot is a real exchange.
+  // The main board opens on pentix, so the second slot is a real exchange.
   const swapped = reducer(demo, { type: 'swapBoard', boardId: second.id })
 
   // The clicked board's session and engine take over the main board.
@@ -2159,7 +2159,7 @@ test('double-clicking a demo board exchanges it with the main board', () => {
   const received = swapped.demoBoards.find((board) => board.id === second.id)
   assert.equal(received.id, 'demo-slot-2')
   assert.equal(received.session, demo.session)
-  assert.equal(received.engineId, 'delphi5')
+  assert.equal(received.engineId, 'pentix')
 
   // The other slot, the shared game, and the board order are untouched.
   const untouchedFirst = swapped.demoBoards.find(
@@ -2177,7 +2177,7 @@ test('double-clicking a demo board exchanges it with the main board', () => {
   const back = reducer(swapped, { type: 'swapBoard', boardId: second.id })
   const restored = back.demoBoards.find((board) => board.id === second.id)
   assert.equal(back.session, demo.session)
-  assert.equal(back.mainEngineId, 'delphi5')
+  assert.equal(back.mainEngineId, 'pentix')
   assert.equal(restored.session, second.session)
   assert.equal(restored.engineId, railEngineIds[1])
 })
@@ -2221,7 +2221,7 @@ test('a finished demo board can be swapped in and waits for the rail', () => {
   // The active main session keeps playing in the freed slot.
   assert.equal(received.session, demo.session)
   assert.equal(received.session.status, 'active')
-  assert.equal(received.engineId, 'delphi5')
+  assert.equal(received.engineId, 'pentix')
 
   // That session now holds the gate: the finished demo cannot restart yet.
   assert.equal(reducer(swapped, { type: 'demoRestart' }), swapped)
@@ -2321,7 +2321,7 @@ test('a level change after a swap retunes the rail and keeps the engines', () =>
   }
   assert.equal(retuned.mainEngineId, railEngineIds[1])
   const swappedEngines = [...railEngineIds]
-  swappedEngines[1] = 'delphi5'
+  swappedEngines[1] = 'pentix'
   assert.deepEqual(
     retuned.demoBoards.map((board) => board.engineId),
     swappedEngines,
@@ -2373,8 +2373,8 @@ test('the main board names the player or the demo engine', () => {
   assert.equal(mainBoardName({ ...playing, phase: 'game-over' }), 'Player01')
 
   const demo = createInitialState(deps, 'demo')
-  assert.equal(mainBoardName(demo), 'Delphi 5')
-  assert.equal(mainBoardName({ ...demo, phase: 'demo-over' }), 'Delphi 5')
+  assert.equal(mainBoardName(demo), 'Pentix')
+  assert.equal(mainBoardName({ ...demo, phase: 'demo-over' }), 'Pentix')
 
   const second = demoBoardByEngine(demo, railEngineIds[1])
   const swapped = reducer(demo, { type: 'swapBoard', boardId: second.id })
@@ -4956,7 +4956,7 @@ test('a stored rail selection overrides the default and drops unknown ids', () =
     },
   })
 
-  assert.deepEqual(settings.demoEngineIds, ['gemini-4-argon-high'])
+  assert.deepEqual(settings.demoEngineIds, ['gemini-4-argon-high', 'delphi5'])
 })
 
 test('the chooser keeps checked engines in selected order and stops at twelve', () => {
@@ -4965,6 +4965,7 @@ test('the chooser keeps checked engines in selected order and stops at twelve', 
 
   assert.equal(engines.some((engine) => engine.provider === 'Google'), true)
   assert.deepEqual(displayOrder, [
+    'delphi5',
     'claude-opus-5-5-extra',
     'claude-sonnet-5-5-extra',
     'deepseek-v4-flash-1107-max',

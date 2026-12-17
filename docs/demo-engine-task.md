@@ -299,30 +299,30 @@ So rotate first, then move:
   kicked. If you must rotate late, keep one free column between the piece and the
   wall.
 
-## The last-tick move after the hard drop (pockets only)
+## The last-tick action after the hard drop (pockets only)
 
 **End the log at `H` whenever your chosen placement is reachable by a straight
-drop in the target column.** Do not append a lateral move in that case. The demo
+drop in the target column.** Do not append an action in that case. The demo
 replays one action per tick, so `H` followed by `L` or `R` makes the piece land
 and then walk sideways. That walk costs a row of fall and it looks wrong. The
 same placement was already reachable before the drop.
 
 Some placements genuinely cannot be reached by a straight drop at all: they sit
 under an overhang, with a settled cell above them. For exactly those placements —
-and only those — the demo engine allows one **side-step after the hard drop**.
+and only those — the demo engine allows one **last-tick action after the hard
+drop**.
 
-Add **one** `L` or `R` after the `H`, and only when the target cell is inside
-such a pocket:
+Add **one** `L`, `R`, `C`, or `A` after the `H`, and only when it reaches such a
+placement:
 
 - The drop happens first, so the piece comes to rest as low as it can in the
   column you steered to.
-- The `L` or `R` is the action after the drop, and the piece has not locked yet.
-  The piece moves one column at that same row, into the pocket if the pocket is
-  beside it.
-- The next tick then locks the piece in its new column, or lets it fall one more
-  row when the side-step uncovered a drop.
-- Nothing else may follow: no rotation, no second drop, and never more than one
-  side-step. A string with no side-step simply ends at `H`.
+- The action after the drop happens before the piece locks. `L` and `R` move it
+  one column at the same row. `C` and `A` rotate it around its rotation point.
+- The next tick then locks the piece, or lets it fall one more row when the
+  action uncovered a drop.
+- Nothing else may follow: no second drop and never more than one action. A
+  string with no last-tick action simply ends at `H`.
 
 ### Worked example
 
@@ -469,7 +469,7 @@ the parameters and the return type. Put the whole answer in a single code block.
 
 This example is deliberately simple. It drops the piece straight down in the
 reachable column whose landing row is lowest, without rotating, and adds no
-last-tick move. It is valid, not optimal. Write your own strategy.
+last-tick action. It is valid, not optimal. Write your own strategy.
 
 ```ts
 // Drops the piece straight down in the reachable column whose landing row is
@@ -543,8 +543,8 @@ function plan(
 - The string contains only `L`, `R`, `C`, `A`, and `H`.
 - It returns `""` when it has no actions.
 - Its log ends at `H` whenever a straight drop reaches the chosen placement.
-- Any action after `H` is a single `L` or `R`, placed last. It appears only
-  when a straight drop cannot reach the placement (a pocket under an overhang).
+- Any action after `H` is a single `L`, `R`, `C`, or `A`, placed last. It appears
+  only when a straight drop cannot reach the placement.
 - It plans for points: it drops the piece early and prefers placements that clear
   rows.
 - It does not mutate the arguments, keep state, or use imports, I/O, or timers.
