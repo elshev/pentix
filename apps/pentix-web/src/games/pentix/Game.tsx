@@ -101,8 +101,10 @@ export function Game({
     gameOverReady,
     settings,
     gravityEpoch,
+    game,
     mainEngineId,
     session,
+    demoReplay,
     demoBoards,
     playerLog,
     replay,
@@ -465,6 +467,8 @@ export function Game({
                 phase={phase}
                 session={session}
                 boardName={name}
+                game={game}
+                demoReplay={demoReplay}
                 isAdmin={isAdmin}
                 onResume={() => dispatch({ type: 'resume' })}
               />

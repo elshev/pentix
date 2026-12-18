@@ -46,6 +46,12 @@ import {
   nextDemoSlot,
   resolveDemoPlan,
 } from '../apps/pentix-web/src/engine/demo.ts'
+import {
+  appendDemoReplayStep,
+  createDemoReplay,
+  createDemoReplayView,
+  replayControlTargets,
+} from '../apps/pentix-web/src/engine/demoReplay.ts'
 import { getTickInterval } from '../apps/pentix-web/src/engine/gameLoop.ts'
 import {
   describeDemoBoardEvent,
@@ -1237,6 +1243,225 @@ test('a demo pause and a level change keep the main demo history', () => {
   const retuned = reducer(paused, { type: 'setStartingLevel', level: 5 })
   assert.equal(retuned.phase, 'demo-paused')
   assert.equal(retuned.history, locked.history)
+})
+
+test('a demo replay record appends codes and piece starts', () => {
+  const deps = createDeps([0])
+  const baseline = createInitialState(deps, 'demo').session
+  const replay = createDemoReplay(baseline)
+
+  assert.equal(replay.actions, '')
+  assert.deepEqual([...replay.pieceStarts], [0])
+  assert.equal(appendDemoReplayStep(replay, baseline, baseline, null), replay)
+
+  const ticked = appendDemoReplayStep(replay, baseline, baseline, 'T')
+  assert.equal(ticked.actions, 'T')
+  assert.deepEqual([...ticked.pieceStarts], [0])
+
+  const spawned = appendDemoReplayStep(
+    ticked,
+    baseline,
+    { ...baseline, nextPieceIndex: baseline.nextPieceIndex + 1 },
+    'T',
+  )
+  assert.equal(spawned.actions, 'TT')
+  assert.deepEqual([...spawned.pieceStarts], [0, 2])
+})
+
+test('the main demo reducer records applied replay steps', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const resting = demoStateWith(deps, {
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, [
+      [21, 5],
+      [20, 4],
+    ]),
+    activePiece: { key: '1Line', angle: 0, origin: { row: 20, column: 5 } },
+  })
+  assert.equal(resting.demoReplay.actions, '')
+
+  const locked = reducer(resting, demoTickAction())
+  assert.equal(locked.demoReplay.actions, 'T')
+  assert.deepEqual([...locked.demoReplay.pieceStarts], [0, 1])
+
+  const free = demoStateWith(deps, {
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, []),
+    activePiece: { key: '1Line', angle: 0, origin: { row: 1, column: 6 } },
+  })
+  const steered = reducer(free, demoActionStep(free, 'L'))
+  assert.equal(steered.demoReplay.actions, 'L')
+  const nulled = reducer(steered, demoActionStep(steered, null))
+  assert.equal(nulled.demoReplay.actions, 'L')
+
+  const blockedState = demoStateWith(deps, {
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, [
+      [1, 5],
+    ]),
+    activePiece: { key: '1Line', angle: 0, origin: { row: 1, column: 6 } },
+  })
+  const blocked = reducer(blockedState, demoActionStep(blockedState, 'L'))
+  assert.equal(blocked.demoReplay.actions, 'L')
+})
+
+test('rail and player steps leave the main demo replay alone', () => {
+  const deps = createDeps([0, 1])
+  const reducer = createGameReducer(deps)
+  const demo = reducer(createInitialState(deps, 'demo'), demoTickAction())
+  const replay = demo.demoReplay
+  assert.equal(replay.actions, 'T')
+
+  const board = demo.demoBoards[0]
+  let afterRail = demo
+  for (let step = 0; step < 3; step += 1) {
+    afterRail = reducer(afterRail, demoTickAction(board.id))
+  }
+  assert.equal(afterRail.demoReplay, replay)
+
+  const playing = createInitialState(deps, 'playing')
+  assert.equal(playing.demoReplay, undefined)
+  assert.equal(reducer(playing, { type: 'tick' }).demoReplay, undefined)
+})
+
+test('a new demo and a swap reset the replay baseline', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const demo = reducer(createInitialState(deps, 'demo'), demoTickAction())
+  assert.equal(demo.demoReplay.actions, 'T')
+
+  const restarted = reducer(demo, { type: 'demo' })
+  assert.equal(restarted.demoReplay.actions, '')
+  assert.equal(restarted.demoReplay.baseline, restarted.session)
+
+  const swapped = reducer(demo, {
+    type: 'swapBoard',
+    boardId: demo.demoBoards[0].id,
+  })
+  assert.equal(swapped.demoReplay.actions, '')
+  assert.equal(swapped.demoReplay.baseline, swapped.session)
+})
+
+test('a demo pause and a level change keep the replay record', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const demo = reducer(createInitialState(deps, 'demo'), demoTickAction())
+  const replay = demo.demoReplay
+
+  const paused = reducer(demo, { type: 'pause' })
+  assert.equal(paused.demoReplay, replay)
+
+  const retuned = reducer(paused, { type: 'setStartingLevel', level: 5 })
+  assert.equal(retuned.demoReplay, replay)
+})
+
+test('a demo replay view rebuilds the live session at the end', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  let state = createInitialState(deps, 'demo')
+  for (let step = 0; step < 25; step += 1) {
+    state = reducer(state, demoTickAction())
+  }
+  state = reducer(state, demoActionStep(state, 'L'))
+  const replay = state.demoReplay
+
+  assert.ok(replay.actions.length > 0)
+  assert.ok(replay.pieceStarts.length >= 2)
+  const view = createDemoReplayView(replay, state.game)
+
+  assert.equal(view.totalSteps, replay.actions.length)
+  assert.deepEqual(view.sessionAt(view.totalSteps), state.session)
+  assert.deepEqual(view.sessionAt(0), replay.baseline)
+  assert.deepEqual(view.sessionAt(-5), replay.baseline)
+  assert.deepEqual(view.sessionAt(999), state.session)
+  assert.notDeepEqual(view.sessionAt(view.totalSteps - 1), state.session)
+})
+
+test('the replay controls follow the piece starts and bounds', () => {
+  const replay = {
+    baseline: gameState().session,
+    actions: 'TTTTTTTTTTTT',
+    pieceStarts: [0, 5, 9],
+  }
+
+  assert.deepEqual(replayControlTargets(0, replay), {
+    forwardAction: 1,
+    forwardPiece: 5,
+  })
+  assert.deepEqual(replayControlTargets(2, replay), {
+    backAction: 1,
+    backPiece: 0,
+    forwardAction: 3,
+    forwardPiece: 5,
+  })
+  assert.deepEqual(replayControlTargets(5, replay), {
+    backAction: 4,
+    backPiece: 0,
+    forwardAction: 6,
+    forwardPiece: 9,
+  })
+  assert.deepEqual(replayControlTargets(9, replay), {
+    backAction: 8,
+    backPiece: 5,
+    forwardAction: 10,
+  })
+  assert.deepEqual(replayControlTargets(12, replay), {
+    backAction: 11,
+    backPiece: 9,
+  })
+})
+
+test('the pause overlay wires the demo replay controls', () => {
+  const overlaySource = readFileSync(
+    new URL(
+      '../apps/pentix-web/src/games/pentix/PauseOverlay.tsx',
+      import.meta.url,
+    ),
+    'utf8',
+  )
+  const gameSource = readFileSync(
+    new URL('../apps/pentix-web/src/games/pentix/Game.tsx', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(overlaySource, /useState\(view\?\.totalSteps \?\? 0\)/)
+  assert.match(overlaySource, /createDemoReplayView/)
+  assert.match(overlaySource, /view\.sessionAt\(cursor\)/)
+  assert.match(overlaySource, /replayControlTargets/)
+  assert.match(
+    overlaySource,
+    /const replayBoard =\s*isAdmin && phase === 'demo-paused'/,
+  )
+  assert.match(
+    overlaySource,
+    /useEffect\(\(\) => \{\s*setCursor\(totalSteps\)/,
+  )
+  assert.match(overlaySource, /name: 'Back one action'/)
+  assert.match(overlaySource, /name: 'Back one piece'/)
+  assert.match(overlaySource, /name: 'Forward one action'/)
+  assert.match(overlaySource, /name: 'Forward one piece'/)
+  assert.match(overlaySource, /disabled=\{target === undefined\}/)
+  assert.match(overlaySource, /setCursor\(target\)/)
+  assert.match(gameSource, /game=\{game\}/)
+  assert.match(gameSource, /demoReplay=\{demoReplay\}/)
+})
+
+test('a demo level change keeps the rebuilt board equal to the live board', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  let state = createInitialState(deps, 'demo')
+  for (let step = 0; step < 25; step += 1) {
+    state = reducer(state, demoTickAction())
+  }
+  const retuned = reducer(state, { type: 'setStartingLevel', level: 5 })
+  const view = createDemoReplayView(retuned.demoReplay, retuned.game)
+  const rebuilt = view.sessionAt(view.totalSteps)
+
+  assert.deepEqual(rebuilt.board, retuned.session.board)
+  assert.deepEqual(rebuilt.activePiece, retuned.session.activePiece)
+  assert.equal(rebuilt.statistics.level, state.session.statistics.level)
+  assert.notEqual(
+    rebuilt.statistics.level,
+    retuned.session.statistics.level,
+  )
 })
 
 test('a settling drop leaves the side-step to the next piece only', () => {
@@ -5374,7 +5599,7 @@ test('the pause overlay shows Resume and gates the board on isAdmin', () => {
   assert.match(overlaySource, /title="Resume \(Space\)"/)
   assert.match(overlaySource, /Space resumes · Ctrl pauses/)
   assert.match(overlaySource, /\{isAdmin \?/)
-  assert.match(overlaySource, /<BoardView session=\{session\} compact \/>/)
+  assert.match(overlaySource, /<BoardView session=\{boardSession\} compact \/>/)
   assert.match(gameSource, /isPausePhase\(phase\)/)
   assert.match(gameSource, /isAdmin=\{isAdmin\}/)
   assert.match(appSource, /isAdmin=\{auth\.state\.user\?\.isAdmin === true\}/)

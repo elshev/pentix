@@ -1,6 +1,12 @@
-/** The pause card: title, Resume, the hotkey hint, and the admin board. */
-import type { PentixGameSession } from '#pentix/core'
+/** The pause card: title, Resume, the hotkey hint, the admin board, and replay controls. */
+import type { PentixGame, PentixGameSession } from '#pentix/core'
+import { useEffect, useMemo, useState } from 'react'
 
+import {
+  createDemoReplayView,
+  replayControlTargets,
+  type DemoReplay,
+} from '../../engine/demoReplay.ts'
 import type { GamePhase } from '../../engine/gameReducer.ts'
 import { PHASE_LABELS } from '../../engine/phases.ts'
 import { BoardView } from './BoardView.tsx'
@@ -11,24 +17,70 @@ interface PauseOverlayProps {
   readonly session: PentixGameSession
   /** The name of the main board's occupant. */
   readonly boardName: string
+  /** The game whose piece sequence the demo replay uses. */
+  readonly game: PentixGame
+  /** The main attract demo's applied-step record, when it runs. */
+  readonly demoReplay?: DemoReplay
   /** True for an admin user, who sees the main board in the card. */
   readonly isAdmin?: boolean
   readonly onResume: () => void
 }
 
+type ReplayControlKey =
+  | 'backAction'
+  | 'backPiece'
+  | 'forwardAction'
+  | 'forwardPiece'
+
+interface ReplayControl {
+  readonly key: ReplayControlKey
+  readonly label: string
+  readonly name: string
+}
+
+const REPLAY_CONTROLS: readonly ReplayControl[] = Object.freeze([
+  { key: 'backAction', label: '<', name: 'Back one action' },
+  { key: 'backPiece', label: '<<', name: 'Back one piece' },
+  { key: 'forwardAction', label: '>', name: 'Forward one action' },
+  { key: 'forwardPiece', label: '>>', name: 'Forward one piece' },
+])
+
 /**
  * Covers the board stage while a player game or the attract demo is paused.
- * The admin board reads the frozen session and records no action, so a later
- * step-by-step replay can render its steps on the same board.
+ * In a demo pause, an admin sees the replay board and four step controls. The
+ * cursor changes only this view and records no action.
  */
 export function PauseOverlay({
   phase,
   session,
   boardName,
+  game,
+  demoReplay,
   isAdmin = false,
   onResume,
 }: PauseOverlayProps) {
   const title = phase === 'demo-paused' ? 'Demo paused' : 'Paused'
+  const view = useMemo(
+    () =>
+      demoReplay === undefined
+        ? undefined
+        : createDemoReplayView(demoReplay, game),
+    [demoReplay, game],
+  )
+  const [cursor, setCursor] = useState(view?.totalSteps ?? 0)
+  const totalSteps = view?.totalSteps ?? 0
+  // A changed record resets the cursor to its live end.
+  useEffect(() => {
+    setCursor(totalSteps)
+  }, [totalSteps])
+  const replayBoard =
+    isAdmin && phase === 'demo-paused' && view !== undefined && demoReplay !== undefined
+  const boardSession =
+    replayBoard && view !== undefined ? view.sessionAt(cursor) : session
+  const targets =
+    replayBoard && demoReplay !== undefined
+      ? replayControlTargets(cursor, demoReplay)
+      : undefined
 
   return (
     <div className="overlay">
@@ -49,9 +101,37 @@ export function PauseOverlay({
             role="img"
             aria-label={`${boardName} ${PHASE_LABELS[phase]}`}
           >
-            <BoardView session={session} compact />
+            <BoardView session={boardSession} compact />
           </div>
         ) : null}
+        {targets === undefined ? null : (
+          <div
+            className="pause-overlay__controls"
+            role="group"
+            aria-label="Demo replay controls"
+          >
+            {REPLAY_CONTROLS.map((control) => {
+              const target = targets[control.key]
+              return (
+                <button
+                  key={control.key}
+                  type="button"
+                  className="pause-overlay__control"
+                  aria-label={control.name}
+                  title={control.name}
+                  disabled={target === undefined}
+                  onClick={() => {
+                    if (target !== undefined) {
+                      setCursor(target)
+                    }
+                  }}
+                >
+                  {control.label}
+                </button>
+              )
+            })}
+          </div>
+        )}
       </div>
     </div>
   )

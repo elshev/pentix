@@ -81,6 +81,7 @@ Allowed status values:
 | 2026-12-17 | [add-user-admin-flag](../../openspec/changes/archive/2026-12-17-add-user-admin-flag/design.md) | `User` `isAdmin` boolean in every user JSON answer, `users.is_admin` column with schema version `6`, additive migration, no request that sets `true`, and no UI control | Accepted |
 | 2026-12-17 | [add-pause-overlay](../../openspec/changes/archive/2026-12-17-add-pause-overlay/design.md) | `Control` pause hotkey, `Space` resume, `demo-paused` phase that holds every demo board, pause overlay with an `isAdmin` board, and `Demo paused` and `Demo resumed` records | Accepted |
 | 2026-12-18 | [add-demo-piece-history](../../openspec/changes/archive/2026-12-18-add-demo-piece-history/design.md) | Compact piece history of the main attract demo, `[pieceId, angleStep, row, column]` entries with cleared-line colours, `{"v":1,"e":[...]}` document, capture and reset rules, and no replay display | Accepted |
+| 2026-12-18 | [add-demo-replay-controls](../../openspec/changes/archive/2026-12-18-add-demo-replay-controls/design.md) | Main demo replay record with baseline, applied action codes, and piece starts. `<`, `<<`, `>`, and `>>` controls on the demo pause admin board with piece-start checkpoints. The replay cursor changes only the view | Accepted |
 
 
 
