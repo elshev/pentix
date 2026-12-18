@@ -53,6 +53,12 @@ import {
 } from '../apps/pentix-web/src/engine/logEvents.ts'
 import { mapKeyToAction, isTextEntryTarget, readGameKey } from '../apps/pentix-web/src/engine/keyMap.ts'
 import {
+  PHASE_LABELS,
+  isActivePhase,
+  isDemoPhase,
+  isPausePhase,
+} from '../apps/pentix-web/src/engine/phases.ts'
+import {
   DEFAULT_LOCAL_DATE_FORMAT,
   browserTimeZone,
   formatLocalDateTime,
@@ -658,6 +664,71 @@ test('pause and resume toggle the playing phase', () => {
   assert.equal(resumed.phase, 'playing')
 })
 
+test('pause and resume toggle the demo phase', () => {
+  const deps = createDeps([0, 1])
+  const reducer = createGameReducer(deps)
+  const demo = createInitialState(deps, 'demo')
+
+  const paused = reducer(demo, { type: 'pause' })
+  assert.equal(paused.phase, 'demo-paused')
+
+  const resumed = reducer(paused, { type: 'resume' })
+  assert.equal(resumed.phase, 'demo')
+  assert.equal(resumed.session, demo.session)
+
+  assert.equal(reducer(paused, { type: 'togglePause' }).phase, 'demo')
+  assert.equal(reducer(demo, { type: 'togglePause' }).phase, 'demo-paused')
+})
+
+test('a demo pause holds the main board and every rail board', () => {
+  const deps = createDeps([0, 1])
+  const reducer = createGameReducer(deps)
+  const paused = reducer(createInitialState(deps, 'demo'), { type: 'pause' })
+  const board = paused.demoBoards[0]
+
+  assert.equal(reducer(paused, demoTickAction()), paused)
+  assert.equal(reducer(paused, demoActionStep(paused, 'L')), paused)
+  assert.equal(reducer(paused, demoTickAction(board.id)), paused)
+  assert.equal(reducer(paused, demoBoardActionStep(board, 'L')), paused)
+})
+
+test('a swap is ignored while the demo is paused', () => {
+  const deps = createDeps([0, 1])
+  const reducer = createGameReducer(deps)
+  const paused = reducer(createInitialState(deps, 'demo'), { type: 'pause' })
+
+  assert.equal(
+    reducer(paused, { type: 'swapBoard', boardId: paused.demoBoards[0].id }),
+    paused,
+  )
+})
+
+test('the level selector retunes a paused demo', () => {
+  const deps = createDeps([0, 1])
+  const reducer = createGameReducer(deps)
+  const paused = reducer(createInitialState(deps, 'demo'), { type: 'pause' })
+
+  const chosen = reducer(paused, { type: 'setStartingLevel', level: 5 })
+
+  assert.equal(chosen.phase, 'demo-paused')
+  assert.equal(chosen.settings.startingLevel, 5)
+  assert.equal(chosen.session.statistics.level, 5)
+  for (const board of chosen.demoBoards) {
+    assert.equal(board.session.statistics.level, 5)
+  }
+})
+
+test('the demo-paused phase belongs to the demo without advancing', () => {
+  assert.equal(isDemoPhase('demo-paused'), true)
+  assert.equal(isDemoPhase('paused'), false)
+  assert.equal(isActivePhase('demo-paused'), false)
+  assert.equal(isActivePhase('playing'), true)
+  assert.equal(isPausePhase('demo-paused'), true)
+  assert.equal(isPausePhase('paused'), true)
+  assert.equal(isPausePhase('playing'), false)
+  assert.equal(PHASE_LABELS['demo-paused'], 'Demo paused')
+})
+
 test('higher levels tick faster on the Delphi schedule', () => {
   assert.equal(getTickInterval(0), 1000)
   assert.equal(getTickInterval(5), 500)
@@ -1097,6 +1168,42 @@ test('space enters the demo after game over and starts a game from the demo', ()
     type: 'setStartingLevel',
     level: 4,
   })
+})
+
+test('Control toggles pause in the playable and demo phases', () => {
+  for (const phase of ['playing', 'paused', 'demo', 'demo-paused']) {
+    assert.deepEqual(mapKeyToAction('Control', phase), { type: 'togglePause' })
+  }
+  assert.equal(mapKeyToAction('Control', 'game-over'), undefined)
+  assert.equal(mapKeyToAction('Control', 'demo-over'), undefined)
+})
+
+test('Space resumes a paused game and Enter starts from the paused demo', () => {
+  assert.deepEqual(mapKeyToAction(' ', 'paused'), { type: 'resume' })
+  assert.deepEqual(mapKeyToAction(' ', 'demo-paused'), { type: 'resume' })
+  assert.deepEqual(mapKeyToAction('Spacebar', 'demo-paused'), {
+    type: 'resume',
+  })
+  assert.deepEqual(mapKeyToAction(' ', 'playing'), { type: 'drop' })
+  assert.deepEqual(mapKeyToAction(' ', 'demo'), { type: 'start' })
+  assert.deepEqual(mapKeyToAction('Enter', 'demo-paused'), { type: 'start' })
+})
+
+test('a held Control key toggles nothing', () => {
+  const context = { textEntry: false, enabled: true, modalOpen: false }
+
+  assert.deepEqual(readGameKey('Control', 'playing', { ...context, repeat: true }), {
+    swallow: true,
+  })
+  assert.deepEqual(readGameKey('Control', 'playing', context), {
+    swallow: true,
+    action: { type: 'togglePause' },
+  })
+  // A repeat of another key keeps its action.
+  assert.deepEqual(
+    readGameKey('ArrowLeft', 'playing', { ...context, repeat: true }),
+    { swallow: true, action: { type: 'move', direction: 'left' } },
+  )
 })
 
 test('a demo game over waits for the demo restart action', () => {
@@ -2755,6 +2862,19 @@ test('a pause and a resume write their records', () => {
 
   assert.equal(describeGameEvent(playing, paused).message, 'Game paused')
   assert.equal(describeGameEvent(paused, playing).message, 'Game resumed')
+})
+
+test('a demo pause and a demo resume write their records', () => {
+  const demo = gameState('demo')
+  const paused = gameState('demo-paused')
+
+  const pauseEvent = describeGameEvent(demo, paused)
+  assert.equal(pauseEvent.message, 'Demo paused')
+  assert.equal(pauseEvent.context.engineId, demo.mainEngineId)
+
+  const resumeEvent = describeGameEvent(paused, demo)
+  assert.equal(resumeEvent.message, 'Demo resumed')
+  assert.equal(resumeEvent.context.engineId, demo.mainEngineId)
 })
 
 test('a game over carries the result counts', () => {
@@ -5061,6 +5181,36 @@ test('the rail grid follows the selected board count', () => {
   assert.equal(demoRailRowCount(9), 3)
   assert.equal(demoRailRowCount(10), 3)
   assert.equal(demoRailRowCount(12), 3)
+})
+
+test('the pause overlay shows Resume and gates the board on isAdmin', () => {
+  const overlaySource = readFileSync(
+    new URL(
+      '../apps/pentix-web/src/games/pentix/PauseOverlay.tsx',
+      import.meta.url,
+    ),
+    'utf8',
+  )
+  const gameSource = readFileSync(
+    new URL('../apps/pentix-web/src/games/pentix/Game.tsx', import.meta.url),
+    'utf8',
+  )
+  const appSource = readFileSync(
+    new URL('../apps/pentix-web/src/App.tsx', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(
+    overlaySource,
+    /phase === 'demo-paused' \? 'Demo paused' : 'Paused'/,
+  )
+  assert.match(overlaySource, /title="Resume \(Space\)"/)
+  assert.match(overlaySource, /Space resumes · Ctrl pauses/)
+  assert.match(overlaySource, /\{isAdmin \?/)
+  assert.match(overlaySource, /<BoardView session=\{session\} compact \/>/)
+  assert.match(gameSource, /isPausePhase\(phase\)/)
+  assert.match(gameSource, /isAdmin=\{isAdmin\}/)
+  assert.match(appSource, /isAdmin=\{auth\.state\.user\?\.isAdmin === true\}/)
 })
 
 test('the engine chooser is wired to the rail and the settings document', () => {

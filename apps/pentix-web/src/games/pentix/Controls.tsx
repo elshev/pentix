@@ -8,7 +8,7 @@ import {
   type GamePhase,
 } from '../../engine/gameReducer.ts'
 import { levelReadout } from '../../engine/levelReadout.ts'
-import { isPlayerPhase } from '../../engine/phases.ts'
+import { isPausePhase, isPlayerPhase } from '../../engine/phases.ts'
 
 interface ControlsProps {
   readonly phase: GamePhase
@@ -26,7 +26,8 @@ const LEVELS = Array.from(
 
 export function Controls({ phase, level, extraLevel, dispatch }: ControlsProps) {
   const playDisabled = phase !== 'playing'
-  const pauseDisabled = phase !== 'playing' && phase !== 'paused'
+  const paused = isPausePhase(phase)
+  const pauseDisabled = phase !== 'playing' && phase !== 'demo' && !paused
   // During a player game the engine owns the level, so only raising it is
   // allowed. In the demo a level retunes the live session and on the game-over
   // screen it starts that level.
@@ -99,7 +100,7 @@ export function Controls({ phase, level, extraLevel, dispatch }: ControlsProps) 
           onClick={() => dispatch({ type: 'togglePause' })}
           disabled={pauseDisabled}
         >
-          {phase === 'paused' ? 'Resume' : 'Pause'}
+          {paused ? 'Resume' : 'Pause'}
         </button>
         <button
           type="button"

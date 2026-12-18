@@ -46,6 +46,7 @@ function App() {
         playerId={auth.state.user?.id}
         token={token}
         restoring={auth.state.status === 'restoring'}
+        isAdmin={auth.state.user?.isAdmin === true}
         onLoginRequired={() => openDialog('login')}
         onAuthRejected={auth.rejectToken}
       />

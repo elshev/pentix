@@ -1,5 +1,6 @@
 /** Pure keyboard-key-to-action mapping per game phase (framework-free). */
 import type { GameAction, GamePhase } from './gameReducer.ts'
+import { isPausePhase } from './phases.ts'
 
 const DIGIT_PATTERN = /^[0-9]$/
 
@@ -43,11 +44,28 @@ export function mapKeyToAction(
   phase: GamePhase,
 ): GameAction | undefined {
   const canStart =
-    phase === 'demo' || phase === 'demo-over' || phase === 'game-over'
+    phase === 'demo' ||
+    phase === 'demo-paused' ||
+    phase === 'demo-over' ||
+    phase === 'game-over'
   const playing = phase === 'playing'
 
   if (key === 'Enter' && canStart) {
     return { type: 'start' }
+  }
+
+  // Control toggles pause and resume for a player game and the attract demo.
+  if (key === 'Control') {
+    if (phase === 'playing' || phase === 'demo' || isPausePhase(phase)) {
+      return { type: 'togglePause' }
+    }
+    return undefined
+  }
+
+  // Space resumes a paused game, so the hard drop and the demo keys below never
+  // see that press.
+  if (SPACE_KEYS.has(key) && isPausePhase(phase)) {
+    return { type: 'resume' }
   }
 
   // Space starts a player game from the demo, asks for the next demo from a
@@ -114,7 +132,7 @@ export interface GameKeyDecision {
   readonly action?: GameAction
 }
 
-/** The two facts that the listener needs about one keydown. */
+/** The facts that the listener needs about one keydown. */
 export interface GameKeyContext {
   /** True when the key landed in a field that owns its own text. */
   readonly textEntry: boolean
@@ -122,6 +140,8 @@ export interface GameKeyContext {
   readonly enabled: boolean
   /** True while a modal view is open, so the modal keeps every key. */
   readonly modalOpen: boolean
+  /** True for the auto-repeat events of a held key. */
+  readonly repeat?: boolean
 }
 
 /**
@@ -129,7 +149,7 @@ export interface GameKeyContext {
  * text field keeps its own keys. A key that the mapping knows is always
  * swallowed, so the page never scrolls under the board. A pending replay start
  * blocks the action itself, so Space and Enter start nothing while the countdown
- * runs.
+ * runs. A repeated pause key toggles nothing, so a held Control key pauses once.
  */
 export function readGameKey(
   key: string,
@@ -147,6 +167,10 @@ export function readGameKey(
   const action = mapKeyToAction(key, phase)
   if (action === undefined) {
     return { swallow: false }
+  }
+
+  if (context.repeat === true && action.type === 'togglePause') {
+    return { swallow: true }
   }
 
   return context.enabled ? { swallow: true, action } : { swallow: true }

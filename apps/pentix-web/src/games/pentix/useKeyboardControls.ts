@@ -30,6 +30,7 @@ export function useKeyboardControls(
           isTextEntryTarget(target.tagName, target.isContentEditable),
         enabled,
         modalOpen: hasOpenModal(),
+        repeat: event.repeat,
       })
       if (decision.swallow) {
         event.preventDefault()

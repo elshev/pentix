@@ -76,6 +76,9 @@ Avoid: popup, dropdown, game panel.
 **Modal view** (`Modal`, `modalStore`) — The one popup layer of the page. A popup renders through `Modal` in `apps/pentix-web/src/modal/Modal.tsx`, so the popup is modal by default. The layer carries the overlay, the card, `role` `dialog`, `aria-modal`, and the heading label. It also carries the focus entry, the Tab trap, the Escape close, and the focus return. `modalStore.ts` holds the open order, the `modalCount`, and the `topId`, and Escape closes the topmost open view only. While `modalCount` is above zero, `readGameKey` answers no action, so Enter and Space start nothing behind the popup.
 Avoid: dialog box, window, popup.
 
+**Pause overlay** (`PauseOverlay`) — The card over the board stage while the phase is `paused` or `demo-paused`. It carries the title `Paused` or `Demo paused`, the `Resume` button with the `Resume (Space)` tooltip, and the hint line `Space resumes · Ctrl pauses`. When the signed-in user has `isAdmin` `true`, the card also shows the compact board of the main session. `Control` toggles the pause, and `Space` resumes a paused game. The pieces statistics popup hides the card.
+Avoid: pause dialog, pause screen, resume modal.
+
 **Loading overlay** (`LoadingOverlay`, `beginLoading`) — The app-wide layer over the page while at least one load runs. `beginLoading(message)` raises the load count and answers the stop function, and the last stop hides the layer. The layer carries `role` `status` and `aria-live` `polite`, blocks pointer input, and pauses no game timer. The store lives in `apps/pentix-web/src/loading/loadingStore.ts`.
 Avoid: spinner, splash screen, progress bar.
 
@@ -252,7 +255,7 @@ Avoid: demo game, demo run.
 **Demo session result** (`GameSessionResult` of a demo session) — The stored result of one finished demo session. It carries the AI user, the game, the opening level, the seed column, the status `game-over`, and the finished statistics. It carries no action log. `DemoRunService` writes one when the session reaches `game-over`.
 Avoid: demo history, run log, replay file.
 
-**Attract demo** — The browser demo that runs while no player game is active. It cycles as one board set.
+**Attract demo** — The browser demo that runs while no player game is active. It cycles as one board set. A pause moves it to the `demo-paused` phase, which holds the main board and every demo board. A resume returns it to `demo`.
 Avoid: screensaver, idle mode, auto play.
 
 **Demo board rail** — The strip of demo boards beside the main board. Its capacity is `12` slots (`MAX_SELECTED_DEMO_ENGINE_COUNT`). It uses one row for one or two boards, two rows for three to six, and three rows for seven to twelve. Four boards use a `2 × 2` wall. The mino fits both the rail width and the measured main board height, so a third row stays above the column bottom.

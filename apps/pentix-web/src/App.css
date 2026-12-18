@@ -596,6 +596,22 @@
   font-weight: 700;
 }
 
+/* The pause card: title, Resume, the hotkey hint, and the admin board. */
+.overlay__card--pause {
+  max-width: 100%;
+  gap: 0.6rem;
+}
+
+.pause-overlay__hint {
+  margin: 0;
+  font-size: 0.75rem;
+  color: #9fb0d0;
+}
+
+.pause-overlay__board {
+  pointer-events: none;
+}
+
 .overlay__button {
   padding: 0.6rem 1.4rem;
   border-radius: 12px;

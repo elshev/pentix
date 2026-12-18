@@ -196,12 +196,14 @@ The phase and settings rows SHALL be these. A phase change SHALL win over a sett
 
 | Change | Level | Message | Context |
 | --- | --- | --- | --- |
-| `demo` to `playing` | `info` | `Game started` | `level` |
+| `demo` or `demo-paused` to `playing` | `info` | `Game started` | `level` |
 | `game-over` to `playing` | `info` | `Game restarted` | `level` |
 | `playing` to `paused` | `info` | `Game paused` | `level`, `score` |
 | `paused` to `playing` | `info` | `Game resumed` | `level`, `score` |
 | `playing` or `paused` to `game-over` | `info` | `Game over` | `score`, `level`, `clearedLineCount`, `blockCount` |
-| any phase to `demo` | `info` | `Demo started` | `engineId` |
+| any phase except `demo-over` and `demo-paused` to `demo` | `info` | `Demo started` | `engineId` |
+| `demo` to `demo-paused` | `info` | `Demo paused` | `engineId` |
+| `demo-paused` to `demo` | `info` | `Demo resumed` | `engineId` |
 | `demo` to `demo-over` | `info` | `Demo finished` | `engineId`, `demoBoardCount` |
 | `demo-over` to `demo` | `info` | `Demo restarted` | `engineId` |
 | `settings.rotateDirection` | `info` | `Rotation direction changed` | `rotateDirection` |
@@ -230,6 +232,18 @@ A tick, a move, a rotation, or a frame SHALL write no record.
 - **THEN** one event carries `info` and `Game over`
 - **AND** its context carries `score`, `level`, `clearedLineCount`, and `blockCount`
 
+#### Scenario: A demo pause writes one record
+
+- **GIVEN** a state in the `demo` phase
+- **WHEN** the next state is in the `demo-paused` phase
+- **THEN** one event carries `info`, `Demo paused`, and the engine id
+
+#### Scenario: A demo resume writes one record
+
+- **GIVEN** a state in the `demo-paused` phase
+- **WHEN** the next state is in the `demo` phase
+- **THEN** one event carries `info`, `Demo resumed`, and the engine id
+
 #### Scenario: A settings change writes one record
 
 - **GIVEN** a state whose rotation direction is `counterclockwise`
@@ -247,8 +261,6 @@ A tick, a move, a rotation, or a frame SHALL write no record.
 - **GIVEN** a demo board in the `active` status
 - **WHEN** the next board state holds the `game-over` status
 - **THEN** one event carries `Demo board finished`, the board id, and the engine id
-
-- **THEN** the endpoint starts with `/v1/client-logs`
 
 ### Requirement: The browser logger reports a failed delivery to one optional sink
 

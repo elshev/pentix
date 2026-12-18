@@ -4,6 +4,7 @@ import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 
 import type { HighScoreRow } from '../../api/highScores.ts'
 import {
+  canSwapDemoBoard,
   createGameReducer,
   createInitialState,
   GAME_OVER_COOLDOWN_MS,
@@ -13,7 +14,7 @@ import {
   type GameAction,
   type GameDependencies,
 } from '../../engine/gameReducer.ts'
-import { isDemoPhase, PHASE_LABELS } from '../../engine/phases.ts'
+import { isPausePhase, PHASE_LABELS } from '../../engine/phases.ts'
 import {
   gameSettingsFromUserSettings,
   settingsSaveDecision,
@@ -31,6 +32,7 @@ import { RightPanel } from './RightPanel.tsx'
 import { Settings } from './Settings.tsx'
 import { GameHighScoreDialog } from './GameHighScoreDialog.tsx'
 import { GameOverOverlay } from './GameOverOverlay.tsx'
+import { PauseOverlay } from './PauseOverlay.tsx'
 import { ReplayOverlay } from './ReplayOverlay.tsx'
 import { SelectDemoEnginesDialog } from './SelectDemoEnginesDialog.tsx'
 import {
@@ -58,23 +60,6 @@ const DEMO_RESTART_ACTION: GameAction = Object.freeze({
   type: 'demoRestart',
 })
 
-interface OverlayProps {
-  readonly title: string
-  readonly label: string
-  readonly onClick: () => void
-}
-
-function Overlay({ title, label, onClick }: OverlayProps) {
-  return (
-    <div className="overlay__card">
-      <p className="overlay__title">{title}</p>
-      <button type="button" className="overlay__button" onClick={onClick}>
-        {label}
-      </button>
-    </div>
-  )
-}
-
 /** What the shell hands the game: the player identity and the way in. */
 export interface GameProps {
   /** The signed-in user name. Absent while the page is a guest. */
@@ -85,6 +70,8 @@ export interface GameProps {
   readonly token?: string
   /** True while the page checks a stored token. */
   readonly restoring?: boolean
+  /** True for an admin user, who sees the board in the pause overlay. */
+  readonly isAdmin?: boolean
   /** Opens the login dialog from the game-over screen. */
   readonly onLoginRequired: () => void
   /** Drops a token that the server refuses. */
@@ -96,6 +83,7 @@ export function Game({
   playerId,
   token,
   restoring = false,
+  isAdmin = false,
   onLoginRequired,
   onAuthRejected,
 }: GameProps) {
@@ -123,8 +111,9 @@ export function Game({
   const extraLevel = extraLevelForBlockCount(session.statistics.blocks)
   const name = mainBoardName(state)
   // A demo board can trade places with the main board only while the attract
-  // demo (or its finished board) owns the main board.
-  const canSwapBoards = isDemoPhase(phase)
+  // demo (or its finished board) owns the main board, and a paused demo holds
+  // both sessions under the frozen view.
+  const canSwapBoards = canSwapDemoBoard(phase)
 
   // The pieces statistics popup pauses whatever is running: a player game is put
   // into the paused phase (the paused overlay is suppressed while the popup is
@@ -471,14 +460,14 @@ export function Game({
               // their clicks.
               <ReplayOverlay state={replayState} onClose={replayStart.cancel} />
             )}
-            {replayPending || phase !== 'paused' || statsOpen ? null : (
-              <div className="overlay">
-                <Overlay
-                  title="Paused"
-                  label="Resume"
-                  onClick={() => dispatch({ type: 'resume' })}
-                />
-              </div>
+            {replayPending || !isPausePhase(phase) || statsOpen ? null : (
+              <PauseOverlay
+                phase={phase}
+                session={session}
+                boardName={name}
+                isAdmin={isAdmin}
+                onResume={() => dispatch({ type: 'resume' })}
+              />
             )}
             {replayPending || phase !== 'game-over' ? null : (
               <GameOverOverlay
@@ -520,6 +509,7 @@ export function Game({
           demoBoards={demoBoards}
           dispatch={dispatch}
           canSwap={canSwapBoards}
+          demoPaused={phase === 'demo-paused'}
           scores={scores}
           currentRow={currentPlayerRow}
           showAiScores={showAiScores}
