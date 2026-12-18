@@ -24,6 +24,17 @@ export {
   encodePieceIds,
 } from './compact-game.js'
 export {
+  capturePieceLock,
+  decodePieceHistory,
+  encodePieceHistory,
+  PIECE_HISTORY_VERSION,
+} from './game-history.js'
+export type {
+  CompactClearedLine,
+  CompactPieceHistoryEntry,
+  PieceHistoryDocument,
+} from './game-history.js'
+export {
   decodeTimestamp,
   encodeTimestamp,
   MAX_TIMESTAMP_MILLISECONDS,

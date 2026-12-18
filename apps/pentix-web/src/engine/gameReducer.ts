@@ -2,6 +2,7 @@
 import {
   appendPieceCode,
   applySessionAction,
+  capturePieceLock,
   createPentixGame,
   createPentixGameSession,
   DEFAULT_USER_SETTINGS,
@@ -15,6 +16,7 @@ import {
   withSessionLevel,
   withSeededDemoMino,
   type AdvancePentixGameSessionResult,
+  type CompactPieceHistoryEntry,
   type DemoAction,
   type DemoEngineId,
   type MoveDirection,
@@ -47,6 +49,10 @@ export const MAIN_DEMO_ENGINE_ID: DemoEngineId = 'pentix'
  * placeholder until real user selection is wired into the browser client.
  */
 export const PLAYER_NAME = 'Player01'
+
+/** The main demo history of a state that has recorded no lock yet. */
+const EMPTY_PIECE_HISTORY: readonly CompactPieceHistoryEntry[] =
+  Object.freeze([])
 
 /** The level bounds of a session, re-exported so the views keep one import. */
 export { MAX_LEVEL, MIN_LEVEL }
@@ -116,6 +122,8 @@ export interface GameState {
   readonly mainEngineId: DemoEngineId
   /** The main board's session. */
   readonly session: PentixGameSession
+  /** The compact piece history of the main demo board. */
+  readonly history: readonly CompactPieceHistoryEntry[]
   /** The parallel demo boards shown beside the main board. */
   readonly demoBoards: readonly DemoBoardState[]
   /** The action log of the current player session, empty outside one. */
@@ -493,6 +501,7 @@ function startSession(
     game,
     mainEngineId,
     session,
+    history: EMPTY_PIECE_HISTORY,
     demoBoards,
     // A player session opens a new log. A demo keeps the last one, because it
     // records nothing and the finished game already sent its import.
@@ -551,10 +560,26 @@ function applyAdvance(
   result: AdvancePentixGameSessionResult,
 ): GameState {
   const game = mergePentixGame(state.game, result.game)
+  // Only the main attract demo records a history. A player operation runs in
+  // the `playing` phase and leaves the log alone.
+  const entry =
+    state.phase === 'demo'
+      ? capturePieceLock(state.session, result.session)
+      : undefined
+  const history =
+    entry === undefined
+      ? state.history
+      : Object.freeze([...state.history, entry])
   // A demo session that ends keeps its final board for the same delay a player
   // game over uses. `demoRestart` starts the next demo once that delay elapses.
   if (result.session.status === 'game-over' && state.phase === 'demo') {
-    return { ...state, phase: 'demo-over', game, session: result.session }
+    return {
+      ...state,
+      phase: 'demo-over',
+      game,
+      session: result.session,
+      history,
+    }
   }
   const gameOver = result.session.status === 'game-over'
   return {
@@ -565,6 +590,7 @@ function applyAdvance(
     gameOverReady: gameOver ? false : state.gameOverReady,
     game,
     session: result.session,
+    history,
   }
 }
 
@@ -718,6 +744,7 @@ export function createInitialState(
     game,
     mainEngineId,
     session,
+    history: EMPTY_PIECE_HISTORY,
     demoBoards,
     playerLog: emptyPlayerLog(session.statistics.level),
     boardSetOrigin: isDemoPhase(phase) ? 'demo' : 'player',
@@ -855,6 +882,7 @@ export function createGameReducer(deps: GameDependencies) {
           phase: board.session.status === 'active' ? 'demo' : 'demo-over',
           mainEngineId: board.engineId,
           session: board.session,
+          history: EMPTY_PIECE_HISTORY,
           demoBoards: state.demoBoards.map((entry) =>
             entry.id === board.id
               ? {
