@@ -612,6 +612,30 @@
   pointer-events: none;
 }
 
+.pause-overlay__controls {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.pause-overlay__control {
+  padding: 0.3rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(16, 26, 45, 0.9);
+  color: #eef2ff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pause-overlay__control:hover:not(:disabled) {
+  filter: brightness(1.05);
+}
+
+.pause-overlay__control:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .overlay__button {
   padding: 0.6rem 1.4rem;
   border-radius: 12px;

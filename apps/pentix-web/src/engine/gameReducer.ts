@@ -28,6 +28,7 @@ import {
   type SessionAction,
 } from '#pentix/core'
 
+import { appendDemoReplayStep, createDemoReplay, type DemoReplay } from './demoReplay.ts'
 import { isActivePhase, isDemoPhase, isPlayerPhase } from './phases.ts'
 import type { GamePhase } from './phases.ts'
 
@@ -124,6 +125,8 @@ export interface GameState {
   readonly session: PentixGameSession
   /** The compact piece history of the main demo board. */
   readonly history: readonly CompactPieceHistoryEntry[]
+  /** The applied-step record of the main attract demo, or `undefined` outside one. */
+  readonly demoReplay?: DemoReplay
   /** The parallel demo boards shown beside the main board. */
   readonly demoBoards: readonly DemoBoardState[]
   /** The action log of the current player session, empty outside one. */
@@ -502,6 +505,7 @@ function startSession(
     mainEngineId,
     session,
     history: EMPTY_PIECE_HISTORY,
+    demoReplay: phase === 'demo' ? createDemoReplay(session) : undefined,
     demoBoards,
     // A player session opens a new log. A demo keeps the last one, because it
     // records nothing and the finished game already sent its import.
@@ -558,6 +562,7 @@ export function isDemoCycleOver(state: GameState): boolean {
 function applyAdvance(
   state: GameState,
   result: AdvancePentixGameSessionResult,
+  code: SessionAction | null = null,
 ): GameState {
   const game = mergePentixGame(state.game, result.game)
   // Only the main attract demo records a history. A player operation runs in
@@ -570,6 +575,17 @@ function applyAdvance(
     entry === undefined
       ? state.history
       : Object.freeze([...state.history, entry])
+  const demoReplay =
+    state.phase === 'demo' &&
+    state.demoReplay !== undefined &&
+    code !== null
+      ? appendDemoReplayStep(
+          state.demoReplay,
+          state.session,
+          result.session,
+          code,
+        )
+      : state.demoReplay
   // A demo session that ends keeps its final board for the same delay a player
   // game over uses. `demoRestart` starts the next demo once that delay elapses.
   if (result.session.status === 'game-over' && state.phase === 'demo') {
@@ -579,6 +595,7 @@ function applyAdvance(
       game,
       session: result.session,
       history,
+      demoReplay,
     }
   }
   const gameOver = result.session.status === 'game-over'
@@ -591,6 +608,7 @@ function applyAdvance(
     game,
     session: result.session,
     history,
+    demoReplay,
   }
 }
 
@@ -745,6 +763,7 @@ export function createInitialState(
     mainEngineId,
     session,
     history: EMPTY_PIECE_HISTORY,
+    demoReplay: isDemoPhase(phase) ? createDemoReplay(session) : undefined,
     demoBoards,
     playerLog: emptyPlayerLog(session.statistics.level),
     boardSetOrigin: isDemoPhase(phase) ? 'demo' : 'player',
@@ -799,6 +818,7 @@ export function createGameReducer(deps: GameDependencies) {
               state.game,
               deps.selectPieceId,
             ),
+            SESSION_ACTIONS.tick,
           )
         }
 
@@ -833,6 +853,7 @@ export function createGameReducer(deps: GameDependencies) {
               action.action,
               deps.selectPieceId,
             ),
+            action.action,
           )
         }
 
@@ -883,6 +904,7 @@ export function createGameReducer(deps: GameDependencies) {
           mainEngineId: board.engineId,
           session: board.session,
           history: EMPTY_PIECE_HISTORY,
+          demoReplay: createDemoReplay(board.session),
           demoBoards: state.demoBoards.map((entry) =>
             entry.id === board.id
               ? {
