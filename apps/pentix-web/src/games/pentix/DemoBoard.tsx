@@ -15,6 +15,8 @@ interface DemoBoardProps {
   readonly dispatch: Dispatch<GameAction>
   /** True while the main board runs the attract demo, so a double-click swaps. */
   readonly canSwap: boolean
+  /** True while the attract demo is paused, so this board holds. */
+  readonly demoPaused?: boolean
 }
 
 /**
@@ -24,8 +26,13 @@ interface DemoBoardProps {
  * During the attract demo a double-click moves it to the main board, sending
  * the main board's session into this slot.
  */
-export function DemoBoard({ board, dispatch, canSwap }: DemoBoardProps) {
-  useDemoBoard(board, dispatch)
+export function DemoBoard({
+  board,
+  dispatch,
+  canSwap,
+  demoPaused = false,
+}: DemoBoardProps) {
+  useDemoBoard(board, dispatch, demoPaused)
   useDemoBoardEventLog(board)
 
   const engine = getDemoEngine(board.engineId)

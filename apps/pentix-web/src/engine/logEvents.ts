@@ -63,10 +63,24 @@ function phaseEvent(
           blockCount: blocks,
         },
       }
-    case 'demo':
+    case 'demo': {
+      let message = 'Demo started'
+      if (from === 'demo-over') {
+        message = 'Demo restarted'
+      }
+      if (from === 'demo-paused') {
+        message = 'Demo resumed'
+      }
       return {
         level: 'info',
-        message: from === 'demo-over' ? 'Demo restarted' : 'Demo started',
+        message,
+        context: { engineId: next.mainEngineId },
+      }
+    }
+    case 'demo-paused':
+      return {
+        level: 'info',
+        message: 'Demo paused',
         context: { engineId: next.mainEngineId },
       }
     case 'demo-over':

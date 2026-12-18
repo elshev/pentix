@@ -21,6 +21,8 @@ interface RightPanelProps {
   readonly dispatch: Dispatch<GameAction>
   /** True while the main board runs the attract demo, so a double-click swaps. */
   readonly canSwap: boolean
+  /** True while the attract demo is paused, so every rail board holds. */
+  readonly demoPaused: boolean
   readonly scores: HighScoreRead
   /** The running player session as a row, or `undefined` outside one. */
   readonly currentRow: HighScoreRow | undefined
@@ -49,6 +51,7 @@ export function RightPanel({
   demoBoards,
   dispatch,
   canSwap,
+  demoPaused,
   scores,
   currentRow,
   showAiScores,
@@ -103,6 +106,7 @@ export function RightPanel({
               board={board}
               dispatch={dispatch}
               canSwap={canSwap}
+              demoPaused={demoPaused}
             />
           ))}
         </div>

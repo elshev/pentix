@@ -15,6 +15,7 @@ import { useDemoStepper } from './useDemoController.ts'
 export function useDemoBoard(
   board: DemoBoardState,
   dispatch: Dispatch<GameAction>,
+  demoPaused = false,
 ): void {
   useDemoStepper({
     boardId: board.id,
@@ -22,6 +23,6 @@ export function useDemoBoard(
     level: board.session.statistics.level,
     session: board.session,
     dispatch,
-    active: board.session.status === 'active',
+    active: board.session.status === 'active' && !demoPaused,
   })
 }

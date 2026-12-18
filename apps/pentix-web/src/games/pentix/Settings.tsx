@@ -33,8 +33,9 @@ export function Settings({ settings, dispatch }: SettingsProps) {
 
       <p className="settings__hint">
         Keys: ←/→ or 7/9 move · ↑/Z/5/8 rotate · Space hard drop ·
-        Q rotation direction · N next piece · +/- or 0-9 level · P pause ·
-        R restart · Space after game over replays the demo
+        Q rotation direction · N next piece · +/- or 0-9 level · Ctrl/P pause ·
+        Space resumes while paused · R restart · Space after game over replays
+        the demo
       </p>
     </div>
   )

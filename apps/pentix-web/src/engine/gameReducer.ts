@@ -228,7 +228,7 @@ function changeLevel(state: GameState, level: number): GameState {
     return state
   }
   const settings = { ...state.settings, startingLevel }
-  if (state.phase === 'demo') {
+  if (state.phase === 'demo' || state.phase === 'demo-paused') {
     return {
       ...state,
       settings,
@@ -407,6 +407,33 @@ function seedColumnFor(game: PentixGame): number {
 /** True while the game-over screen is still armed against stray input. */
 function isGameOverCoolingDown(state: GameState): boolean {
   return state.phase === 'game-over' && !state.gameOverReady
+}
+
+/** Moves a running game or demo into its pause phase. */
+function pauseState(state: GameState): GameState {
+  if (state.phase === 'playing') {
+    return { ...state, phase: 'paused' }
+  }
+  if (state.phase === 'demo') {
+    return { ...state, phase: 'demo-paused' }
+  }
+  return state
+}
+
+/** Returns a paused game or demo to its running phase. */
+function resumeState(state: GameState): GameState {
+  if (state.phase === 'paused') {
+    return { ...state, phase: 'playing' }
+  }
+  if (state.phase === 'demo-paused') {
+    return { ...state, phase: 'demo' }
+  }
+  return state
+}
+
+/** True while a demo board may trade places with the main board. */
+export function canSwapDemoBoard(phase: GamePhase): boolean {
+  return isDemoPhase(phase) && phase !== 'demo-paused'
 }
 
 /** An empty player log for a session that opens at `openingLevel`. */
@@ -749,7 +776,7 @@ export function createGameReducer(deps: GameDependencies) {
         }
 
         const board = activeDemoBoard(state, action.boardId)
-        if (board === undefined) {
+        if (board === undefined || state.phase === 'demo-paused') {
           return state
         }
         return applyDemoBoardAdvance(
@@ -783,9 +810,14 @@ export function createGameReducer(deps: GameDependencies) {
         }
 
         // A finished demo board keeps its final board and ignores further steps.
-        // A stale step leaves the whole board set unchanged.
+        // A stale step leaves the whole board set unchanged, and a paused demo
+        // holds every rail board.
         const board = activeDemoBoard(state, action.boardId)
-        if (board === undefined || !isCurrentDemoStep(board.session, action)) {
+        if (
+          board === undefined ||
+          state.phase === 'demo-paused' ||
+          !isCurrentDemoStep(board.session, action)
+        ) {
           return state
         }
 
@@ -804,8 +836,9 @@ export function createGameReducer(deps: GameDependencies) {
 
       case 'swapBoard': {
         // Only the attract demo can trade places with the rail: a player's own
-        // session must stay on the main board.
-        if (!isDemoPhase(state.phase)) {
+        // session must stay on the main board, and a paused demo holds both
+        // sessions under the frozen view.
+        if (!canSwapDemoBoard(state.phase)) {
           return state
         }
         const board = state.demoBoards.find(
@@ -835,19 +868,15 @@ export function createGameReducer(deps: GameDependencies) {
       }
 
       case 'pause':
-        return state.phase === 'playing' ? { ...state, phase: 'paused' } : state
+        return pauseState(state)
 
       case 'resume':
-        return state.phase === 'paused' ? { ...state, phase: 'playing' } : state
+        return resumeState(state)
 
-      case 'togglePause':
-        if (state.phase === 'playing') {
-          return { ...state, phase: 'paused' }
-        }
-        if (state.phase === 'paused') {
-          return { ...state, phase: 'playing' }
-        }
-        return state
+      case 'togglePause': {
+        const paused = pauseState(state)
+        return paused === state ? resumeState(state) : paused
+      }
 
       case 'move': {
         if (!isActivePhase(state.phase)) {

@@ -103,7 +103,7 @@ During active play, the UI SHALL invoke `engine.tick` on an interval that matche
 
 ### Requirement: The HUD shows live statistics and an optional next piece
 
-The UI SHALL present an untitled statistics panel above the board. This panel SHALL show the session's score, cleared lines, and locked-piece count on a single horizontal line. The panel labels the locked-piece count "Pieces" and reads it from `session.statistics.blocks`. The panel SHALL update after every state change. Above that statistics line the panel SHALL render one name line. This name line names the current occupant of the main board. The line reads `Player01` while a player game is in progress (`playing`, `paused`, or `game-over`). It reads the name of the demo engine currently assigned to the main board. This happens while the main board runs its attract demo (`demo` or `demo-over`), including the post-game-over demo delay. The demo engine name is `Random` for `random` and `Delphi 5` for `delphi5`. The name line SHALL be read from the same game state as the phase and the session and SHALL NOT be editable. The panel SHALL NOT render a "MainStatistics" title or any other panel heading. The panel SHALL NOT render a level line, level value, or secondary statistics panel beneath it. The locked-piece counter SHALL be a drop-down toggle that opens the pieces statistics popup described below. When the next-piece preview setting is enabled, the statistics line SHALL show the next piece as the leftmost item. The preview SHALL render inside a fixed-size frame. The frame dimensions SHALL NOT change between pieces, and the preview SHALL never resize the panel. The preview minos SHALL scale with the board minos by the same 20%. The preview SHALL be disabled on first load (the default is off) and SHALL be toggleable by the player at any phase.
+The UI SHALL present an untitled statistics panel above the board. This panel SHALL show the session's score, cleared lines, and locked-piece count on a single horizontal line. The panel labels the locked-piece count "Pieces" and reads it from `session.statistics.blocks`. The panel SHALL update after every state change. Above that statistics line the panel SHALL render one name line. This name line names the current occupant of the main board. The line reads `Player01` while a player game is in progress (`playing`, `paused`, or `game-over`). It reads the name of the demo engine currently assigned to the main board. This happens while the main board runs its attract demo (`demo`, `demo-paused`, or `demo-over`), including the post-game-over demo delay. The demo engine name is `Random` for `random` and `Delphi 5` for `delphi5`. The name line SHALL be read from the same game state as the phase and the session and SHALL NOT be editable. The panel SHALL NOT render a "MainStatistics" title or any other panel heading. The panel SHALL NOT render a level line, level value, or secondary statistics panel beneath it. The locked-piece counter SHALL be a drop-down toggle that opens the pieces statistics popup described below. When the next-piece preview setting is enabled, the statistics line SHALL show the next piece as the leftmost item. The preview SHALL render inside a fixed-size frame. The frame dimensions SHALL NOT change between pieces, and the preview SHALL never resize the panel. The preview minos SHALL scale with the board minos by the same 20%. The preview SHALL be disabled on first load (the default is off) and SHALL be toggleable by the player at any phase.
 
 #### Scenario: The HUD reflects the session snapshot
 
@@ -145,7 +145,7 @@ The UI SHALL present an untitled statistics panel above the board. This panel SH
 #### Scenario: The main board names the demo engine
 
 - **GIVEN** a main board whose attract demo is planned by the `random` engine
-- **WHEN** the gameplay screen renders in the `demo` or `demo-over` phase
+- **WHEN** the gameplay screen renders in the `demo`, `demo-paused`, or `demo-over` phase
 - **THEN** the name line above the statistics reads `Random`
 
 #### Scenario: The name follows a swapped demo board
@@ -439,7 +439,7 @@ Every rendered value SHALL come from the current `PentixGameSession` snapshot, a
 
 ### Requirement: The lifecycle spans demo, demo-over, playing, paused, and game-over
 
-The UI SHALL present a demo state on first load. The UI SHALL transition to playing when the player starts, by creating a fresh `PentixGame` and `PentixGameSession`. The UI SHALL support pause and resume. It SHALL hold a finished attract demo in a `demo-over` state until the whole board set has finished and its restart delay has run. It SHALL enter a game-over state when `session.status` becomes `'game-over'`. On game-over the UI SHALL preserve the final locked board and draw no active, failed spawn piece. The UI SHALL offer both a fresh player game and re-entry to the demo.
+The UI SHALL present a demo state on first load. The UI SHALL transition to playing when the player starts, by creating a fresh `PentixGame` and `PentixGameSession`. The UI SHALL support pause and resume in `playing` and in `demo`. A player game pause SHALL enter `paused`. A demo pause SHALL enter `demo-paused`. It SHALL hold a finished attract demo in a `demo-over` state until the whole board set has finished and its restart delay has run. It SHALL enter a game-over state when `session.status` becomes `'game-over'`. On game-over the UI SHALL preserve the final locked board and draw no active, failed spawn piece. The UI SHALL offer both a fresh player game and re-entry to the demo.
 
 #### Scenario: The client starts in demo mode on first load
 
@@ -461,6 +461,13 @@ The UI SHALL present a demo state on first load. The UI SHALL transition to play
 - **WHEN** the player pauses
 - **THEN** gravity stops and the UI enters the paused state
 - **AND** resuming returns to playing with gravity running
+
+#### Scenario: A demo pause enters demo-paused
+
+- **GIVEN** an active attract demo
+- **WHEN** the demo is paused
+- **THEN** the UI enters the `demo-paused` state
+- **AND** a resume returns the UI to the `demo` state with the same session
 
 #### Scenario: A finished demo holds its final board
 
@@ -744,4 +751,99 @@ The browser client SHALL keep the game settings of a signed-in player on the ser
   defaults
 - **AND** the cache entry of that user keeps the last document
 - **AND** the next guest change sends no request
+
+### Requirement: The pause keys toggle pause and resume
+
+The game key mapping SHALL map the `Control` key to the `togglePause` action in the `playing`, `paused`, `demo`, and `demo-paused` phases. The `Control` key SHALL map to no action in `game-over` and `demo-over`. The game key listener SHALL swallow a repeated `Control` keydown event and SHALL dispatch no action for it, so a held `Control` key toggles the pause once. The `p` key SHALL keep its `togglePause` mapping. In `paused` and `demo-paused`, `Space` SHALL map to the `resume` action. `Space` SHALL keep its existing action in every other phase. In `demo-paused`, `Enter` SHALL map to the `start` action. The `Settings` hint SHALL list `Ctrl/P pause` and the `Space` resume key.
+
+#### Scenario: Ctrl pauses a player game
+
+- **GIVEN** a state in the `playing` phase
+- **WHEN** the player presses `Control`
+- **THEN** the listener dispatches `togglePause`
+- **AND** the reducer enters the `paused` phase
+
+#### Scenario: Ctrl pauses and resumes the demo
+
+- **GIVEN** a state in the `demo` phase
+- **WHEN** the player presses `Control`
+- **THEN** the reducer enters the `demo-paused` phase
+- **AND** a second `Control` press returns the phase to `demo`
+
+#### Scenario: A held Ctrl key toggles once
+
+- **GIVEN** a state in the `playing` phase
+- **WHEN** a `Control` keydown event carries `repeat` `true`
+- **THEN** the listener swallows the event
+- **AND** it dispatches no action
+
+#### Scenario: Ctrl maps to nothing after game over
+
+- **GIVEN** a state in the `game-over` or `demo-over` phase
+- **WHEN** the player presses `Control`
+- **THEN** the mapping answers no action
+
+#### Scenario: Space resumes a paused game
+
+- **GIVEN** a state in the `paused` or `demo-paused` phase
+- **WHEN** the player presses `Space`
+- **THEN** the listener dispatches `resume`
+
+#### Scenario: Space stays the hard drop while playing
+
+- **GIVEN** a state in the `playing` phase
+- **WHEN** the player presses `Space`
+- **THEN** the mapping answers the `drop` action
+
+#### Scenario: Enter starts a player game from the paused demo
+
+- **GIVEN** a state in the `demo-paused` phase
+- **WHEN** the player presses `Enter`
+- **THEN** the mapping answers the `start` action
+
+### Requirement: The pause overlay shows Resume and the admin board
+
+The UI SHALL render the pause overlay in the `paused` and `demo-paused` phases while the statistics popup is closed and no replay start is pending. The overlay SHALL show the title `Paused` in `paused` and `Demo paused` in `demo-paused`. It SHALL show a `Resume` button that dispatches the `resume` action and carries the tooltip `Resume (Space)`. It SHALL show the hint line `Space resumes · Ctrl pauses`. The overlay SHALL show the compact board of the main session only when the signed-in user has `isAdmin` `true`. The admin board SHALL carry a label with the main board name and the phase. The admin board SHALL take no pointer input and SHALL record no action. The overlay SHALL show no board for a guest or for a user with `isAdmin` `false`. The overlay SHALL hide while the statistics popup is open. The Pause button SHALL be enabled in the `playing`, `paused`, `demo`, and `demo-paused` phases, and its label SHALL read `Resume` in the two pause phases.
+
+#### Scenario: A signed-in admin sees the board in the pause overlay
+
+- **GIVEN** a paused demo and a signed-in user with `isAdmin` `true`
+- **WHEN** the pause overlay renders
+- **THEN** the overlay shows the compact board of the main demo session
+- **AND** the board label carries the engine name and the phase
+
+#### Scenario: A guest or a non-admin sees no board
+
+- **GIVEN** a paused demo and a user with `isAdmin` `false` or a guest page
+- **WHEN** the pause overlay renders
+- **THEN** the overlay shows the title, the `Resume` button, and the hint
+- **AND** the overlay shows no board
+
+#### Scenario: A click on Resume resumes the game
+
+- **GIVEN** the pause overlay in the `paused` or `demo-paused` phase
+- **WHEN** the player clicks `Resume`
+- **THEN** the UI dispatches the `resume` action
+- **AND** the phase returns to `playing` or `demo`
+
+#### Scenario: A paused demo shows the demo title
+
+- **GIVEN** a state in the `demo-paused` phase
+- **WHEN** the pause overlay renders
+- **THEN** the overlay title reads `Demo paused`
+
+#### Scenario: The statistics popup hides the pause overlay
+
+- **GIVEN** a player game that the pause overlay shows
+- **WHEN** the pieces statistics popup opens
+- **THEN** the pause overlay hides
+- **AND** the game stays paused until the popup closes
+
+#### Scenario: The Pause button works in the demo
+
+- **GIVEN** a state in the `demo` phase
+- **WHEN** the Controls render
+- **THEN** the Pause button is enabled
+- **AND** a click enters the `demo-paused` phase
+- **AND** the button label changes to `Resume`
 
