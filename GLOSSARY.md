@@ -214,6 +214,9 @@ Avoid: piece record, move list.
 **Session action log** (`SessionActionLog`) — The ordered per-piece action log of one session. It is the durable representation of a human session. A live demo session records one transient log, but an AI session stores no log. A demo log also carries its opening `level` and its `seedColumn`, so replay reproduces the seeded mino and the starting level. A live human log carries neither field, and an imported human log carries `level` so its replay scores at the level the local game opened on.
 Avoid: history, recording, transcript.
 
+**Piece history** (`CompactPieceHistoryEntry`, `GameState.history`) — The compact record of locked pieces of the main board's attract demo. One entry is a JSON array `[pieceId, angleStep, row, column]`, plus `[row, cells]` pairs when the lock cleared lines. `angleStep` is the angle step (`angle / 90`, `0` to `3`). `cells` is base64 with one byte per column: `0` is empty and `pieceId + 1` is a mino colour. The stored document is `{"v":1,"e":[...]}` with `PIECE_HISTORY_VERSION` `1`. The piece history lives in page memory only. It starts empty with each new demo session and after a board swap. Rail demo boards and player games record nothing. `capturePieceLock` builds one entry in `packages/pentix-core/src/game-history.ts`, and `encodePieceHistory` and `decodePieceHistory` handle the document.
+Avoid: action log, demo log, replay log.
+
 **AI session result** (`GameSessionResult`) — The durable representation of one session without its action log: `id`, `userId`, `gameId`, `status`, `statistics`, and the optional opening `level` and `seedColumn`. It carries no board. An AI import or demo run stores one, and the score reads rank it. A human session can derive one from its replay, but the log stays the durable human value.
 Avoid: stat-only row, AI row, result blob.
 

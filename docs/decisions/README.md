@@ -80,6 +80,7 @@ Allowed status values:
 | 2026-12-17 | [add-pentix-demo-engine](../../openspec/changes/archive/2026-12-17-add-pentix-demo-engine/design.md) | State-graph `pentix` engine with gap and deep well metrics, seven selection branches, last-tick rotation, `pentix` as main engine, and `delphi5` on the rail | Accepted |
 | 2026-12-17 | [add-user-admin-flag](../../openspec/changes/archive/2026-12-17-add-user-admin-flag/design.md) | `User` `isAdmin` boolean in every user JSON answer, `users.is_admin` column with schema version `6`, additive migration, no request that sets `true`, and no UI control | Accepted |
 | 2026-12-17 | [add-pause-overlay](../../openspec/changes/archive/2026-12-17-add-pause-overlay/design.md) | `Control` pause hotkey, `Space` resume, `demo-paused` phase that holds every demo board, pause overlay with an `isAdmin` board, and `Demo paused` and `Demo resumed` records | Accepted |
+| 2026-12-18 | [add-demo-piece-history](../../openspec/changes/archive/2026-12-18-add-demo-piece-history/design.md) | Compact piece history of the main attract demo, `[pieceId, angleStep, row, column]` entries with cleared-line colours, `{"v":1,"e":[...]}` document, capture and reset rules, and no replay display | Accepted |
 
 
 

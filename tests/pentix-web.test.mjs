@@ -1072,6 +1072,173 @@ test('a hard drop leaves the piece resting before the next one appears', () => {
   assert.equal(nextSteered.session.activePiece.origin.column, spawned.column + 1)
 })
 
+test('a main demo lock appends one entry to the history', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const demo = demoStateWith(deps, {
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, [
+      [21, 5],
+      [20, 4],
+    ]),
+    activePiece: { key: '1Line', angle: 0, origin: { row: 20, column: 5 } },
+  })
+  assert.equal(demo.history.length, 0)
+
+  const locked = reducer(demo, demoTickAction())
+
+  assert.equal(locked.session.statistics.blocks, 1)
+  assert.equal(locked.history.length, 1)
+  assert.deepEqual([...locked.history[0]], [0, 0, 20, 5])
+})
+
+test('a demo tick that only moves the piece adds no history entry', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const demo = demoStateWith(deps, {
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, []),
+    activePiece: { key: '1Line', angle: 0, origin: { row: 1, column: 6 } },
+  })
+
+  const moved = reducer(demo, demoTickAction())
+
+  assert.equal(moved.session.statistics.blocks, 0)
+  assert.equal(moved.history.length, 0)
+})
+
+test('a main demo line clear records the row and its colours', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const filled = Array.from({ length: 12 }, (_, column) => column)
+    .filter((column) => column !== 6)
+    .map((column) => [21, column])
+  const demo = demoStateWith(deps, {
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, filled),
+    activePiece: { key: '1Line', angle: 0, origin: { row: 21, column: 6 } },
+  })
+
+  const locked = reducer(demo, demoTickAction())
+
+  assert.equal(locked.session.statistics.clearedLines, 1)
+  assert.equal(locked.history.length, 1)
+  const entry = locked.history[0]
+  assert.deepEqual([...entry.slice(0, 4)], [0, 0, 21, 6])
+  assert.equal(entry[4].length, 1)
+  assert.equal(entry[4][0][0], 21)
+  const bytes = [...Buffer.from(entry[4][0][1], 'base64')]
+  assert.equal(bytes[6], 1)
+  assert.equal(bytes[0], 6)
+})
+
+test('rail demo locks and player locks add no history', () => {
+  const deps = createDeps([0, 1])
+  const reducer = createGameReducer(deps)
+  const demo = demoStateWith(deps, {
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, [
+      [21, 5],
+      [20, 4],
+    ]),
+    activePiece: { key: '1Line', angle: 0, origin: { row: 20, column: 5 } },
+  })
+  const locked = reducer(demo, demoTickAction())
+  assert.equal(locked.history.length, 1)
+
+  const board = locked.demoBoards[0]
+  let afterRail = locked
+  for (let step = 0; step < 30; step += 1) {
+    afterRail = reducer(afterRail, demoTickAction(board.id))
+  }
+  const lockedBoard = afterRail.demoBoards.find((entry) => entry.id === board.id)
+  assert.ok(lockedBoard.session.statistics.blocks > 0)
+  assert.equal(afterRail.history, locked.history)
+
+  const playing = createInitialState(deps, 'playing')
+  const resting = {
+    ...playing,
+    session: {
+      ...playing.session,
+      board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, [
+        [21, 5],
+        [20, 4],
+      ]),
+      activePiece: { key: '1Line', angle: 0, origin: { row: 20, column: 5 } },
+    },
+  }
+  const lockedPlayer = reducer(resting, { type: 'tick' })
+
+  assert.equal(lockedPlayer.session.statistics.blocks, 1)
+  assert.equal(lockedPlayer.history.length, 0)
+})
+
+test('a new session or a swap clears the main demo history', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const demo = demoStateWith(deps, {
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, [
+      [21, 5],
+      [20, 4],
+    ]),
+    activePiece: { key: '1Line', angle: 0, origin: { row: 20, column: 5 } },
+  })
+  const locked = reducer(demo, demoTickAction())
+  assert.equal(locked.history.length, 1)
+
+  assert.equal(reducer(locked, { type: 'start' }).history.length, 0)
+  assert.equal(reducer(locked, { type: 'restart' }).history.length, 0)
+  assert.equal(reducer(locked, { type: 'demo' }).history.length, 0)
+
+  const replayGame = createPentixGame({
+    id: 'replay-game',
+    selectPieceId: () => 0,
+  })
+  assert.equal(
+    reducer(locked, { type: 'replay', game: replayGame, level: 3 }).history
+      .length,
+    0,
+  )
+
+  const over = {
+    ...locked,
+    phase: 'demo-over',
+    session: { ...locked.session, status: 'game-over' },
+    demoBoards: locked.demoBoards.map((board) => ({
+      ...board,
+      session: { ...board.session, status: 'game-over' },
+    })),
+  }
+  assert.equal(reducer(over, { type: 'demoRestart' }).history.length, 0)
+
+  const swapped = reducer(locked, {
+    type: 'swapBoard',
+    boardId: locked.demoBoards[0].id,
+  })
+  assert.equal(swapped.history.length, 0)
+})
+
+test('a demo pause and a level change keep the main demo history', () => {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  const demo = demoStateWith(deps, {
+    board: boardWith(DEFAULT_BOARD_SIZE.width, DEFAULT_BOARD_SIZE.height, [
+      [21, 5],
+      [20, 4],
+    ]),
+    activePiece: { key: '1Line', angle: 0, origin: { row: 20, column: 5 } },
+  })
+  const locked = reducer(demo, demoTickAction())
+
+  const retunedLive = reducer(locked, { type: 'setStartingLevel', level: 5 })
+  assert.equal(retunedLive.phase, 'demo')
+  assert.equal(retunedLive.history, locked.history)
+
+  const paused = reducer(locked, { type: 'pause' })
+  assert.equal(paused.phase, 'demo-paused')
+  assert.equal(paused.history, locked.history)
+
+  const retuned = reducer(paused, { type: 'setStartingLevel', level: 5 })
+  assert.equal(retuned.phase, 'demo-paused')
+  assert.equal(retuned.history, locked.history)
+})
+
 test('a settling drop leaves the side-step to the next piece only', () => {
   const deps = createDeps([0])
   const reducer = createGameReducer(deps)

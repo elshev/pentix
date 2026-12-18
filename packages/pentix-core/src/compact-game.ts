@@ -8,7 +8,7 @@
  */
 import { decodeBase64, encodeBase64 } from './base64.js'
 import type { BoardCell, BoardSnapshot } from './board.js'
-import { PIECES_BY_ID, PIECES_BY_KEY } from './catalog.js'
+import { PIECES_BY_ID, PIECES_BY_KEY, type PieceKey } from './catalog.js'
 
 function assertBoardSize(width: number, height: number): void {
   if (
@@ -94,6 +94,15 @@ export function decodeBoardLine(
 }
 
 /**
+ * The cell value byte of one occupied cell: `pieceId + 1`. It answers
+ * `undefined` when the piece key is not in the catalog.
+ */
+export function pieceCellByte(pieceKey: PieceKey): number | undefined {
+  const piece = PIECES_BY_KEY[pieceKey]
+  return piece === undefined ? undefined : piece.id + 1
+}
+
+/**
  * Encodes a board as base64 with one byte per cell. Byte `0` is a free cell and
  * byte `pieceId + 1` is a settled cell of that catalog piece, so a reader keeps
  * the piece colour of every settled cell.
@@ -107,15 +116,15 @@ export function encodeBoardCells(board: BoardSnapshot): string {
         continue
       }
 
-      const piece =
-        cell.pieceKey === undefined ? undefined : PIECES_BY_KEY[cell.pieceKey]
-      if (piece === undefined) {
+      const byte =
+        cell.pieceKey === undefined ? undefined : pieceCellByte(cell.pieceKey)
+      if (byte === undefined) {
         throw new Error(
           `Board cell (${cell.row}, ${cell.column}) is occupied with no catalog piece key.`,
         )
       }
 
-      bytes.push(piece.id + 1)
+      bytes.push(byte)
     }
   }
 

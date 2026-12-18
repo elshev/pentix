@@ -34,6 +34,7 @@ import {
   getOccupiedCells,
   type PlacementError,
 } from './placement.js'
+import { fullRowIndexes, placedPieceGrid } from './lock-grid.js'
 
 export type MoveDirection = 'left' | 'right'
 export type RotateDirection = 'clockwise' | 'counterclockwise'
@@ -124,23 +125,10 @@ function lockAndClear(
 ): { board: BoardSnapshot; clearedRows: number[] } {
   const width = session.board.width
   const height = session.board.height
-  const grid: (PieceKey | undefined)[][] = session.board.rows.map((row) =>
-    row.map((cell) => (cell.isOccupied ? cell.pieceKey : undefined)),
-  )
-
-  for (const cell of cells) {
-    grid[cell.row][cell.column] = pieceKey
-  }
-
-  const surviving: (PieceKey | undefined)[][] = []
-  const clearedRows: number[] = []
-  for (let row = 0; row < height; row++) {
-    if (grid[row].every((key) => key !== undefined)) {
-      clearedRows.push(row)
-    } else {
-      surviving.push(grid[row])
-    }
-  }
+  const grid = placedPieceGrid(session.board, cells, pieceKey)
+  const clearedRows = fullRowIndexes(grid)
+  const removed = new Set(clearedRows)
+  const surviving = grid.filter((_, row) => !removed.has(row))
 
   const nextGrid = [
     ...Array.from({ length: clearedRows.length }, () =>

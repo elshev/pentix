@@ -8,7 +8,11 @@ import {
   AUTH_TOKEN_PREFIX,
   AUTH_TOKEN_RANDOM_BYTES,
   advancePentixGameSession,
+  capturePieceLock,
   createBoardSnapshot,
+  decodePieceHistory,
+  encodePieceHistory,
+  PIECE_HISTORY_VERSION,
   createMemoryLogger,
   createNoopLogger,
   normalizeCorrelationId,
@@ -680,6 +684,141 @@ test('settling clears a full line and awards line and empty-field bonuses', () =
   assert.equal(
     isBoardEmpty(settled.session.board),
     true,
+  )
+})
+
+test('capturePieceLock records a lock with no clear', () => {
+  const game = createGame(createSelector([3, 14, 6]))
+  const session = createSession(game)
+  const dropped = gameSessionEngine.drop(session, game)
+  const settled = gameSessionEngine.tick(dropped.session, dropped.game, () => 6)
+  const { origin, angle, key } = dropped.session.activePiece
+
+  const entry = capturePieceLock(dropped.session, settled.session)
+
+  assert.deepEqual(entry, [
+    PIECES_BY_KEY[key].id,
+    angle / 90,
+    origin.row,
+    origin.column,
+  ])
+  assert.equal(entry.length, 4)
+  assert.equal(
+    capturePieceLock(session, gameSessionEngine.tick(session, game).session),
+    undefined,
+  )
+  assert.equal(capturePieceLock(session, session), undefined)
+
+  const board = boardFixture()
+  board.setCell(1, 5, FILLER_PIECE_KEY)
+  const blocked = sessionFixture({
+    board,
+    activePiece: { key: '1Line', angle: 0, origin: { row: 1, column: 6 } },
+  })
+  assert.equal(
+    capturePieceLock(blocked, gameSessionEngine.move(blocked, 'left')),
+    undefined,
+  )
+})
+
+test('capturePieceLock records a cleared row with its placed colours', () => {
+  const game = createGame(createSelector([3, 14, 6]))
+  const board = boardFixture()
+  for (let column = 0; column < 12; column += 1) {
+    if (column !== 6) {
+      board.setCell(21, column, FILLER_PIECE_KEY)
+    }
+  }
+  const session = sessionFixture({
+    board,
+    gameId: game.id,
+    activePiece: { key: '1Line', angle: 0, origin: { row: 21, column: 6 } },
+  })
+
+  const settled = gameSessionEngine.tick(session, game, () => 6)
+  const entry = capturePieceLock(session, settled.session)
+
+  assert.deepEqual(entry.slice(0, 4), [0, 0, 21, 6])
+  assert.equal(entry.length, 5)
+  assert.equal(entry[4].length, 1)
+  assert.equal(entry[4][0][0], 21)
+  const fillerByte = PIECES_BY_KEY[FILLER_PIECE_KEY].id + 1
+  assert.deepEqual([...Buffer.from(entry[4][0][1], 'base64')], [
+    fillerByte,
+    fillerByte,
+    fillerByte,
+    fillerByte,
+    fillerByte,
+    fillerByte,
+    1,
+    fillerByte,
+    fillerByte,
+    fillerByte,
+    fillerByte,
+    fillerByte,
+  ])
+})
+
+test('capturePieceLock records every cleared row in ascending order', () => {
+  const game = createGame(createSelector([3, 14, 6]))
+  const board = boardFixture()
+  for (const row of [20, 21]) {
+    for (let column = 0; column < 12; column += 1) {
+      if (column !== 6) {
+        board.setCell(row, column, FILLER_PIECE_KEY)
+      }
+    }
+  }
+  const session = sessionFixture({
+    board,
+    gameId: game.id,
+    activePiece: { key: '4Line', angle: 90, origin: { row: 19, column: 6 } },
+  })
+
+  const settled = gameSessionEngine.tick(session, game, () => 6)
+  const entry = capturePieceLock(session, settled.session)
+
+  assert.equal(settled.session.statistics.clearedLines, 2)
+  assert.deepEqual(entry.slice(0, 4), [4, 1, 19, 6])
+  assert.deepEqual(entry[4].map((line) => line[0]), [20, 21])
+  const bytes = [...Buffer.from(entry[4][0][1], 'base64')]
+  assert.equal(bytes[6], 5)
+  assert.equal(bytes[0], PIECES_BY_KEY[FILLER_PIECE_KEY].id + 1)
+})
+
+test('piece history encodes as one versioned document', () => {
+  const entries = [
+    [10, 0, 18, 5],
+    [1, 1, 21, 5, [[21, 'CwsLCwsCAgsLCwsL']]],
+  ]
+
+  const text = encodePieceHistory(entries)
+
+  assert.equal(PIECE_HISTORY_VERSION, 1)
+  assert.equal(
+    text,
+    '{"v":1,"e":[[10,0,18,5],[1,1,21,5,[[21,"CwsLCwsCAgsLCwsL"]]]]}',
+  )
+  assert.deepEqual(decodePieceHistory(JSON.parse(text)), entries)
+  assert.throws(
+    () => decodePieceHistory({ v: 2, e: [] }),
+    /Unsupported piece history version 2\./,
+  )
+  assert.throws(
+    () => decodePieceHistory({ v: 1, e: [[1, 0, 21, 5, []]] }),
+    /cleared lines must be a non-empty array/,
+  )
+  assert.throws(
+    () => decodePieceHistory({ v: 1, e: [[999, 0, 21, 5]] }),
+    /is not in the piece catalog/,
+  )
+  assert.throws(
+    () => decodePieceHistory({ v: 1, e: [[1, 4, 21, 5]] }),
+    /angleStep must be 0 to 3/,
+  )
+  assert.throws(
+    () => decodePieceHistory({ v: 1, e: [[1, 0, -1, 5]] }),
+    /must not be negative/,
   )
 })
 
