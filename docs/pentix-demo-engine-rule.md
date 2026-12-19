@@ -84,17 +84,17 @@ Graph expansion:
 2. Apply the action when every cell fits inside the board and no settled cell blocks it.
 3. Apply one gravity tick, because the demo driver applies Action then Tick.
 4. Add the next state only when the tick moves the piece down.
-5. When the tick would lock the piece, add no state. The log must end at `H` or at one action after `H`. A placement reached only by an action that locks has no legal log.
+5. When the tick would lock the piece, add no next state. The action can still end the log at that state when candidate step 3 accepts it.
 
 Candidate generation:
 
 1. From every state, add the hard-drop candidate. `H` drops the piece to the lowest row of the state's column and orientation.
-2. From every state, also try `H` followed by one last-tick action: `L`, `R`, `C`, or `A`. Apply that action when every cell fits.
-3. Let gravity settle every candidate. Candidate cells are the settled cells.
-4. Keep the parent action chain, `H`, and the optional last-tick action.
-5. The log is the parent action chain, then `H`, then the optional action. The driver supplies the ticks.
+2. From every state whose hard drop moves the piece down at least one row, also try `H` followed by one last-tick action: `L`, `R`, `C`, or `A`. Apply that action when every cell fits. A hard drop that locks the piece on the spot adds no post-drop action.
+3. From every state, try `L`, `R`, `C`, and `A` at the state row. When the action fits and the following tick would lock the piece, add the cells at that row. Use the parent action chain plus that action as the log.
+4. Let gravity settle every hard-drop and post-drop candidate. An action-ending candidate is already at rest when the next tick locks it.
+5. Keep the parent action chain, `H`, and the optional last-tick action. For an action-ending candidate, keep the parent chain and the final action. The driver supplies the ticks.
 6. Exclude duplicate final placements by their occupied cell set.
-7. When two candidates have the same cells, keep the one whose log ends at `H` over one with a trailing last-tick action.
+7. When two candidates have the same cells, prefer a log that ends at `H`. Next prefer a trailing action after `H`, then a final action. Between logs of the same kind, keep the shorter log.
 
 Example cave:
 
@@ -221,6 +221,7 @@ Cover at least:
 - Each branch of the comparator.
 - `pieceLowestPosition` with equal `pieceTopRow` and different `pieceBottomRow`.
 - A last-tick action that enters a pocket.
+- A final action without a hard drop that enters a side hole and lowers the gap count.
 - An empty board ending at `H`.
 - A blocked board returning an empty log.
 

@@ -6,7 +6,7 @@ Define the demo-engine contract in `pentix-core`, the registry that resolves eng
 ## Requirements
 ### Requirement: The shared core exposes a demo-engine contract
 
-`pentix-core` SHALL define a demo engine as a named planning strategy with a stable `id`, a human-readable `name`, a non-empty one-sentence `description`, and exactly one operation, `plan(board, piece, position)`. That operation SHALL return a `DemoActionLog` for the active piece. `board` SHALL be the visible board as rows of `0` (free) and `1` (occupied). `piece` SHALL be the active piece's reachable orientations, each a list of cells relative to the rotation point. The current orientation comes first, and each `C` selects the next. `position` SHALL be the rotation point on the board. A `DemoActionLog` SHALL be a string of demo action codes from the shared alphabet: `L` (move left), `R` (move right), `C` (rotate clockwise), `A` (rotate anticlockwise), and `H` (hard drop). The log SHALL NOT contain `T` (tick): ticks belong to the demo driver, which applies Action then Tick. The alphabet SHALL be the session action vocabulary without `T`, defined once in the shared core rather than declared again. An empty log SHALL mean the engine has no actions for that piece. A log SHALL be permitted to carry exactly one code after its `H`. That code SHALL be the piece's last-tick action, one of `L`, `R`, `C`, or `A`. The driver SHALL apply it after the hard drop and before that interval's gravity tick. The piece can then move one column, or rotate, into a placement a straight drop cannot reach. A log SHALL NOT carry more than one last-tick action. It SHALL NOT carry a second `H` after the drop. An engine that plans no last-tick action SHALL end its log with `H`. The destination the classic planner returns SHALL carry the last-tick action (`L`, `R`, or none). The shared toolkit SHALL let an engine emit it with one call, `actionsToward(orientation, position, column, lastTickAction)`. An engine SHALL plan only. It SHALL NOT mutate the board, piece, or position, advance gravity, or move or rotate the active piece itself. It SHALL NOT lock a piece, side-step a piece itself, score, or detect game over. The three inputs SHALL be unchanged when the call returns.
+`pentix-core` SHALL define a demo engine as a named planning strategy with a stable `id`, a human-readable `name`, a non-empty one-sentence `description`, and exactly one operation, `plan(board, piece, position)`. That operation SHALL return a `DemoActionLog` for the active piece. `board` SHALL be the visible board as rows of `0` (free) and `1` (occupied). `piece` SHALL be the active piece's reachable orientations, each a list of cells relative to the rotation point. The current orientation comes first, and each `C` selects the next. `position` SHALL be the rotation point on the board. A `DemoActionLog` SHALL be a string of demo action codes from the shared alphabet: `L` (move left), `R` (move right), `C` (rotate clockwise), `A` (rotate anticlockwise), and `H` (hard drop). The log SHALL NOT contain `T` (tick): ticks belong to the demo driver, which applies Action then Tick. The alphabet SHALL be the session action vocabulary without `T`, defined once in the shared core rather than declared again. An empty log SHALL mean the engine has no actions for that piece. A log SHALL be permitted to carry exactly one code after its `H`. That code SHALL be the piece's last-tick action, one of `L`, `R`, `C`, or `A`. The driver SHALL apply it after the hard drop and before that interval's gravity tick. The piece can then move one column, or rotate, into a placement a straight drop cannot reach. A log SHALL NOT carry more than one last-tick action. It SHALL NOT carry a second `H` after the drop. A log SHALL also be permitted to end with one final `L`, `R`, `C`, or `A` when the following tick locks the piece. An engine that plans no hard drop action SHALL end its log with one such final action or with the empty log. An engine that plans a hard drop and no last-tick action SHALL end its log with `H`. The destination the classic planner returns SHALL carry the last-tick action (`L`, `R`, or none). The shared toolkit SHALL let an engine emit it with one call, `actionsToward(orientation, position, column, lastTickAction)`. An engine SHALL plan only. It SHALL NOT mutate the board, piece, or position, advance gravity, or move or rotate the active piece itself. It SHALL NOT lock a piece, side-step a piece itself, score, or detect game over. The three inputs SHALL be unchanged when the call returns.
 
 #### Scenario: An engine plans an action log for the active piece
 
@@ -275,7 +275,7 @@ Every demo engine SHALL live in its own TypeScript module under `packages/pentix
 
 ### Requirement: A plan drops before it side-steps
 
-An engine's action log SHALL end at `H` whenever the placement it chose is reachable by a straight drop in the target column. The single post-drop action code SHALL be emitted only when the chosen placement cannot be reached by a straight drop. Such a placement is a pocket under an overhang. Only a drop in a neighbouring column followed by one last-tick action can enter that pocket. When the log carries that code, it SHALL still be the final character, with no second hard drop after it. An engine that does not need a last-tick action SHALL NOT emit one. A plan for a placement reachable by a drop SHALL be the same log with the trailing code removed.
+An engine's action log SHALL end at `H` whenever the placement it chose is reachable by a straight drop in the target column. The single post-drop action code SHALL be emitted only when the chosen placement cannot be reached by a straight drop. Such a placement is a pocket under an overhang or a side hole. The engine SHALL reach it through the state path. The log SHALL end at `H`, at exactly one `L`, `R`, `C`, or `A` after `H`, or at one final `L`, `R`, `C`, or `A` that the following tick locks. A log with a code after `H` SHALL carry no second hard drop. An engine that does not need a last action SHALL NOT emit one. A plan for a placement reachable by a drop SHALL be the same log with any trailing action code removed.
 
 #### Scenario: A drop-reachable placement ends at the drop
 
@@ -291,12 +291,19 @@ An engine's action log SHALL end at `H` whenever the placement it chose is reach
 - **THEN** its log ends at `H`
 - **AND** it carries no post-drop lateral code
 
-#### Scenario: Only a pocket earns the side-step
+#### Scenario: Only a pocket earns a post-drop side-step
 
 - **GIVEN** a board whose best placement sits under an overhanging settled cell, reachable only by dropping one column aside and side-stepping on the last tick
 - **WHEN** the engine plans that placement
 - **THEN** the log ends with `H` followed by exactly one `L`, `R`, `C`, or `A`
 - **AND** no second drop follows it
+
+#### Scenario: A side hole takes a final action without a hard drop
+
+- **GIVEN** a board whose best placement fills a side hole and needs a final action before the locking tick
+- **WHEN** the engine plans that placement
+- **THEN** the log ends with one `L`, `R`, `C`, or `A`
+- **AND** the following tick locks the piece in that placement
 
 ### Requirement: An authored plan function is adapted by one shared wrapper
 
@@ -358,7 +365,7 @@ Every `DemoEngine` SHALL expose a non-empty `provider` string beside `id`, `name
 
 The engine SHALL search a graph of action-slot states. A state SHALL be `(row, column, orientationIndex)`, and the start state SHALL be the received position and orientation `0`. From a state, the engine SHALL apply `L`, `R`, `C`, or `A` when every cell fits inside the board and no settled cell blocks it. It SHALL then apply one gravity tick. It SHALL add the next state only when that tick moves the piece down.
 
-From every state, the engine SHALL add two candidate families. The first is `H` to the lowest row of the state's column and orientation. The second is `H` followed by one `L`, `R`, `C`, or `A` when every cell fits, settled by gravity. Candidate cells SHALL be the settled cells. The engine SHALL drop a candidate whose occupied cell set equals another candidate's set. The log SHALL be the parent action chain, then `H`, then the optional action. A log SHALL end at `H` or at exactly one `L`, `R`, `C`, or `A` after `H`. A log SHALL NOT carry a second `H`. A rotation SHALL use an in-place fit check and SHALL NOT model a wall kick.
+From every state, the engine SHALL add three candidate families. The first is `H` to the lowest row of the state's column and orientation. The second is `H` then one `L`, `R`, `C`, or `A`. This family applies only when the hard drop moves the piece down at least one row and every cell fits. Gravity settles the candidate. A hard drop that locks the piece on the spot SHALL add no post-drop action candidate. The third is one `L`, `R`, `C`, or `A` at the state row when the action fits and the following tick would lock the piece. Candidate cells SHALL be the settled cells. The engine SHALL drop a candidate whose occupied cell set equals another candidate's set. The log SHALL be the parent action chain, then `H`, then the optional action, or the parent action chain then the final action. A log SHALL end at `H`, at exactly one `L`, `R`, `C`, or `A` after `H`, or at one final `L`, `R`, `C`, or `A` that the next tick locks. A log SHALL NOT carry a second `H`. For equal cells, rank a log ending at `H` first, one post-drop action second, and a final action last. Within one kind, keep the shorter log. A rotation SHALL use an in-place fit check and SHALL NOT model a wall kick.
 
 For each candidate, the engine SHALL place the piece on a copy of the board. It SHALL remove every full row with the game's row shift. It SHALL then compute these metrics on the resulting board.
 
@@ -398,6 +405,14 @@ The node tests for this engine SHALL display each compared placement as an ASCII
 - **THEN** its log ends with `H` and one `R`
 - **AND** the piece settles in the pocket
 - **AND** the resulting board holds no hole
+
+#### Scenario: The candidate set includes a final action into a side hole
+
+- **GIVEN** a board whose only gap decrease fills a side hole and needs a final action without a hard drop
+- **WHEN** the `pentix` engine plans
+- **THEN** its log ends with one `L`, `R`, `C`, or `A`
+- **AND** the placement fills that hole and lowers `gapCount`
+- **AND** the following tick locks the piece at that placement
 
 #### Scenario: The candidate set includes a last-tick rotation
 
@@ -483,7 +498,7 @@ The node tests for this engine SHALL display each compared placement as an ASCII
 - **WHEN** the `pentix` engine plans
 - **THEN** the log holds only `L`, `R`, `C`, `A`, and `H`
 - **AND** the log holds no `T`
-- **AND** the log ends at `H` or at exactly one `L`, `R`, `C`, or `A` after `H`
+- **AND** the log ends at `H`, at one `L`, `R`, `C`, or `A` after `H`, or at one final `L`, `R`, `C`, or `A` that the next tick locks
 - **AND** the board, the piece, and the position are unchanged
 
 #### Scenario: A placement test displays its board as ASCII

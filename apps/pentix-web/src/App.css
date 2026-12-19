@@ -612,7 +612,17 @@
   pointer-events: none;
 }
 
+/* The paused board owns the stage height, so it uses a larger mino than a rail board. */
+.pause-overlay__board .board--mini {
+  --cell-size: 16px;
+}
+
 .pause-overlay__controls {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.pause-overlay__copy {
   display: flex;
   gap: 0.4rem;
 }
@@ -1184,6 +1194,10 @@
   :root {
     --cell-size: calc(16px * 1.2);
     --mini-cell-size: calc(11px * 1.2);
+  }
+
+  .pause-overlay__board .board--mini {
+    --cell-size: 10px;
   }
 
   .shell {

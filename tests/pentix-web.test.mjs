@@ -8,6 +8,7 @@ import {
   DEFAULT_USER_SETTINGS,
   PIECE_CATALOG,
   USER_TYPES,
+  createDemoEngineInput,
   createPentixGame,
   decodePieceIds,
   defaultDemoEngineIds,
@@ -52,6 +53,13 @@ import {
   createDemoReplayView,
   replayControlTargets,
 } from '../apps/pentix-web/src/engine/demoReplay.ts'
+import {
+  buildAiTaskText,
+  buildCopyStateText,
+  demoFinalPosition,
+  demoPlanInput,
+  selectedDemoPiece,
+} from '../apps/pentix-web/src/engine/demoCopy.ts'
 import { getTickInterval } from '../apps/pentix-web/src/engine/gameLoop.ts'
 import {
   describeDemoBoardEvent,
@@ -1462,6 +1470,149 @@ test('a demo level change keeps the rebuilt board equal to the live board', () =
     rebuilt.statistics.level,
     retuned.session.statistics.level,
   )
+})
+
+/** A main demo replay with at least `lockCount` locked pieces and one active piece. */
+function demoReplayWithLocks(lockCount = 3) {
+  const deps = createDeps([0])
+  const reducer = createGameReducer(deps)
+  let state = createInitialState(deps, 'demo')
+  // Each 1Line lock takes about 20 ticks at the demo cadence.
+  const maxTickCount = 400
+  let tickCount = 0
+  while (
+    state.demoReplay.pieceStarts.length <= lockCount &&
+    tickCount < maxTickCount
+  ) {
+    state = reducer(state, demoTickAction())
+    tickCount += 1
+  }
+  const replay = state.demoReplay
+  return {
+    replay,
+    view: createDemoReplayView(replay, state.game),
+  }
+}
+
+test('the selected demo piece follows the replay piece blocks', () => {
+  const { replay } = demoReplayWithLocks(3)
+  const [first, second, third] = replay.pieceStarts
+  const lastStart = replay.pieceStarts[replay.pieceStarts.length - 1]
+
+  assert.deepEqual(selectedDemoPiece(replay, first), {
+    startOffset: first,
+    nextStartOffset: second,
+  })
+  assert.deepEqual(selectedDemoPiece(replay, second - 1), {
+    startOffset: first,
+    nextStartOffset: second,
+  })
+  assert.deepEqual(selectedDemoPiece(replay, second), {
+    startOffset: second,
+    nextStartOffset: third,
+  })
+  assert.equal(
+    selectedDemoPiece(replay, replay.actions.length).startOffset,
+    lastStart,
+  )
+  assert.equal(
+    selectedDemoPiece(replay, replay.actions.length).nextStartOffset,
+    undefined,
+  )
+})
+
+test('copy state holds the plan input at the selected piece start', () => {
+  const { replay, view } = demoReplayWithLocks(3)
+  const [, startOffset, nextStartOffset] = replay.pieceStarts
+  const input = createDemoEngineInput(view.sessionAt(startOffset))
+
+  assert.deepEqual(demoPlanInput(replay, view, startOffset + 1), input)
+  const text = buildCopyStateText(replay, view, startOffset + 1)
+  assert.deepEqual(JSON.parse(text), input)
+  assert.equal(text, buildCopyStateText(replay, view, startOffset))
+  assert.equal(
+    text.split('\n').length < input.board.length + 10,
+    true,
+  )
+  assert.deepEqual(
+    demoPlanInput(replay, view, nextStartOffset),
+    createDemoEngineInput(view.sessionAt(nextStartOffset)),
+  )
+
+  const activeStart = replay.pieceStarts[replay.pieceStarts.length - 1]
+  assert.deepEqual(
+    demoPlanInput(replay, view, view.totalSteps),
+    createDemoEngineInput(view.sessionAt(activeStart)),
+  )
+})
+
+test('an AI task holds the board, starting input, and final position', () => {
+  const { replay, view } = demoReplayWithLocks(3)
+  const [, startOffset, nextStartOffset] = replay.pieceStarts
+  const finalPosition = demoFinalPosition(replay, view, startOffset + 1)
+  const finalSession = view.sessionAt(nextStartOffset - 1)
+
+  assert.ok(finalPosition !== undefined)
+  assert.equal(
+    finalPosition.pieceId,
+    getPieceDefinition(finalSession.activePiece.key).id,
+  )
+  assert.equal(finalPosition.pieceKey, finalSession.activePiece.key)
+  assert.equal(finalPosition.angleStep, finalSession.activePiece.angle / 90)
+  assert.equal(finalPosition.row, finalSession.activePiece.origin.row)
+  assert.equal(finalPosition.column, finalSession.activePiece.origin.column)
+  assert.deepEqual(finalPosition.cells, getActiveCells(finalSession))
+
+  const taskText = buildAiTaskText(replay, view, startOffset + 1)
+  const blocks = [...taskText.matchAll(/```\n([\s\S]*?)```/g)].map(
+    (match) => match[1],
+  )
+  const input = createDemoEngineInput(view.sessionAt(startOffset))
+  assert.equal(blocks.length, 3)
+  assert.deepEqual(JSON.parse(blocks[0]), input.board)
+  assert.deepEqual(JSON.parse(blocks[1]), {
+    piece: input.piece,
+    position: input.position,
+  })
+  assert.deepEqual(JSON.parse(blocks[2]), finalPosition)
+  assert.match(taskText, /docs\/pentix-demo-engine-rule\.md/)
+  assert.match(taskText, /Don't look at the code in this step\./)
+  assert.match(taskText, /investigate why and provide the fix/)
+  assert.match(taskText, /algorithm can be improved/)
+
+  const activeStart = replay.pieceStarts[replay.pieceStarts.length - 1]
+  assert.equal(demoFinalPosition(replay, view, activeStart), undefined)
+  assert.equal(demoFinalPosition(replay, view, view.totalSteps), undefined)
+  assert.equal(buildAiTaskText(replay, view, activeStart), undefined)
+})
+
+test('the pause overlay wires the demo analysis copy buttons', () => {
+  const overlaySource = readFileSync(
+    new URL(
+      '../apps/pentix-web/src/games/pentix/PauseOverlay.tsx',
+      import.meta.url,
+    ),
+    'utf8',
+  )
+
+  assert.match(overlaySource, /buildCopyStateText/)
+  assert.match(overlaySource, /buildAiTaskText/)
+  assert.match(
+    overlaySource,
+    /const replayBoard =\s*isAdmin && phase === 'demo-paused'/,
+  )
+  assert.match(overlaySource, /className="pause-overlay__copy"/)
+  assert.match(overlaySource, /aria-label="Demo analysis copy"/)
+  assert.match(overlaySource, /aria-label="Copy state"/)
+  assert.match(overlaySource, /aria-label="Copy AI task"/)
+  assert.match(overlaySource, /The piece has not locked yet\./)
+  assert.match(overlaySource, /disabled=\{aiTaskText === undefined\}/)
+  assert.match(overlaySource, /copyStateText === undefined \? null/)
+  assert.match(overlaySource, /navigator\.clipboard\?\.writeText\(text\)/)
+  const copyRow = overlaySource.slice(
+    overlaySource.indexOf('className="pause-overlay__copy"'),
+  )
+  assert.doesNotMatch(copyRow, /setCursor/)
 })
 
 test('a settling drop leaves the side-step to the next piece only', () => {

@@ -3,6 +3,10 @@ import type { PentixGame, PentixGameSession } from '#pentix/core'
 import { useEffect, useMemo, useState } from 'react'
 
 import {
+  buildAiTaskText,
+  buildCopyStateText,
+} from '../../engine/demoCopy.ts'
+import {
   createDemoReplayView,
   replayControlTargets,
   type DemoReplay,
@@ -45,10 +49,14 @@ const REPLAY_CONTROLS: readonly ReplayControl[] = Object.freeze([
   { key: 'forwardPiece', label: '>>', name: 'Forward one piece' },
 ])
 
+function copyToClipboard(text: string): void {
+  void navigator.clipboard?.writeText(text).catch(() => undefined)
+}
+
 /**
  * Covers the board stage while a player game or the attract demo is paused.
- * In a demo pause, an admin sees the replay board and four step controls. The
- * cursor changes only this view and records no action.
+ * In a demo pause, an admin sees the replay board, four step controls, and the
+ * two copy buttons. The cursor changes only this view and records no action.
  */
 export function PauseOverlay({
   phase,
@@ -81,6 +89,17 @@ export function PauseOverlay({
     replayBoard && demoReplay !== undefined
       ? replayControlTargets(cursor, demoReplay)
       : undefined
+  const copyTexts = useMemo(() => {
+    if (!replayBoard || demoReplay === undefined || view === undefined) {
+      return undefined
+    }
+    return {
+      state: buildCopyStateText(demoReplay, view, cursor),
+      task: buildAiTaskText(demoReplay, view, cursor),
+    }
+  }, [replayBoard, demoReplay, view, cursor])
+  const copyStateText = copyTexts?.state
+  const aiTaskText = copyTexts?.task
 
   return (
     <div className="overlay">
@@ -130,6 +149,41 @@ export function PauseOverlay({
                 </button>
               )
             })}
+          </div>
+        )}
+        {copyStateText === undefined ? null : (
+          <div
+            className="pause-overlay__copy"
+            role="group"
+            aria-label="Demo analysis copy"
+          >
+            <button
+              type="button"
+              className="pause-overlay__control"
+              aria-label="Copy state"
+              title="Copy state"
+              onClick={() => copyToClipboard(copyStateText)}
+            >
+              Copy state
+            </button>
+            <button
+              type="button"
+              className="pause-overlay__control"
+              aria-label="Copy AI task"
+              title={
+                aiTaskText === undefined
+                  ? 'The piece has not locked yet.'
+                  : 'Copy AI task'
+              }
+              disabled={aiTaskText === undefined}
+              onClick={() => {
+                if (aiTaskText !== undefined) {
+                  copyToClipboard(aiTaskText)
+                }
+              }}
+            >
+              Copy AI task
+            </button>
           </div>
         )}
       </div>

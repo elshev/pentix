@@ -324,6 +324,10 @@ placement:
 - Nothing else may follow: no second drop and never more than one action. A
   string with no last-tick action simply ends at `H`.
 
+A placement that needs a final move before the locking tick can also end with
+that one action and no `H`. The next tick locks the piece, or lets it fall one
+more row. Use this only for a placement that a straight drop cannot reach.
+
 ### Worked example
 
 A `12 x 22` board whose only settled cells are one mino at row `20`, column `7`
