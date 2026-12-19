@@ -2107,7 +2107,7 @@ test('the pentix engine is the default and plans a legal log', () => {
   const log = pentixDemoEngine.plan(board, piece, { row: 1, column: 0 })
 
   assert.equal(actionAlphabetOnly(log), true)
-  assert.match(log, /H[LRCA]?$/)
+  assert.match(log, /H[LRCA]?$|[LRCA]$/)
   assert.equal(log.includes('T'), false)
 })
 
@@ -2126,6 +2126,172 @@ test('the pentix engine enters a pocket with a last-tick action', () => {
   const log = pentixDemoEngine.plan(board, piece, { row: 1, column: 0 })
 
   assert.equal(log, 'HR')
+})
+
+test('the pentix engine fills a side hole with a final action', () => {
+  const board = boardFromAscii([
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '...........#',
+    '.........###',
+    '.........###',
+    '..........##',
+    '..###....###',
+    '..##....####',
+    '..###...#.##',
+    '.####...####',
+    '.#####.#####',
+  ])
+  const fixture = demoInput({
+    width: 12,
+    height: 22,
+    key: '5RMir',
+    row: 1,
+    column: 6,
+  })
+  const log = pentixDemoEngine.plan(board, fixture.piece, fixture.position)
+
+  assert.equal(log, 'LLLLRLRLRLRRRRRALL')
+  assert.equal(actionAlphabetOnly(log), true)
+
+  const game = createGame(createSelector([28, 28]))
+  const boardState = new Board(12, 22)
+  for (let row = 0; row < board.length; row += 1) {
+    for (let column = 0; column < board[row].length; column += 1) {
+      if (board[row][column] === 1) {
+        boardState.setCell(row, column, FILLER_PIECE_KEY)
+      }
+    }
+  }
+  const session = sessionFixture({
+    board: boardState,
+    gameId: game.id,
+    activePiece: {
+      key: '5RMir',
+      angle: 0,
+      origin: { row: 1, column: 6 },
+    },
+    nextPieceKey: '5RMir',
+    nextPieceIndex: 1,
+  })
+  let playback = playbackWithLog(
+    game,
+    session,
+    demoPlaybackEngine('pentix', () => ''),
+    log,
+  )
+  for (let step = 0; step < 100 && playback.session.statistics.blocks === 0; step += 1) {
+    playback = advanceDemoPlayback(playback)
+  }
+
+  assert.equal(playback.session.statistics.blocks, 1)
+  const occupied = occupiedCells(playback.session.board)
+  for (const [row, column] of [
+    [17, 5],
+    [18, 4],
+    [18, 5],
+    [19, 5],
+    [20, 5],
+  ]) {
+    assert.equal(
+      occupied.some((cell) => cell.row === row && cell.column === column),
+      true,
+    )
+  }
+})
+
+test('the pentix engine keeps the gap-free top placement over rightmost or clear moves', () => {
+  const board = boardFromAscii([
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '.....###....',
+    '.##.#####...',
+    '.########...',
+    '#########...',
+    '#########...',
+    '#########.##',
+    '#########.##',
+    '#.##########',
+    '##########.#',
+    '####.######.',
+    '####.#######',
+    '#######.####',
+  ])
+  const fixture = demoInput({
+    width: 12,
+    height: 22,
+    key: '5LMir',
+    row: 1,
+    column: 6,
+  })
+  const log = pentixDemoEngine.plan(board, fixture.piece, fixture.position)
+
+  assert.equal(log, 'RCCH')
+  assert.equal(actionAlphabetOnly(log), true)
+
+  const game = createGame(createSelector([18, 18]))
+  const boardState = new Board(12, 22)
+  for (let row = 0; row < board.length; row += 1) {
+    for (let column = 0; column < board[row].length; column += 1) {
+      if (board[row][column] === 1) {
+        boardState.setCell(row, column, FILLER_PIECE_KEY)
+      }
+    }
+  }
+  const session = sessionFixture({
+    board: boardState,
+    gameId: game.id,
+    activePiece: {
+      key: '5LMir',
+      angle: 0,
+      origin: { row: 1, column: 6 },
+    },
+    nextPieceKey: '5LMir',
+    nextPieceIndex: 1,
+  })
+  let playback = playbackWithLog(
+    game,
+    session,
+    demoPlaybackEngine('pentix', () => ''),
+    log,
+  )
+  for (let step = 0; step < 100 && playback.session.statistics.blocks === 0; step += 1) {
+    playback = advanceDemoPlayback(playback)
+  }
+
+  assert.equal(playback.session.statistics.blocks, 1)
+  const occupied = occupiedCells(playback.session.board)
+  for (const [row, column] of [
+    [9, 5],
+    [9, 6],
+    [9, 7],
+    [9, 8],
+    [10, 8],
+  ]) {
+    assert.equal(
+      occupied.some((cell) => cell.row === row && cell.column === column),
+      true,
+    )
+  }
 })
 
 test('the pentix engine takes a clear in branch 2', () => {

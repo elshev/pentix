@@ -172,9 +172,21 @@ function columnAfter(column: number, action: string): number {
   return column
 }
 
-function hasPostDropAction(log: string): boolean {
+function logRank(log: string): number {
   const drop = log.indexOf(HARD_DROP)
-  return drop >= 0 && drop < log.length - 1
+  if (drop < 0) {
+    return 2
+  }
+  return drop === log.length - 1 ? 0 : 1
+}
+
+function isBetterLog(existing: string, candidate: string): boolean {
+  const existingRank = logRank(existing)
+  const candidateRank = logRank(candidate)
+  if (candidateRank !== existingRank) {
+    return candidateRank < existingRank
+  }
+  return candidate.length < existing.length
 }
 
 function collectCandidates(
@@ -202,7 +214,7 @@ function collectCandidates(
       candidates.set(key, candidate)
       return
     }
-    if (hasPostDropAction(existing.log) && !hasPostDropAction(candidate.log)) {
+    if (isBetterLog(existing.log, candidate.log)) {
       candidates.set(key, candidate)
     }
   }
@@ -220,6 +232,29 @@ function collectCandidates(
       ),
     )
 
+    if (dropRow > state.row) {
+      for (const action of [LEFT, RIGHT, CLOCKWISE, ANTICLOCKWISE]) {
+        const column = columnAfter(state.column, action)
+        const orientation = orientationAfter(
+          state.orientation,
+          action,
+          piece.length,
+        )
+        const dropped = piece[orientation]
+        if (!demoCanPlaceAt(board, dropped, dropRow, column)) {
+          continue
+        }
+        const settled = settleRow(board, dropped, dropRow, column)
+        addCandidate(
+          candidateAt(
+            board,
+            cellsAt(dropped, settled, column),
+            state.path + HARD_DROP + action,
+          ),
+        )
+      }
+    }
+
     for (const action of [LEFT, RIGHT, CLOCKWISE, ANTICLOCKWISE]) {
       const column = columnAfter(state.column, action)
       const orientation = orientationAfter(
@@ -227,16 +262,18 @@ function collectCandidates(
         action,
         piece.length,
       )
-      const dropped = piece[orientation]
-      if (!demoCanPlaceAt(board, dropped, dropRow, column)) {
+      const moved = piece[orientation]
+      if (!demoCanPlaceAt(board, moved, state.row, column)) {
         continue
       }
-      const settled = settleRow(board, dropped, dropRow, column)
+      if (demoCanPlaceAt(board, moved, state.row + 1, column)) {
+        continue
+      }
       addCandidate(
         candidateAt(
           board,
-          cellsAt(dropped, settled, column),
-          state.path + HARD_DROP + action,
+          cellsAt(moved, state.row, column),
+          state.path + action,
         ),
       )
     }
