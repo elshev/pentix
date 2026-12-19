@@ -82,6 +82,7 @@ Allowed status values:
 | 2026-12-17 | [add-pause-overlay](../../openspec/changes/archive/2026-12-17-add-pause-overlay/design.md) | `Control` pause hotkey, `Space` resume, `demo-paused` phase that holds every demo board, pause overlay with an `isAdmin` board, and `Demo paused` and `Demo resumed` records | Accepted |
 | 2026-12-18 | [add-demo-piece-history](../../openspec/changes/archive/2026-12-18-add-demo-piece-history/design.md) | Compact piece history of the main attract demo, `[pieceId, angleStep, row, column]` entries with cleared-line colours, `{"v":1,"e":[...]}` document, capture and reset rules, and no replay display | Accepted |
 | 2026-12-18 | [add-demo-replay-controls](../../openspec/changes/archive/2026-12-18-add-demo-replay-controls/design.md) | Main demo replay record with baseline, applied action codes, and piece starts. `<`, `<<`, `>`, and `>>` controls on the demo pause admin board with piece-start checkpoints. The replay cursor changes only the view | Accepted |
+| 2026-12-19 | [add-demo-analysis-copy](../../openspec/changes/archive/2026-12-19-add-demo-analysis-copy/design.md) | `Copy state` and `Copy AI task` buttons in the demo pause overlay. `Copy state` returns the plan input JSON at the selected piece start. `Copy AI task` returns the board, starting input, and final placement with the rule task | Accepted |
 
 
 
