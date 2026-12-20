@@ -1,6 +1,6 @@
 /**
  * The Pentix engine: a state graph finds every reachable final placement, and a
- * seven-branch comparator picks the best one.
+ * seven-branch pool table with one shared sub-branch list picks the best one.
  *
  * The graph models the demo rhythm Action then Tick. A state is the rotation
  * point and an orientation index. A non-drop action is followed by one gravity
@@ -10,15 +10,13 @@
  */
 import { DEMO_ACTION_CODES, demoCanPlaceAt } from '../demo-engine-toolkit.js'
 import {
-  comparePentixClear,
-  comparePentixClearNoGap,
-  comparePentixGapDecrease,
-  comparePentixGapFirst,
-  comparePentixHoleFirst,
-  comparePentixLast,
+  rankPentixCandidates,
   scorePentixCandidate,
 } from '../demo-engine-toolkit.js'
-import type { PentixMetrics } from '../demo-engine-toolkit.js'
+import type {
+  PentixMetrics,
+  PentixSubBranchId,
+} from '../demo-engine-toolkit.js'
 import type {
   DemoActionLog,
   DemoBoard,
@@ -31,7 +29,7 @@ export const id = 'pentix'
 export const name = 'Pentix'
 export const provider = 'Pentix'
 export const description =
-  'Scores every reachable placement after the line clears and picks the best by gap count, cleared lines, piece density, piece position, hole stack, and cleared-row height.'
+  'Scores every reachable placement after the line clears and ranks the candidates by gap decrease, new gaps, cleared lines, shallow wells, piece density, piece position, hole stack, and cleared-row height.'
 
 interface State {
   readonly row: number
@@ -295,46 +293,41 @@ function collectCandidates(
 }
 
 
-type Compare = (left: Candidate, right: Candidate) => number
-
-const compareClear: Compare = (left, right) =>
-  comparePentixClear(left.metrics, right.metrics)
-
-const compareClearNoGap: Compare = (left, right) =>
-  comparePentixClearNoGap(left.metrics, right.metrics)
-
-const compareGapDecrease: Compare = (left, right) =>
-  comparePentixGapDecrease(left.metrics, right.metrics)
-
-const compareHoleFirst: Compare = (left, right) =>
-  comparePentixHoleFirst(left.metrics, right.metrics)
-
-const compareGapFirst: Compare = (left, right) =>
-  comparePentixGapFirst(left.metrics, right.metrics)
-
-const compareLast: Compare = (left, right) =>
-  comparePentixLast(left.metrics, right.metrics)
-
-function bestCandidates(
-  list: readonly Candidate[],
-  compare: Compare,
-): Candidate[] {
-  const best: Candidate[] = []
-  for (const candidate of list) {
-    if (best.length === 0) {
-      best.push(candidate)
-      continue
-    }
-    const order = compare(candidate, best[0])
-    if (order < 0) {
-      best.length = 0
-      best.push(candidate)
-    } else if (order === 0) {
-      best.push(candidate)
-    }
-  }
-  return best
+interface SelectionBranch {
+  readonly matches: (metrics: PentixMetrics, minoCount: number) => boolean
+  readonly skipped: readonly PentixSubBranchId[]
 }
+
+const SELECTION_BRANCHES: readonly SelectionBranch[] = Object.freeze([
+  {
+    matches: (metrics) => metrics.newGapCount < 0,
+    skipped: [],
+  },
+  {
+    matches: (metrics, minoCount) =>
+      metrics.clearedLineCount > 0 &&
+      metrics.clearedLineCount >= minoCount - 2,
+    skipped: [],
+  },
+  {
+    matches: (metrics) =>
+      metrics.clearedLineCount > 0 && metrics.newGapCount <= 0,
+    skipped: [],
+  },
+  {
+    matches: (metrics) =>
+      metrics.clearedLineCount > 0 && metrics.newHoleCount <= 0,
+    skipped: [],
+  },
+  {
+    matches: (metrics) => metrics.newGapCount <= 0,
+    skipped: ['newGap', 'clearedLines', 'clearedTop'],
+  },
+  {
+    matches: (metrics) => metrics.newHoleCount <= 0,
+    skipped: ['clearedLines', 'clearedTop'],
+  },
+])
 
 export function plan(
   board: DemoBoard,
@@ -356,59 +349,19 @@ export function plan(
   }
 
   const minoCount = piece[0].length
-  const gapDecreases = candidates.filter(
-    (candidate) => candidate.metrics.newGapCount < 0,
-  )
-  const bigClears = candidates.filter(
-    (candidate) =>
-      candidate.metrics.clearedLineCount > 0 &&
-      candidate.metrics.clearedLineCount >= minoCount - 2,
-  )
-  const gapCleanClears = candidates.filter(
-    (candidate) =>
-      candidate.metrics.clearedLineCount > 0 &&
-      candidate.metrics.newGapCount <= 0,
-  )
-  const holeCleanClears = candidates.filter(
-    (candidate) =>
-      candidate.metrics.clearedLineCount > 0 &&
-      candidate.metrics.newHoleCount <= 0,
-  )
-  const neutralGap = candidates.filter(
-    (candidate) => candidate.metrics.newGapCount <= 0,
-  )
-  const neutralHole = candidates.filter(
-    (candidate) => candidate.metrics.newHoleCount <= 0,
-  )
-
-  let pool = gapDecreases
-  let compare = compareGapDecrease
-  if (pool.length === 0) {
-    pool = bigClears
-    compare = compareClear
-  }
-  if (pool.length === 0) {
-    pool = gapCleanClears
-    compare = compareClearNoGap
-  }
-  if (pool.length === 0) {
-    pool = holeCleanClears
-    compare = compareClear
-  }
-  if (pool.length === 0) {
-    pool = neutralGap
-    compare = compareHoleFirst
-  }
-  if (pool.length === 0) {
-    pool = neutralHole
-    compare = compareGapFirst
-  }
-  if (pool.length === 0) {
-    pool = candidates
-    compare = compareLast
+  for (const branch of SELECTION_BRANCHES) {
+    const pool = candidates.filter((candidate) =>
+      branch.matches(candidate.metrics, minoCount),
+    )
+    if (pool.length === 0) {
+      continue
+    }
+    const best = rankPentixCandidates(pool, branch.skipped)
+    const chosen = best[Math.floor(Math.random() * best.length)]
+    return chosen.log
   }
 
-  const best = bestCandidates(pool, compare)
+  const best = rankPentixCandidates(candidates, [])
   const chosen = best[Math.floor(Math.random() * best.length)]
   return chosen.log
 }

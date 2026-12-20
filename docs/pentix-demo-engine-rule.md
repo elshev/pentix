@@ -3,7 +3,9 @@
 ## Definitions
 
 - `wellCell` — an empty cell with occupied minos on the left and right. A board wall counts as an occupied mino. There is no mino directly above the cell.
-- `deepWellCell` — a `wellCell` with at least two `wellCell` cells directly above in the same column. No occupied cell lies between them.
+- `wellColumn` — a maximal vertical run of consecutive `wellCell` cells in one column.
+- `shallowWell` — a `wellColumn` of exactly two cells.
+- `deepWell` — a `wellColumn` of three or more cells. A `deepWellCell` is a cell of a `deepWell` below its top two cells.
 - `hole` — an empty cell with a mino above it in the same column. The mino does not need to be directly above.
 - `holeStack` — the count of minos above a hole in the same column. The minos do not need to be contiguous.
 
@@ -17,23 +19,28 @@
 
 `holeStackCount` sums, over every `hole`, the count of minos above it in the same column.
 
+### `shallowWellCount`
+
+`shallowWellCount` is the number of `shallowWell` columns on the board. One shallow well adds `1`.
+
 ### `deepWellCellCount`
 
-`deepWellCellCount` is the number of `deepWellCell` cells on the board.
+`deepWellCellCount` adds `N - 2` for every `deepWell` column of length `N`. It is the count of well cells with at least two well cells directly above. A run of one or two well cells adds `0`.
 
 ### `gapCount`
 
 `gapCount` is `holeCount + deepWellCellCount`.
 
-One cell can be both a `hole` and a `deepWellCell`. Such a cell adds `2` to `gapCount`.
+One cell can be both a `hole` and a `deepWellCell`. Such a cell adds `2` to `gapCount`. A shallow well adds no gap.
 
-### `newHoleCount` and `newGapCount`
+### `gapDecreaseCount` and `newGapCount`
 
-`newHoleCount` is `holeCount(result) - holeCount(input)`.
+- `gapDecreaseCount` is `gapCount(input board) - gapCount(result board)`. It is the difference between the gap count before the piece lands and after the lines clear. A positive value counts gaps that the candidate removed. A negative value counts gaps that the candidate added.
+- `newGapCount` is `gapCount(result board) - gapCount(input board)`. It is the opposite of `gapDecreaseCount`. A positive value counts new gaps. A negative value counts removed gaps.
 
-`newGapCount` is `gapCount(result) - gapCount(input)`.
+### `newHoleCount`
 
-Both values use the board after the line clears.
+`newHoleCount` is `holeCount(result) - holeCount(input)`. It uses the board after the line clears. It can be negative.
 
 ### `pieceDensityCount`
 
@@ -115,95 +122,42 @@ Limits:
 
 ## Comparing candidates
 
-Branches run in order. The first branch with at least one candidate wins. Later branches do not run. Inside one branch, run the sub-branches in order until one candidate remains. A final tie picks a candidate at random.
+Branches run in order. The first branch with at least one candidate wins. Later branches do not run. Every branch ranks its pool with the same ordered sub-branch list. A tied group passes to the next active sub-branch. A final tie picks a candidate at random.
 
-### Branch 1 — `newGapCount < 0`
+### Branch pools
 
-The candidate reduces `gapCount` after the line clears.
+1. Branch 1 holds every candidate with `newGapCount < 0`.
+2. Branch 2 holds every candidate with `clearedLineCount > 0` and `clearedLineCount >= minoCount - 2`.
+3. Branch 3 runs only when branches 1 and 2 are empty. It holds every remaining candidate with `clearedLineCount > 0` and `newGapCount <= 0`.
+4. Branch 4 runs only when branches 1, 2, and 3 are empty. It holds every remaining candidate with `clearedLineCount > 0` and `newHoleCount <= 0`.
+5. Branch 5 runs only when branches 1 to 4 are empty. It holds every remaining candidate with `newGapCount <= 0`.
+6. Branch 6 runs only when branch 5 is empty. It holds every remaining candidate with `newHoleCount <= 0`.
+7. Branch 7 holds every remaining candidate.
 
-Sub-branches:
+### Sub-branches
 
-1. `gapCount` low on the resulting board.
-2. `clearedLineCount` high.
-3. `pieceDensityCount` high.
-4. `pieceLowestPosition`: the lowest position wins.
-5. `holeStackCount` low.
-6. `clearedTopRow` low, closest to the top.
-7. Random.
+1. Max `gapDecreaseCount`.
+2. Min `newHoleCount`.
+3. Min `newGapCount`.
+4. Max `clearedLineCount`.
+5. Min `shallowWellCount`.
+6. Max `pieceDensityCount` (remaining minos density).
+7. `pieceLowestPosition`: the lowest position wins.
+8. Min `holeStackCount`.
+9. Min `clearedTopRow`, closest to the top.
+10. Random.
 
-### Branch 2 — `clearedLineCount > 0` and `clearedLineCount >= minoCount - 2`
+### Skipped sub-branches
 
-Sub-branches:
-
-1. `clearedLineCount` high.
-2. `gapCount` low.
-3. `pieceDensityCount` high.
-4. `pieceLowestPosition`: the lowest position wins.
-5. `holeStackCount` low.
-6. `clearedTopRow` low.
-7. Random.
-
-### Branch 3 — `clearedLineCount > 0` and `newGapCount <= 0`
-
-This branch runs only when branch 1 and branch 2 are empty. Branch 1 already takes every candidate with `newGapCount < 0`, so this branch has `newGapCount == 0`.
-
-Sub-branches:
-
-1. `clearedLineCount` high.
-2. `pieceDensityCount` high.
-3. `pieceLowestPosition`: the lowest position wins.
-4. `holeStackCount` low.
-5. `clearedTopRow` low.
-6. Random.
-
-### Branch 4 — `clearedLineCount > 0` and `newHoleCount <= 0`
-
-This branch handles a candidate that keeps the hole count but increases `gapCount`.
-
-Sub-branches:
-
-1. `clearedLineCount` high.
-2. `gapCount` low.
-3. `pieceDensityCount` high.
-4. `pieceLowestPosition`: the lowest position wins.
-5. `holeStackCount` low.
-6. `clearedTopRow` low.
-7. Random.
-
-### Branch 5 — `newGapCount <= 0`
-
-This branch runs only when branches 1, 2, 3, and 4 are empty. It holds no candidate with a line clear. Branch 1 already removed every candidate with `newGapCount < 0`, so this branch has `newGapCount == 0`.
-
-Sub-branches:
-
-1. `holeCount` low.
-2. `pieceLowestPosition`: the lowest position wins.
-3. `pieceDensityCount` high.
-4. `holeStackCount` low.
-5. Random.
-
-### Branch 6 — `newHoleCount <= 0`
-
-This branch runs only when branch 5 is empty, so `gapCount` increased while `holeCount` did not.
-
-Sub-branches:
-
-1. `gapCount` low.
-2. `pieceDensityCount` high.
-3. `pieceLowestPosition`: the lowest position wins.
-4. `holeStackCount` low.
-5. Random.
-
-### Branch 7 — last branch, `newHoleCount > 0`
-
-Sub-branches:
-
-1. `holeCount` low.
-2. `gapCount` low.
-3. `pieceDensityCount` high.
-4. `pieceLowestPosition`: the lowest position wins.
-5. `holeStackCount` low.
-6. Random.
+| Branch | Skipped sub-branches | Why |
+| --- | --- | --- |
+| 1 | None | All metrics can vary. |
+| 2 | None | All metrics can vary. |
+| 3 | None | All metrics can vary. |
+| 4 | None | All metrics can vary. |
+| 5 | 3, 4, 9 | `newGapCount` is `0` and branch 1 is empty, so `gapDecreaseCount` is also `0`. No candidate clears a row. |
+| 6 | 4, 9 | No candidate clears a row. |
+| 7 | None | A clearing candidate with `newHoleCount > 0` can reach this pool. |
 
 ## Tests
 
@@ -216,9 +170,11 @@ Cover at least:
 - All holes below a mino, not only the adjacent one.
 - A `wellCell` at the board edge.
 - A depth-3 open well and a depth-6 open well.
+- Runs of one, two, three, and four well cells for the shallow and deep counts.
 - A covered well.
 - A cell counted as both `hole` and `deepWellCell`.
-- Each branch of the comparator.
+- `gapDecreaseCount` and `newGapCount` for a fill, a clear, and a deep well that becomes a hole.
+- Each sub-branch and each branch skip list.
 - `pieceLowestPosition` with equal `pieceTopRow` and different `pieceBottomRow`.
 - A last-tick action that enters a pocket.
 - A final action without a hard drop that enters a side hole and lowers the gap count.

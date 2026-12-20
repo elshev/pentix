@@ -54,8 +54,9 @@ import {
   DemoEngineRegistry,
   actionsToward,
   adaptAuthoredPlan,
-  comparePentixClear,
-  comparePentixGapDecrease,
+  PENTIX_SUB_BRANCHES,
+  comparePentixSubBranch,
+  rankPentixCandidates,
   scorePentixCandidate,
   builtInDemoEngines,
   chatGpt6LunaExtraHighDemoEngine,
@@ -2112,10 +2113,6 @@ test('the pentix engine is the default and plans a legal log', () => {
 })
 
 test('the pentix engine enters a pocket with a last-tick action', () => {
-  // ....
-  // ....
-  // .#..
-  // ....
   const board = boardFromAscii([
     '....',
     '....',
@@ -2294,10 +2291,90 @@ test('the pentix engine keeps the gap-free top placement over rightmost or clear
   }
 })
 
+test('the pentix engine prefers fewer new holes in branch 7', () => {
+  const board = boardFromAscii([
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '............',
+    '....##...###',
+    '.....#..####',
+    '....###.####',
+    '###.###.####',
+    '#.##########',
+  ])
+  const fixture = demoInput({
+    width: 12,
+    height: 22,
+    key: '5W',
+    row: 1,
+    column: 6,
+  })
+  const log = pentixDemoEngine.plan(board, fixture.piece, fixture.position)
+
+  assert.equal(log, 'LLLLAH')
+  assert.equal(actionAlphabetOnly(log), true)
+
+  const game = createGame(createSelector([15, 15]))
+  const boardState = new Board(12, 22)
+  for (let row = 0; row < board.length; row += 1) {
+    for (let column = 0; column < board[row].length; column += 1) {
+      if (board[row][column] === 1) {
+        boardState.setCell(row, column, FILLER_PIECE_KEY)
+      }
+    }
+  }
+  const session = sessionFixture({
+    board: boardState,
+    gameId: game.id,
+    activePiece: {
+      key: '5W',
+      angle: 0,
+      origin: { row: 1, column: 6 },
+    },
+    nextPieceKey: '5W',
+    nextPieceIndex: 1,
+  })
+  let playback = playbackWithLog(
+    game,
+    session,
+    demoPlaybackEngine('pentix', () => ''),
+    log,
+  )
+  for (let step = 0; step < 100 && playback.session.statistics.blocks === 0; step += 1) {
+    playback = advanceDemoPlayback(playback)
+  }
+
+  assert.equal(playback.session.statistics.blocks, 1)
+  const occupied = occupiedCells(playback.session.board)
+  for (const [row, column] of [
+    [18, 1],
+    [18, 2],
+    [19, 2],
+    [19, 3],
+    [20, 3],
+  ]) {
+    assert.equal(
+      occupied.some((cell) => cell.row === row && cell.column === column),
+      true,
+    )
+  }
+})
+
 test('the pentix engine takes a clear in branch 2', () => {
-  // ...
-  // ...
-  // .##
   const board = boardFromAscii(['...', '...', '.##'])
   const piece = [[{ row: 0, column: 0 }]]
   const log = pentixDemoEngine.plan(board, piece, { row: 1, column: 0 })
@@ -2306,9 +2383,6 @@ test('the pentix engine takes a clear in branch 2', () => {
 })
 
 test('the pentix engine takes a three-mino clear in branch 2', () => {
-  // .....
-  // .....
-  // ##...
   const board = boardFromAscii(['.....', '.....', '##...'])
   const piece = [
     [
@@ -2323,10 +2397,6 @@ test('the pentix engine takes a three-mino clear in branch 2', () => {
 })
 
 test('the pentix engine takes a one-row clear in branch 3', () => {
-  // ......
-  // ......
-  // ......
-  // #####.
   const board = boardFromAscii(['......', '......', '......', '#####.'])
   const piece = [
     [
@@ -2342,10 +2412,6 @@ test('the pentix engine takes a one-row clear in branch 3', () => {
 })
 
 test('the pentix engine prefers the fewest holes in the last branch', () => {
-  // ....
-  // ....
-  // ....
-  // #...
   const board = boardFromAscii(['....', '....', '....', '#...'])
   const piece = [
     [
@@ -2396,8 +2462,11 @@ function metrics(overrides = {}) {
     holeCount: 0,
     newHoleCount: 0,
     deepWellCellCount: 0,
+    shallowWellCount: 0,
     gapCount: 0,
+    gapDecreaseCount: 0,
     newGapCount: 0,
+    
     holeStackCount: 0,
     pieceDensityCount: 0,
     pieceTopRow: 3,
@@ -2407,31 +2476,113 @@ function metrics(overrides = {}) {
   }
 }
 
-test('a larger gap decrease wins the first chain', () => {
-  const moreDecrease = metrics({ newGapCount: -2, gapCount: 0 })
-  const lessDecrease = metrics({ newGapCount: -1, gapCount: 1 })
+test('the sub-branch list has the ten ordered entries', () => {
+  assert.deepEqual(
+    PENTIX_SUB_BRANCHES.map((branch) => branch.id),
+    [
+      'gapDecrease',
+      'newHole',
+      'newGap',
+      'clearedLines',
+      'shallowWell',
+      'density',
+      'lowestPiece',
+      'holeStack',
+      'clearedTop',
+      'random',
+    ],
+  )
+})
 
-  assert.ok(comparePentixGapDecrease(moreDecrease, lessDecrease) < 0)
+test('a larger gap decrease count wins the first sub-branch', () => {
+  const moreDecrease = metrics({ gapDecreaseCount: 2, newGapCount: -2 })
+  const lessDecrease = metrics({ gapDecreaseCount: 1, newGapCount: -1 })
+
+  assert.ok(
+    comparePentixSubBranch('gapDecrease', moreDecrease, lessDecrease) < 0,
+  )
+})
+
+test('a smaller new hole count wins the second sub-branch', () => {
+  const fewer = metrics({ newHoleCount: -1 })
+  const more = metrics({ newHoleCount: 1 })
+
+  assert.ok(comparePentixSubBranch('newHole', fewer, more) < 0)
+})
+
+test('a smaller new gap count wins the third sub-branch', () => {
+  const fewer = metrics({ newGapCount: 0 })
+  const more = metrics({ newGapCount: 2 })
+
+  assert.ok(comparePentixSubBranch('newGap', fewer, more) < 0)
+})
+
+test('a larger clear count wins the fourth sub-branch', () => {
+  const more = metrics({ clearedLineCount: 3 })
+  const fewer = metrics({ clearedLineCount: 1 })
+
+  assert.ok(comparePentixSubBranch('clearedLines', more, fewer) < 0)
+})
+
+test('a smaller shallow well count wins the fifth sub-branch', () => {
+  const fewer = metrics({ shallowWellCount: 1 })
+  const more = metrics({ shallowWellCount: 2 })
+
+  assert.ok(comparePentixSubBranch('shallowWell', fewer, more) < 0)
+})
+
+test('a larger density wins the density sub-branch', () => {
+  const denser = metrics({ pieceDensityCount: 12 })
+  const lighter = metrics({ pieceDensityCount: 9 })
+
+  assert.ok(comparePentixSubBranch('density', denser, lighter) < 0)
 })
 
 test('a lower piece bottom breaks a piece top tie', () => {
   const lower = metrics({ pieceTopRow: 3, pieceBottomRow: 5 })
   const higher = metrics({ pieceTopRow: 3, pieceBottomRow: 4 })
 
-  assert.ok(comparePentixClear(lower, higher) < 0)
+  assert.ok(comparePentixSubBranch('lowestPiece', lower, higher) < 0)
 })
 
-test('a lower board gap count wins the clear chain', () => {
-  const fewerGaps = metrics({ gapCount: 1 })
-  const moreGaps = metrics({ gapCount: 3 })
+test('a smaller hole stack wins the hole stack sub-branch', () => {
+  const fewer = metrics({ holeStackCount: 2 })
+  const more = metrics({ holeStackCount: 5 })
 
-  assert.ok(comparePentixClear(fewerGaps, moreGaps) < 0)
+  assert.ok(comparePentixSubBranch('holeStack', fewer, more) < 0)
+})
+
+test('a higher cleared row wins the cleared row sub-branch', () => {
+  const higher = metrics({ clearedTopRow: 1 })
+  const lower = metrics({ clearedTopRow: 3 })
+
+  assert.ok(comparePentixSubBranch('clearedTop', higher, lower) < 0)
+})
+
+test('the random sub-branch always ties', () => {
+  const left = metrics({ pieceDensityCount: 1 })
+  const right = metrics({ pieceDensityCount: 9 })
+
+  assert.equal(comparePentixSubBranch('random', left, right), 0)
+})
+
+test('ranking applies the sub-branches in order and honors skips', () => {
+  const first = { id: 'first', metrics: metrics({ pieceTopRow: 8 }) }
+  const second = { id: 'second', metrics: metrics({ pieceTopRow: 9 }) }
+
+  assert.deepEqual(
+    rankPentixCandidates([first, second], []).map((entry) => entry.id),
+    ['second'],
+  )
+  assert.deepEqual(
+    rankPentixCandidates([first, second], ['lowestPiece']).map(
+      (entry) => entry.id,
+    ),
+    ['first', 'second'],
+  )
 })
 
 test('an open well counts its deep well cells as gaps', () => {
-  // #.#
-  // #.#
-  // #.#
   const depthThree = boardFromAscii(['#.#', '#.#', '#.#'])
   const depthSix = boardFromAscii([
     '#.#',
@@ -2453,9 +2604,6 @@ test('an open well counts its deep well cells as gaps', () => {
 })
 
 test('a well at the board edge counts the border as a wall', () => {
-  // .##
-  // .##
-  // .##
   const board = boardFromAscii(['.##', '.##', '.##'])
 
   const scored = scorePentixCandidate(board, [])
@@ -2466,9 +2614,6 @@ test('a well at the board edge counts the border as a wall', () => {
 })
 
 test('covering an open well adds holes and removes deep well cells', () => {
-  // ##.#
-  // #.##
-  // #.##
   const board = boardFromAscii(['##.#', '#.##', '#.##'])
 
   const scored = scorePentixCandidate(board, [])
@@ -2479,12 +2624,6 @@ test('covering an open well adds holes and removes deep well cells', () => {
 })
 
 test('a cell can count as both a hole and a deep well cell', () => {
-  // ##.#
-  // #.##
-  // #.##
-  // #.##
-  // #.##
-  // #.##
   const board = boardFromAscii([
     '##.#',
     '#.##',
@@ -2501,18 +2640,164 @@ test('a cell can count as both a hole and a deep well cell', () => {
   assert.equal(scored.gapCount, 7)
 })
 
-test('a higher cleared row wins the branch 1 chain', () => {
-  const higher = metrics({ clearedTopRow: 1 })
-  const lower = metrics({ clearedTopRow: 3 })
+test('a run of one or two well cells is not a deep well', () => {
+  const single = scorePentixCandidate(boardFromAscii(['#.#']), [])
+  const shallow = scorePentixCandidate(boardFromAscii(['#.#', '#.#']), [])
 
-  assert.ok(comparePentixClear(higher, lower) < 0)
+  assert.equal(single.shallowWellCount, 0)
+  assert.equal(single.deepWellCellCount, 0)
+  assert.equal(single.gapCount, 0)
+  assert.equal(shallow.shallowWellCount, 1)
+  assert.equal(shallow.deepWellCellCount, 0)
+  assert.equal(shallow.gapCount, 0)
+})
+
+test('a run of four well cells is one deep well of two cells', () => {
+  // #.#
+  // #.#
+  // #.#
+  // #.#
+  const scored = scorePentixCandidate(
+    boardFromAscii(['#.#', '#.#', '#.#', '#.#']),
+    [],
+  )
+
+  assert.equal(scored.shallowWellCount, 0)
+  assert.equal(scored.deepWellCellCount, 2)
+  assert.equal(scored.gapCount, 2)
+})
+
+test('a fill lowers the gap count by one', () => {
+  const board = boardFromAscii(['#.#', '#.#', '#.#'])
+  const scored = scorePentixCandidate(board, [{ row: 2, column: 1 }])
+
+  assert.equal(scored.gapDecreaseCount, 1)
+  assert.equal(scored.newGapCount, -1)
+  assert.equal(scored.gapCount, 0)
+})
+
+test('a clear lowers the gap count by the hole count', () => {
+  const board = boardFromAscii(['###', '...', '###'])
+  const scored = scorePentixCandidate(board, [
+    { row: 1, column: 0 },
+    { row: 1, column: 1 },
+    { row: 1, column: 2 },
+  ])
+
+  assert.equal(scored.clearedLineCount, 3)
+  assert.equal(scored.gapDecreaseCount, 3)
+  assert.equal(scored.newGapCount, -3)
+})
+
+test('a new cell above an empty column raises the gap count', () => {
+  const board = boardFromAscii(['...', '...', '...'])
+  const scored = scorePentixCandidate(board, [{ row: 0, column: 0 }])
+
+  assert.equal(scored.gapDecreaseCount, -2)
+  assert.equal(scored.newGapCount, 2)
+  assert.equal(scored.newHoleCount, 2)
+})
+
+test('a deep well that becomes a hole keeps the net gap change zero', () => {
+  const board = boardFromAscii(['#.#.', '#.#.', '#.#.'])
+  const scored = scorePentixCandidate(board, [{ row: 1, column: 1 }])
+
+  assert.equal(scored.gapDecreaseCount, 0)
+  assert.equal(scored.newGapCount, 0)
+  assert.equal(scored.gapCount, 2)
+})
+
+test('a smaller shallow well count breaks a branch 5 ranking tie', () => {
+  const first = {
+    id: 'first',
+    metrics: metrics({
+      clearedLineCount: 0,
+      clearedTopRow: 4,
+      gapDecreaseCount: 1,
+      newGapCount: -1,
+      shallowWellCount: 2,
+      pieceDensityCount: 5,
+    }),
+  }
+  const second = {
+    id: 'second',
+    metrics: metrics({
+      clearedLineCount: 0,
+      clearedTopRow: 4,
+      gapDecreaseCount: 1,
+      newGapCount: -1,
+      shallowWellCount: 1,
+      pieceDensityCount: 5,
+    }),
+  }
+
+  assert.deepEqual(
+    rankPentixCandidates([first, second], [
+      'newGap',
+      'clearedLines',
+      'clearedTop',
+    ]).map((entry) => entry.id),
+    ['second'],
+  )
+})
+
+test('the branch 5 skip list ties the constant metrics', () => {
+  const first = {
+    id: 'first',
+    metrics: metrics({
+      clearedLineCount: 0,
+      clearedTopRow: 10,
+      newGapCount: -1,
+      gapDecreaseCount: 1,
+    }),
+  }
+  const second = {
+    id: 'second',
+    metrics: metrics({
+      clearedLineCount: 2,
+      clearedTopRow: 2,
+      newGapCount: -1,
+      gapDecreaseCount: 1,
+    }),
+  }
+
+  assert.deepEqual(
+    rankPentixCandidates([first, second], []).map((entry) => entry.id),
+    ['second'],
+  )
+  assert.deepEqual(
+    rankPentixCandidates([first, second], [
+      'newGap',
+      'clearedLines',
+      'clearedTop',
+    ]).map((entry) => entry.id),
+    ['first', 'second'],
+  )
+})
+
+test('the branch 6 skip list ties the cleared line metrics', () => {
+  const first = {
+    id: 'first',
+    metrics: metrics({ clearedLineCount: 0, clearedTopRow: 10 }),
+  }
+  const second = {
+    id: 'second',
+    metrics: metrics({ clearedLineCount: 2, clearedTopRow: 2 }),
+  }
+
+  assert.deepEqual(
+    rankPentixCandidates([first, second], []).map((entry) => entry.id),
+    ['second'],
+  )
+  assert.deepEqual(
+    rankPentixCandidates([first, second], ['clearedLines', 'clearedTop']).map(
+      (entry) => entry.id,
+    ),
+    ['first', 'second'],
+  )
 })
 
 test('the density counts a removed piece cell as fully surrounded', () => {
-  // ###.
-  // ..##
-  // ..##
-  // ###.
   const board = boardFromAscii(['###.', '..##', '..##', '###.'])
   const clearing = scorePentixCandidate(board, [{ row: 3, column: 3 }])
   const floating = scorePentixCandidate(board, [{ row: 0, column: 0 }])

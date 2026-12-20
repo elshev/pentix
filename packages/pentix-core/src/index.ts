@@ -174,15 +174,17 @@ export type {
 } from './demo-actions.js'
 export {
   adaptAuthoredPlan,
-  comparePentixClear,
-  comparePentixClearNoGap,
-  comparePentixGapDecrease,
-  comparePentixGapFirst,
-  comparePentixHoleFirst,
-  comparePentixLast,
+  PENTIX_SUB_BRANCHES,
+  comparePentixSubBranch,
+  rankPentixCandidates,
   scorePentixCandidate,
 } from './demo-engine-toolkit.js'
-export type { AuthoredPlan, PentixMetrics } from './demo-engine-toolkit.js'
+export type {
+  AuthoredPlan,
+  PentixMetrics,
+  PentixSubBranch,
+  PentixSubBranchId,
+} from './demo-engine-toolkit.js'
 export { DEFAULT_DEMO_ENGINE_ID, DemoEngineRegistry } from './demo-engine.js'
 export type {
   DemoEngine,
