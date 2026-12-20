@@ -37,15 +37,16 @@ export type {
 } from './demo-actions.js'
 export { planDemoDestinationForOrientations } from './demo.js'
 export {
-  comparePentixClear,
-  comparePentixClearNoGap,
-  comparePentixGapDecrease,
-  comparePentixGapFirst,
-  comparePentixHoleFirst,
-  comparePentixLast,
+  PENTIX_SUB_BRANCHES,
+  comparePentixSubBranch,
+  rankPentixCandidates,
   scorePentixCandidate,
 } from './pentix-demo-engine-metrics.js'
-export type { PentixMetrics } from './pentix-demo-engine-metrics.js'
+export type {
+  PentixMetrics,
+  PentixSubBranch,
+  PentixSubBranchId,
+} from './pentix-demo-engine-metrics.js'
 export type {
   DemoDestination,
   DemoOrientationDestination,

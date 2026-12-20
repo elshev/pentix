@@ -135,11 +135,22 @@ Avoid: hole depth, cover height.
 **Well cell** — An empty cell with occupied minos or board walls on the left and right, and no mino directly above it.
 Avoid: shaft, gap cell.
 
-**Deep well cell** (`deepWellCellCount`) — A well cell with at least two consecutive well cells directly above in the same column.
+**Well column** — A maximal vertical run of consecutive well cells in one column.
+Avoid: well shaft, well line.
+
+**Shallow well** (`shallowWellCount`) — A well column of exactly two cells. `shallowWellCount` counts shallow well columns, so one shallow well adds `1`.
+Avoid: two-deep well, small well.
+
+**Deep well** (`deepWellCellCount`) — A well column of three or more cells. `deepWellCellCount` adds `N - 2` for a deep well column of length `N`. It equals the count of well cells with at least two well cells directly above.
 Avoid: deep gap, well bottom.
 
-**Gap count** (`gapCount`) — `holeCount` plus `deepWellCellCount`. A cell that is both a hole and a deep well cell adds `2`.
+**Gap count** (`gapCount`) — `holeCount` plus `deepWellCellCount`. A cell that is both a hole and a deep well cell adds `2`. A shallow well adds no gap.
 Avoid: hole total, gap total.
+
+**New gap count** (`newGapCount`) — The `gapCount` of the result board minus the `gapCount` of the input board. It is the opposite of `gapDecreaseCount`. A positive value counts the gaps that appear. A negative value counts the gaps that disappear.
+
+**Gap decrease** (`gapDecreaseCount`) — The `gapCount` of the input board minus the `gapCount` of the result board. A positive value counts the gaps that disappear after the placement. A negative value counts the gaps that appear.
+Avoid: gap delta, gap loss.
 
 **Piece density** (`pieceDensityCount`) — The contact score of one placement. A surviving piece cell adds its count of orthogonal non-empty neighbours, and a cleared piece cell adds `4`. A cell outside the board counts as non-empty. The maximum is `4 × minoCount`.
 Avoid: remaining density, contact score.

@@ -373,30 +373,78 @@ For each candidate, the engine SHALL place the piece on a copy of the board. It 
 - `holeCount` counts the empty cells with at least one occupied cell above them in the same column, at any distance.
 - `newHoleCount` is `holeCount` of the result minus `holeCount` of the input board. It can be negative.
 - A well cell is an empty cell with an occupied cell or a board wall on both sides. No mino lies directly above it.
-- A deep well cell is a well cell with at least two well cells directly above in the same column. No occupied cell lies between them.
-- `deepWellCellCount` counts the deep well cells on the board.
-- `gapCount` is `holeCount + deepWellCellCount`. A cell that is both a hole and a deep well cell adds `2`.
-- `newGapCount` is `gapCount` of the result minus `gapCount` of the input board. It can be negative.
+- A well column is a maximal vertical sequence of consecutive well cells in one column.
+- A shallow well is a well column of exactly two cells.
+- A deep well is a well column of three or more cells.
+- A single well cell is a well column of one cell. It is neither shallow nor deep.
+- `deepWellCellCount` adds `N - 2` for every deep well column of length `N`. It counts each well cell with at least two well cells directly above it.
+- `shallowWellCount` adds `1` for every shallow well column.
+- `gapCount` is `holeCount + deepWellCellCount`. A cell that is both a hole and a deep well cell adds `2`. A shallow well adds no gap.
+- `gapDecreaseCount` is the `gapCount` of the input board minus the `gapCount` of the result board. A positive value counts gaps that the candidate removed. A negative value counts gaps that the candidate added.
+- `newGapCount` is the `gapCount` of the result board minus the `gapCount` of the input board. It is the opposite of `gapDecreaseCount`. A positive value counts new gaps. A negative value counts removed gaps.
 - `holeStackCount` sums, over every hole, the count of occupied cells above that hole in its column.
-- `pieceDensityCount` sums, over every final candidate cell that survives the clears, the count of its `4` orthogonal neighbours that are occupied or outside the board. A border neighbour counts as occupied. The metric adds `4` for every final candidate cell that a clear removes.
+- `pieceDensityCount` sums, over every final candidate cell that survives the clears, the count of its `4` orthogonal neighbours that are occupied or outside the board. A border neighbour counts as occupied. The metric adds `4` for every final candidate cell that a clear removes. It is the remaining minos density.
 - `pieceTopRow` is the smallest row index among the final candidate cells that survive the clears. It is `-1` when every final candidate cell is cleared.
 - `pieceBottomRow` is the largest row index among the final candidate cells that survive the clears. It is `-1` when every final candidate cell is cleared.
 - `pieceLowestPosition` compares `pieceTopRow` high, then `pieceBottomRow` high.
 - `clearedTopRow` is the smallest row index among the removed rows before the removal, or the board height when the candidate clears no row.
 
-The engine SHALL keep the highest-ranked branch that holds a candidate, then SHALL rank that branch's candidates with this order.
+The engine SHALL keep the first branch that holds a candidate. Branch pools SHALL be these:
 
-1. Branch 1 holds every candidate whose `newGapCount` is negative. It ranks by `gapCount` low, `clearedLineCount` high, `pieceDensityCount` high, `pieceLowestPosition`, `holeStackCount` low, then `clearedTopRow` low.
-2. Branch 2 holds every candidate whose `clearedLineCount` is positive and greater than or equal to the orientation's mino count minus `2`, when branch 1 holds no candidate. It ranks by `clearedLineCount` high, `gapCount` low, `pieceDensityCount` high, `pieceLowestPosition`, `holeStackCount` low, then `clearedTopRow` low.
-3. Branch 3 runs only when branch 1 and branch 2 hold no candidate. It holds every remaining candidate with a positive `clearedLineCount` and a `newGapCount` of zero or less. It ranks by `clearedLineCount` high, `pieceDensityCount` high, `pieceLowestPosition`, `holeStackCount` low, then `clearedTopRow` low.
-4. Branch 4 runs only when branches 1, 2, and 3 hold no candidate. It holds every remaining candidate with a positive `clearedLineCount` and a `newHoleCount` of zero or less. It ranks by `clearedLineCount` high, `gapCount` low, `pieceDensityCount` high, `pieceLowestPosition`, `holeStackCount` low, then `clearedTopRow` low.
-5. Branch 5 runs only when branches 1, 2, 3, and 4 hold no candidate. It holds every remaining candidate with a `newGapCount` of zero or less. It ranks by `holeCount` low, `pieceLowestPosition`, `pieceDensityCount` high, then `holeStackCount` low.
-6. Branch 6 runs only when branch 5 holds no candidate. It holds every remaining candidate with a `newHoleCount` of zero or less. It ranks by `gapCount` low, `pieceDensityCount` high, `pieceLowestPosition`, then `holeStackCount` low.
-7. Branch 7 runs when every remaining candidate raises the hole count. It ranks by `holeCount` low, `gapCount` low, `pieceDensityCount` high, `pieceLowestPosition`, then `holeStackCount` low.
+1. Branch 1 holds every candidate whose `newGapCount` is negative.
+2. Branch 2 holds every candidate whose `clearedLineCount` is positive and at least the orientation's mino count minus `2`, when branch 1 holds no candidate.
+3. Branch 3 runs only when branches 1 and 2 hold no candidate. It holds every remaining candidate with a positive `clearedLineCount` and a `newGapCount` of zero or less.
+4. Branch 4 runs only when branches 1, 2, and 3 hold no candidate. It holds every remaining candidate with a positive `clearedLineCount` and a `newHoleCount` of zero or less.
+5. Branch 5 runs only when branches 1, 2, 3, and 4 hold no candidate. It holds every remaining candidate with a `newGapCount` of zero or less.
+6. Branch 6 runs only when branch 5 holds no candidate. It holds every remaining candidate with a `newHoleCount` of zero or less.
+7. Branch 7 holds every remaining candidate.
 
-A remaining tie after the last comparator SHALL select one candidate uniformly at random. When the candidate set is empty, `plan` SHALL return the empty log. `plan` SHALL NOT mutate the board, the piece, or the position.
+Every branch SHALL rank its pool with this one sub-branch list, in order. A tied group SHALL pass to the next sub-branch.
+
+1. Max `gapDecreaseCount`.
+2. Min `newHoleCount`.
+3. Min `newGapCount`.
+4. Max `clearedLineCount`.
+5. Min `shallowWellCount`.
+6. Max `pieceDensityCount`.
+7. `pieceLowestPosition`.
+8. Min `holeStackCount`.
+9. Min `clearedTopRow`.
+10. Random choice when every earlier applicable sub-branch ties.
+
+Each branch SHALL skip only these sub-branches:
+
+- Branch 5 SHALL skip sub-branches 3, 4, and 9.
+- Branch 6 SHALL skip sub-branches 4 and 9.
+- Every other branch SHALL apply every sub-branch.
+
+The engine SHALL expose one ordered sub-branch list and one ranking helper. When the candidate set is empty, `plan` SHALL return the empty log. `plan` SHALL NOT mutate the board, the piece, or the position.
 
 The node tests for this engine SHALL display each compared placement as an ASCII board picture. Each picture SHALL use `#` for an occupied cell and `.` for a free cell, and SHALL keep the board rows in board order.
+
+#### Scenario: A two-cell open well counts as a shallow well
+
+- **GIVEN** a board with a vertical run of two well cells and no deep well cell in that run
+- **WHEN** a candidate is scored
+- **THEN** the run is one shallow well
+- **AND** `shallowWellCount` adds `1`
+- **AND** `deepWellCellCount` adds `0`
+- **AND** `gapCount` adds `0`
+
+#### Scenario: A run of three or more well cells is a deep well
+
+- **GIVEN** a vertical run of `N` well cells with `N` of at least `3`
+- **WHEN** a candidate is scored
+- **THEN** the run is one deep well
+- **AND** `deepWellCellCount` adds `N - 2`
+- **AND** `shallowWellCount` adds `0`
+
+#### Scenario: A gap decrease is the opposite of a new gap count
+
+- **GIVEN** a candidate that lowers the gap count of the board by one
+- **WHEN** a candidate is scored
+- **THEN** `gapDecreaseCount` is `1`
+- **AND** `newGapCount` is `-1`
 
 #### Scenario: The candidate set includes a last-tick pocket
 
@@ -406,40 +454,18 @@ The node tests for this engine SHALL display each compared placement as an ASCII
 - **AND** the piece settles in the pocket
 - **AND** the resulting board holds no hole
 
-#### Scenario: The candidate set includes a final action into a side hole
+#### Scenario: A shallow well count breaks a tie after the line count
 
-- **GIVEN** a board whose only gap decrease fills a side hole and needs a final action without a hard drop
-- **WHEN** the `pentix` engine plans
-- **THEN** its log ends with one `L`, `R`, `C`, or `A`
-- **AND** the placement fills that hole and lowers `gapCount`
-- **AND** the following tick locks the piece at that placement
+- **GIVEN** two branch 5 candidates with equal gap decrease count, new hole count, new gap count, and cleared line count
+- **WHEN** one candidate has fewer `shallowWellCount` than the other
+- **THEN** the engine chooses the candidate with the lower `shallowWellCount`
 
-#### Scenario: The candidate set includes a last-tick rotation
+#### Scenario: Branch 5 skips the constant sub-branches
 
-- **GIVEN** a board whose chosen placement is reachable only by a rotation after the drop
-- **WHEN** the `pentix` engine plans
-- **THEN** its log ends with `H` and one `C` or `A`
-- **AND** no second `H` follows it
-
-#### Scenario: The graph reaches a lower-row placement
-
-- **GIVEN** a board whose chosen placement is reachable only by a rotation at a lower row before the hard drop
-- **WHEN** the `pentix` engine plans
-- **THEN** the log carries that rotation before `H`
-- **AND** the piece settles in the chosen placement
-
-#### Scenario: A straight drop ends the log
-
-- **GIVEN** a board where the chosen placement is reachable by a straight drop
-- **WHEN** the `pentix` engine plans
-- **THEN** the log ends at `H`
-- **AND** no code follows it
-
-#### Scenario: A gap decrease outranks a large clear
-
-- **GIVEN** a board where one candidate lowers `gapCount` and another candidate clears three rows but raises `gapCount`
-- **WHEN** the `pentix` engine plans
-- **THEN** it chooses the candidate that lowers `gapCount`
+- **GIVEN** a branch 5 pool where every candidate keeps the gap count and clears no line
+- **WHEN** the engine ranks that pool
+- **THEN** it skips sub-branches 3, 4, and 9
+- **AND** the result equals ranking with only the active sub-branches
 
 #### Scenario: Branch 2 outranks a hole-free one-line clear
 
@@ -454,34 +480,22 @@ The node tests for this engine SHALL display each compared placement as an ASCII
 - **WHEN** the `pentix` engine plans
 - **THEN** it chooses the one-row clear
 
-#### Scenario: Branch 5 prefers a lower piece top mino when no row clears
+#### Scenario: Branch 5 prefers the lower piece when no row clears
 
-- **GIVEN** a board where no candidate clears a row, every candidate adds no gap, the hole counts are equal, and the candidates differ in `pieceTopRow`
-- **WHEN** the `pentix` engine plans
-- **THEN** it chooses the candidate with the largest `pieceTopRow`
+- **GIVEN** a board where no candidate clears a row and every earlier active sub-branch ties
+- **WHEN** two candidates differ in `pieceLowestPosition`
+- **THEN** it chooses the candidate with the larger `pieceTopRow`
+- **AND** when that ties, it chooses the larger `pieceBottomRow`
 
 #### Scenario: Last branch prefers the fewest holes
 
 - **GIVEN** a board where every candidate adds at least one hole and the candidates add different hole counts
 - **WHEN** the `pentix` engine plans
-- **THEN** it chooses the candidate with the smallest `holeCount`
-
-#### Scenario: Density and hole stack break a full tie
-
-- **GIVEN** two candidates with equal cleared lines, `newHoleCount`, and `pieceTopRow`
-- **WHEN** the candidates differ in `pieceDensityCount` and then in `holeStackCount`
-- **THEN** the engine chooses the higher `pieceDensityCount`
-- **AND** when that count also ties, it chooses the lower `holeStackCount`
-
-#### Scenario: The cleared row height breaks a clearing tie
-
-- **GIVEN** two candidates with equal cleared lines, density, `pieceTopRow`, and hole stack, and clears at different row heights
-- **WHEN** the `pentix` engine plans
-- **THEN** it chooses the candidate with the smaller `clearedTopRow`
+- **THEN** it chooses the candidate with the smallest `newHoleCount`
 
 #### Scenario: A full tie uses the random source
 
-- **GIVEN** a board whose candidates tie on every comparator in their branch
+- **GIVEN** a board whose candidates tie on every active sub-branch in their branch
 - **WHEN** `Math.random` answers `0`
 - **THEN** the engine chooses the first tied candidate
 - **AND** when `Math.random` answers a value close to `1`, it chooses the last tied candidate

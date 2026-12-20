@@ -1,6 +1,6 @@
 /**
- * The Pentix placement metrics and comparator chains, kept apart from the state
- * graph so a unit test can score one placement.
+ * The Pentix placement metrics and the one ordered sub-branch list, kept apart
+ * from the state graph so a unit test can score one placement.
  *
  * This module sits behind the demo-engine toolkit and `pentix-core` public
  * index, so a test can score one placement without a second import subpath.
@@ -12,13 +12,23 @@ export interface PentixMetrics {
   readonly holeCount: number
   readonly newHoleCount: number
   readonly deepWellCellCount: number
+  readonly shallowWellCount: number
   readonly gapCount: number
+  readonly gapDecreaseCount: number
   readonly newGapCount: number
   readonly holeStackCount: number
   readonly pieceDensityCount: number
   readonly pieceTopRow: number
   readonly pieceBottomRow: number
   readonly clearedTopRow: number
+}
+
+interface GapCounts {
+  readonly holeCount: number
+  readonly holeStackCount: number
+  readonly deepWellCellCount: number
+  readonly shallowWellCount: number
+  readonly gapCount: number
 }
 
 function countHoles(board: DemoBoard): {
@@ -59,48 +69,59 @@ function isWellCell(board: DemoBoard, row: number, column: number): boolean {
   return leftOccupied && rightOccupied
 }
 
-function isDeepWellCell(
-  board: DemoBoard,
-  row: number,
-  column: number,
-): boolean {
-  if (!isWellCell(board, row, column) || row < 2) {
-    return false
-  }
-  return (
-    isWellCell(board, row - 1, column) &&
-    isWellCell(board, row - 2, column)
-  )
-}
-
-function countDeepWellCells(board: DemoBoard): number {
+function countWells(board: DemoBoard): {
+  deepWellCellCount: number
+  shallowWellCount: number
+} {
   const height = board.length
   const width = board[0]?.length ?? 0
-  let count = 0
-  for (let row = 0; row < height; row += 1) {
-    for (let column = 0; column < width; column += 1) {
-      if (isDeepWellCell(board, row, column)) {
-        count += 1
+  let deepWellCellCount = 0
+  let shallowWellCount = 0
+
+  for (let column = 0; column < width; column += 1) {
+    let row = 0
+    while (row < height) {
+      if (!isWellCell(board, row, column)) {
+        row += 1
+        continue
+      }
+      const start = row
+      while (row < height && isWellCell(board, row, column)) {
+        row += 1
+      }
+      const length = row - start
+      if (length === 2) {
+        shallowWellCount += 1
+      }
+      if (length >= 3) {
+        deepWellCellCount += length - 2
       }
     }
   }
-  return count
+
+  return { deepWellCellCount, shallowWellCount }
 }
 
-function countGaps(board: DemoBoard): {
-  holeCount: number
-  holeStackCount: number
-  deepWellCellCount: number
-  gapCount: number
-} {
-  const { holeCount, holeStackCount } = countHoles(board)
-  const deepWellCellCount = countDeepWellCells(board)
+function countGaps(board: DemoBoard): GapCounts {
+  const holes = countHoles(board)
+  const wells = countWells(board)
   return {
-    holeCount,
-    holeStackCount,
-    deepWellCellCount,
-    gapCount: holeCount + deepWellCellCount,
+    holeCount: holes.holeCount,
+    holeStackCount: holes.holeStackCount,
+    deepWellCellCount: wells.deepWellCellCount,
+    shallowWellCount: wells.shallowWellCount,
+    gapCount: holes.holeCount + wells.deepWellCellCount,
   }
+}
+
+function mapRowThroughClears(row: number, clearedRows: readonly number[]): number {
+  let clearedAbove = 0
+  for (const cleared of clearedRows) {
+    if (cleared < row) {
+      clearedAbove += 1
+    }
+  }
+  return row + clearedRows.length - clearedAbove
 }
 
 /** Scores one final placement, after the line clears. */
@@ -109,6 +130,7 @@ export function scorePentixCandidate(
   cells: readonly DemoPieceCell[],
 ): PentixMetrics {
   const height = board.length
+  const width = board[0]?.length ?? 0
   const input = countGaps(board)
   const placed = board.map((row) => [...row])
   for (const cell of cells) {
@@ -122,7 +144,11 @@ export function scorePentixCandidate(
     }
   }
   const removed = new Set(fullRows)
-  const result = placed.filter((_, row) => !removed.has(row))
+  const survivingRows = placed.filter((_, row) => !removed.has(row))
+  const result: DemoBoard = [
+    ...Array.from({ length: fullRows.length }, () => Array(width).fill(0)),
+    ...survivingRows,
+  ]
 
   let removedCellCount = 0
   const survivors: DemoPieceCell[] = []
@@ -131,11 +157,15 @@ export function scorePentixCandidate(
       removedCellCount += 1
       continue
     }
-    const shifts = fullRows.filter((row) => row < cell.row).length
-    survivors.push({ row: cell.row - shifts, column: cell.column })
+    survivors.push({
+      row: mapRowThroughClears(cell.row, fullRows),
+      column: cell.column,
+    })
   }
 
   const output = countGaps(result)
+  const newGapCount = output.gapCount - input.gapCount
+  const gapDecreaseCount = input.gapCount - output.gapCount
 
   let contacts = 0
   for (const cell of survivors) {
@@ -150,7 +180,7 @@ export function scorePentixCandidate(
         neighbour.row < 0 ||
         neighbour.row >= result.length ||
         neighbour.column < 0 ||
-        neighbour.column >= result[0].length ||
+        neighbour.column >= width ||
         result[neighbour.row][neighbour.column] === 1
       ) {
         contacts += 1
@@ -163,8 +193,10 @@ export function scorePentixCandidate(
     holeCount: output.holeCount,
     newHoleCount: output.holeCount - input.holeCount,
     deepWellCellCount: output.deepWellCellCount,
+    shallowWellCount: output.shallowWellCount,
     gapCount: output.gapCount,
-    newGapCount: output.gapCount - input.gapCount,
+    gapDecreaseCount,
+    newGapCount,
     holeStackCount: output.holeStackCount,
     pieceDensityCount: 4 * removedCellCount + contacts,
     pieceTopRow:
@@ -180,93 +212,119 @@ export function scorePentixCandidate(
   }
 }
 
-/** Branch 1: the gap count decreased. */
-export function comparePentixGapDecrease(
-  left: PentixMetrics,
-  right: PentixMetrics,
-): number {
-  return (
-    left.gapCount - right.gapCount ||
-    right.clearedLineCount - left.clearedLineCount ||
-    right.pieceDensityCount - left.pieceDensityCount ||
-    right.pieceTopRow - left.pieceTopRow ||
-    right.pieceBottomRow - left.pieceBottomRow ||
-    left.holeStackCount - right.holeStackCount ||
-    left.clearedTopRow - right.clearedTopRow
-  )
+export type PentixSubBranchId =
+  | 'gapDecrease'
+  | 'newHole'
+  | 'newGap'
+  | 'clearedLines'
+  | 'shallowWell'
+  | 'density'
+  | 'lowestPiece'
+  | 'holeStack'
+  | 'clearedTop'
+  | 'random'
+
+export interface PentixSubBranch {
+  readonly id: PentixSubBranchId
+  readonly compare?: (left: PentixMetrics, right: PentixMetrics) => number
 }
 
-/** Branch 2 and 4: line clears with a gap count comparator. */
-export function comparePentixClear(
+/** The one ordered sub-branch list that every selection branch ranks with. */
+export const PENTIX_SUB_BRANCHES: readonly PentixSubBranch[] = Object.freeze([
+  {
+    id: 'gapDecrease',
+    compare: (left, right) => right.gapDecreaseCount - left.gapDecreaseCount,
+  },
+  {
+    id: 'newHole',
+    compare: (left, right) => left.newHoleCount - right.newHoleCount,
+  },
+  {
+    id: 'newGap',
+    compare: (left, right) => left.newGapCount - right.newGapCount,
+  },
+  {
+    id: 'clearedLines',
+    compare: (left, right) => right.clearedLineCount - left.clearedLineCount,
+  },
+  {
+    id: 'shallowWell',
+    compare: (left, right) => left.shallowWellCount - right.shallowWellCount,
+  },
+  {
+    id: 'density',
+    compare: (left, right) => right.pieceDensityCount - left.pieceDensityCount,
+  },
+  {
+    id: 'lowestPiece',
+    compare: (left, right) =>
+      right.pieceTopRow - left.pieceTopRow ||
+      right.pieceBottomRow - left.pieceBottomRow,
+  },
+  {
+    id: 'holeStack',
+    compare: (left, right) => left.holeStackCount - right.holeStackCount,
+  },
+  {
+    id: 'clearedTop',
+    compare: (left, right) => left.clearedTopRow - right.clearedTopRow,
+  },
+  { id: 'random' },
+])
+
+/** Compares two metric sets by one named sub-branch. */
+export function comparePentixSubBranch(
+  id: PentixSubBranchId,
   left: PentixMetrics,
   right: PentixMetrics,
 ): number {
-  return (
-    right.clearedLineCount - left.clearedLineCount ||
-    left.gapCount - right.gapCount ||
-    right.pieceDensityCount - left.pieceDensityCount ||
-    right.pieceTopRow - left.pieceTopRow ||
-    right.pieceBottomRow - left.pieceBottomRow ||
-    left.holeStackCount - right.holeStackCount ||
-    left.clearedTopRow - right.clearedTopRow
-  )
+  const branch = PENTIX_SUB_BRANCHES.find((entry) => entry.id === id)
+  if (branch === undefined) {
+    throw new Error(`Unknown Pentix sub-branch: ${id}.`)
+  }
+  return branch.compare === undefined ? 0 : branch.compare(left, right)
 }
 
-/** Branch 3: line clears with an unchanged gap count. */
-export function comparePentixClearNoGap(
-  left: PentixMetrics,
-  right: PentixMetrics,
-): number {
-  return (
-    right.clearedLineCount - left.clearedLineCount ||
-    right.pieceDensityCount - left.pieceDensityCount ||
-    right.pieceTopRow - left.pieceTopRow ||
-    right.pieceBottomRow - left.pieceBottomRow ||
-    left.holeStackCount - right.holeStackCount ||
-    left.clearedTopRow - right.clearedTopRow
-  )
+/**
+ * Keeps the leading group after each active sub-branch. The returned group is
+ * the pool for the final random choice.
+ */
+export function rankPentixCandidates<T extends { readonly metrics: PentixMetrics }>(
+  candidates: readonly T[],
+  skipped: readonly PentixSubBranchId[],
+): T[] {
+  if (candidates.length === 0) {
+    return []
+  }
+
+  const skippedSet = new Set(skipped)
+  let pool = [...candidates]
+  for (const branch of PENTIX_SUB_BRANCHES) {
+    if (
+      branch.compare === undefined ||
+      skippedSet.has(branch.id) ||
+      pool.length <= 1
+    ) {
+      continue
+    }
+    const best: T[] = []
+    for (const candidate of pool) {
+      if (best.length === 0) {
+        best.push(candidate)
+        continue
+      }
+      const order = branch.compare(candidate.metrics, best[0].metrics)
+      if (order < 0) {
+        best.length = 0
+        best.push(candidate)
+      } else if (order === 0) {
+        best.push(candidate)
+      }
+    }
+    pool = best
+  }
+
+  return pool
 }
 
-/** Branch 5: gap count is not increased and no line clears. */
-export function comparePentixHoleFirst(
-  left: PentixMetrics,
-  right: PentixMetrics,
-): number {
-  return (
-    left.holeCount - right.holeCount ||
-    right.pieceTopRow - left.pieceTopRow ||
-    right.pieceBottomRow - left.pieceBottomRow ||
-    right.pieceDensityCount - left.pieceDensityCount ||
-    left.holeStackCount - right.holeStackCount
-  )
-}
-
-/** Branch 6: hole count is not increased and gap count increased. */
-export function comparePentixGapFirst(
-  left: PentixMetrics,
-  right: PentixMetrics,
-): number {
-  return (
-    left.gapCount - right.gapCount ||
-    right.pieceDensityCount - left.pieceDensityCount ||
-    right.pieceTopRow - left.pieceTopRow ||
-    right.pieceBottomRow - left.pieceBottomRow ||
-    left.holeStackCount - right.holeStackCount
-  )
-}
-
-/** Branch 7: the hole count increased. */
-export function comparePentixLast(
-  left: PentixMetrics,
-  right: PentixMetrics,
-): number {
-  return (
-    left.holeCount - right.holeCount ||
-    left.gapCount - right.gapCount ||
-    right.pieceDensityCount - left.pieceDensityCount ||
-    right.pieceTopRow - left.pieceTopRow ||
-    right.pieceBottomRow - left.pieceBottomRow ||
-    left.holeStackCount - right.holeStackCount
-  )
-}
 
