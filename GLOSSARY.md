@@ -447,4 +447,5 @@ Avoid: plugin, command, prompt, workflow.
 - A term that describes gameplay behavior: `openspec/specs/gameplay-mechanics/spec.md`.
 - A term that describes the shared types: `openspec/specs/shared-game-primitives/spec.md`.
 - A term that describes a demo engine: `openspec/specs/demo-engines/spec.md` and `docs/demo-engine-task.md`.
+- A term that describes the demo-engine benchmark: `openspec/specs/demo-engine-benchmark/spec.md`.
 - A decision and its reason: the `design.md` of the change that made it, then `docs/foundation.md`.
