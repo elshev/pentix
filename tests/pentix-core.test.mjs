@@ -104,7 +104,21 @@ import {
   randomDemoEngine,
   replayPentixGameSession,
   toGameSessionResult,
+  DEMO_BENCHMARK_CASE_COUNT,
+  DEMO_BENCHMARK_PIECE_COUNT,
+  DEMO_BENCHMARK_SUITE_VERSION,
+  formatDemoBenchmarkEntry,
+  formatDemoBenchmarkHeader,
+  formatDemoBenchmarkTitle,
+  runDemoBenchmarkCase,
+  runDemoBenchmarkSuite,
+  validateDemoBenchmarkSuite,
 } from '#pentix/core'
+import {
+  commentFromSubject,
+  parseArguments,
+  resolveTitleFacts,
+} from '../scripts/demo-benchmark.mjs'
 
 const expectedCatalog = [
   [0, '1Line', 'none', [[0, 0]]],
@@ -4276,3 +4290,367 @@ test('a stored setting overrides one default and keeps the others', () => {
     },
   )
 })
+
+// --- Demo benchmark ---------------------------------------------------------
+
+const BENCHMARK_SUITE_URL = new URL(
+  '../benchmarks/demo-engine/suite.json',
+  import.meta.url,
+)
+
+/** One valid case of `100` single-mino pieces. */
+function benchmarkOneLineCase(index, seedColumn = index % 10) {
+  return {
+    id: `case-${String(index + 1).padStart(2, '0')}`,
+    seedColumn,
+    pieceIds: Array.from({ length: DEMO_BENCHMARK_PIECE_COUNT }, () => 0),
+  }
+}
+
+/** One valid suite value of `20` cases. */
+function benchmarkSuiteValue() {
+  return {
+    version: DEMO_BENCHMARK_SUITE_VERSION,
+    cases: Array.from({ length: DEMO_BENCHMARK_CASE_COUNT }, (_, index) =>
+      benchmarkOneLineCase(index),
+    ),
+  }
+}
+
+/** An engine that drops each piece into the next column of a ten-column cycle. */
+function benchmarkSpreadEngine() {
+  let callCount = 0
+  return demoPlaybackEngine('spread', (board, piece, position) => {
+    const targetColumn = callCount % 10
+    callCount += 1
+    const delta = targetColumn - position.column
+    const moves = delta > 0 ? 'R'.repeat(delta) : 'L'.repeat(-delta)
+    return `${moves}H`
+  })
+}
+
+test('the committed benchmark suite holds twenty cases of one hundred pieces', () => {
+  const suite = validateDemoBenchmarkSuite(
+    JSON.parse(readFileSync(BENCHMARK_SUITE_URL, 'utf8')),
+  )
+  const catalogPieceIds = new Set(PIECE_CATALOG.map((piece) => piece.id))
+
+  assert.equal(suite.version, 1)
+  assert.equal(suite.version, DEMO_BENCHMARK_SUITE_VERSION)
+  assert.equal(suite.cases.length, 20)
+  assert.equal(suite.cases.length, DEMO_BENCHMARK_CASE_COUNT)
+  suite.cases.forEach((benchmarkCase, index) => {
+    assert.equal(benchmarkCase.id, `case-${String(index + 1).padStart(2, '0')}`)
+    assert.equal(benchmarkCase.pieceIds.length, 100)
+    assert.equal(benchmarkCase.pieceIds.length, DEMO_BENCHMARK_PIECE_COUNT)
+    assert.equal(Number.isInteger(benchmarkCase.seedColumn), true)
+    assert.equal(
+      benchmarkCase.seedColumn >= 0 && benchmarkCase.seedColumn <= 9,
+      true,
+    )
+    assert.equal(
+      benchmarkCase.pieceIds.every((pieceId) => catalogPieceIds.has(pieceId)),
+      true,
+    )
+  })
+})
+
+test('the suite validator rejects a wrong version', () => {
+  const suite = { ...benchmarkSuiteValue(), version: 2 }
+  assert.throws(() => validateDemoBenchmarkSuite(suite), /version must be 1/)
+})
+
+test('the suite validator rejects a wrong case count', () => {
+  const suite = benchmarkSuiteValue()
+  suite.cases.pop()
+  assert.throws(
+    () => validateDemoBenchmarkSuite(suite),
+    /must hold 20 cases/,
+  )
+})
+
+test('the suite validator rejects a repeated case id', () => {
+  const suite = benchmarkSuiteValue()
+  suite.cases[1] = { ...suite.cases[1], id: 'case-01' }
+  assert.throws(() => validateDemoBenchmarkSuite(suite), /is repeated/)
+})
+
+test('the suite validator rejects a short piece list', () => {
+  const suite = benchmarkSuiteValue()
+  suite.cases[0].pieceIds = suite.cases[0].pieceIds.slice(0, 99)
+  assert.throws(
+    () => validateDemoBenchmarkSuite(suite),
+    /must hold 100 piece ids/,
+  )
+})
+
+test('the suite validator rejects an unknown piece id', () => {
+  const suite = benchmarkSuiteValue()
+  suite.cases[0].pieceIds = suite.cases[0].pieceIds.map((pieceId, index) =>
+    index === 0 ? 99 : pieceId,
+  )
+  assert.throws(
+    () => validateDemoBenchmarkSuite(suite),
+    /unknown piece id: 99/,
+  )
+})
+
+test('the suite validator rejects a non-integer piece id', () => {
+  const suite = benchmarkSuiteValue()
+  suite.cases[0].pieceIds = suite.cases[0].pieceIds.map((pieceId, index) =>
+    index === 0 ? 1.5 : pieceId,
+  )
+  assert.throws(
+    () => validateDemoBenchmarkSuite(suite),
+    /unknown piece id: 1\.5/,
+  )
+})
+
+test('the suite validator rejects a seed column outside the range', () => {
+  const suite = benchmarkSuiteValue()
+  suite.cases[0].seedColumn = 10
+  assert.throws(
+    () => validateDemoBenchmarkSuite(suite),
+    /seedColumn must be an integer from 0 to 9/,
+  )
+})
+
+
+test('a benchmark case places all one hundred pieces', () => {
+  const engine = benchmarkSpreadEngine()
+  const row = runDemoBenchmarkCase(engine, benchmarkOneLineCase(0, 3))
+
+  assert.equal(row.caseId, 'case-01')
+  assert.equal(row.placedPieceCount, DEMO_BENCHMARK_PIECE_COUNT)
+  assert.equal(row.score > 0, true)
+  assert.equal(typeof row.planTimeMs, 'number')
+})
+
+test('a benchmark case stops at game over before the last piece', () => {
+  const engine = demoPlaybackEngine('drop', () => 'H')
+  const row = runDemoBenchmarkCase(engine, benchmarkOneLineCase(0, 0))
+
+  assert.equal(row.caseId, 'case-01')
+  assert.equal(row.placedPieceCount > 0, true)
+  assert.equal(row.placedPieceCount < DEMO_BENCHMARK_PIECE_COUNT, true)
+})
+
+test('a benchmark run leaves the engine input and the case list unchanged', () => {
+  const benchmarkCase = benchmarkOneLineCase(0, 2)
+  const originalPieceIds = [...benchmarkCase.pieceIds]
+  let firstBoard
+  let boardCopy
+  const engine = demoPlaybackEngine('probe', (board) => {
+    if (firstBoard === undefined) {
+      firstBoard = board
+      boardCopy = board.map((row) => [...row])
+    }
+    return 'H'
+  })
+
+  runDemoBenchmarkCase(engine, benchmarkCase)
+
+  assert.deepEqual(firstBoard, boardCopy)
+  assert.deepEqual(benchmarkCase.pieceIds, originalPieceIds)
+})
+
+test('two benchmark runs of one case match for a deterministic engine', () => {
+  const first = runDemoBenchmarkCase(
+    benchmarkSpreadEngine(),
+    benchmarkOneLineCase(0, 3),
+  )
+  const second = runDemoBenchmarkCase(
+    benchmarkSpreadEngine(),
+    benchmarkOneLineCase(0, 3),
+  )
+
+  assert.deepEqual(
+    [first.score, first.clearedLineCount, first.placedPieceCount],
+    [second.score, second.clearedLineCount, second.placedPieceCount],
+  )
+})
+
+test('benchmark totals sum every case row', () => {
+  const suite = {
+    version: DEMO_BENCHMARK_SUITE_VERSION,
+    cases: [benchmarkOneLineCase(0, 0), benchmarkOneLineCase(1, 4)],
+  }
+  const result = runDemoBenchmarkSuite(benchmarkSpreadEngine(), suite)
+
+  assert.equal(result.rows.length, 2)
+  assert.equal(
+    result.totals.totalScore,
+    result.rows[0].score + result.rows[1].score,
+  )
+  assert.equal(
+    result.totals.totalClearedLineCount,
+    result.rows[0].clearedLineCount + result.rows[1].clearedLineCount,
+  )
+  assert.equal(
+    result.totals.totalPlacedPieceCount,
+    result.rows[0].placedPieceCount + result.rows[1].placedPieceCount,
+  )
+  assert.equal(
+    result.totals.totalPlanTimeMs,
+    Math.round(
+      (result.rows[0].planTimeMs + result.rows[1].planTimeMs) * 1000,
+    ) / 1000,
+  )
+})
+
+test('a benchmark entry holds the heading, the table, and the total row', () => {
+  const result = {
+    rows: [
+      {
+        caseId: 'case-01',
+        score: 120,
+        clearedLineCount: 1,
+        placedPieceCount: 100,
+        planTimeMs: 12.3456,
+      },
+      {
+        caseId: 'case-02',
+        score: 80,
+        clearedLineCount: 0,
+        placedPieceCount: 40,
+        planTimeMs: 0.5,
+      },
+    ],
+    totals: {
+      totalScore: 200,
+      totalClearedLineCount: 1,
+      totalPlacedPieceCount: 140,
+      totalPlanTimeMs: 12.8456,
+    },
+  }
+
+  const entry = formatDemoBenchmarkEntry(
+    '2026-12-20 - PEN-70. refactor-pentix-branch-rules',
+    result,
+  )
+
+  assert.equal(
+    entry,
+    [
+      '## 2026-12-20 - PEN-70. refactor-pentix-branch-rules',
+      '',
+      '| Case | Score | Lines | Pieces | Plan time ms |',
+      '| --- | --- | --- | --- | --- |',
+      '| case-01 | 120 | 1 | 100 | 12.346 |',
+      '| case-02 | 80 | 0 | 40 | 0.5 |',
+      '| Total | 200 | 1 | 140 | 12.846 |',
+      '',
+    ].join('\n'),
+  )
+})
+
+test('a benchmark result header names the engine', () => {
+  const header = formatDemoBenchmarkHeader(
+    demoPlaybackEngine('stub', () => ''),
+  )
+
+  assert.equal(header, '# Demo engine: Engine stub (stub)')
+})
+
+
+test('the benchmark title joins the date, the branch, and the comment', () => {
+  const title = formatDemoBenchmarkTitle({
+    date: '2026-12-20',
+    branch: 'PEN-70',
+    comment: 'refactor-pentix-branch-rules',
+  })
+
+  assert.equal(title, '2026-12-20 - PEN-70. refactor-pentix-branch-rules')
+  assert.throws(
+    () =>
+      formatDemoBenchmarkTitle({
+        date: '20-12-2026',
+        branch: 'PEN-70',
+        comment: 'work',
+      }),
+    /YYYY-MM-DD/,
+  )
+  assert.throws(
+    () =>
+      formatDemoBenchmarkTitle({
+        date: '2026-12-20',
+        branch: 'PEN-70',
+        comment: ' ',
+      }),
+    /must not be empty/,
+  )
+})
+
+test('the benchmark comment comes from the tip commit subject', () => {
+  assert.equal(
+    commentFromSubject('PEN-70. refactor-pentix-branch-rules', 'PEN-70'),
+    'refactor-pentix-branch-rules',
+  )
+  assert.equal(
+    commentFromSubject('PEN-70. refactor-pentix-branch-rules', 'PEN-71'),
+    'PEN-70. refactor-pentix-branch-rules',
+  )
+  assert.equal(
+    commentFromSubject('refactor-pentix-branch-rules', 'PEN-70'),
+    'refactor-pentix-branch-rules',
+  )
+})
+
+test('the benchmark title facts take options over git values', () => {
+  const millis = millisFromUtcDate('2026-12-20T10:00:00.000Z')
+
+  const optionFacts = resolveTitleFacts({
+    branchOption: 'PEN-69',
+    commentOption: 'add-demo-analysis-copy',
+    dateOption: undefined,
+    gitBranch: 'PEN-71',
+    gitSubject: 'PEN-71. work',
+    millis,
+  })
+  assert.deepEqual(optionFacts, {
+    date: '2026-12-20',
+    branch: 'PEN-69',
+    comment: 'add-demo-analysis-copy',
+  })
+
+  const gitFacts = resolveTitleFacts({
+    gitBranch: 'PEN-70',
+    gitSubject: 'PEN-70. refactor-pentix-branch-rules',
+    millis,
+  })
+  assert.deepEqual(gitFacts, {
+    date: '2026-12-20',
+    branch: 'PEN-70',
+    comment: 'refactor-pentix-branch-rules',
+  })
+
+  assert.throws(
+    () => resolveTitleFacts({ gitBranch: '', gitSubject: 'work', millis }),
+    /branch is unknown/,
+  )
+})
+
+test('the benchmark argument parser reads every option', () => {
+  const options = parseArguments([
+    '--engine-dir',
+    'out',
+    '--branch',
+    'PEN-69',
+    '--comment',
+    'demo',
+    '--date',
+    '2026-12-20',
+  ])
+
+  assert.deepEqual(options, {
+    engineDir: 'out',
+    branch: 'PEN-69',
+    comment: 'demo',
+    date: '2026-12-20',
+    help: false,
+  })
+  assert.equal(parseArguments(['--help']).help, true)
+  assert.throws(() => parseArguments(['--bogus']), /Unknown option/)
+  assert.throws(() => parseArguments(['--branch']), /needs a value/)
+})
+
