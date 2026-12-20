@@ -314,7 +314,7 @@ Avoid: test, scenario, trial.
 **Benchmark result file** (`benchmarks/demo-engine/<engine-id>.md`) — One markdown file per demo engine. Its first line is `# Demo engine: <name> (<id>)` from `formatDemoBenchmarkHeader`. The runner appends one entry at the end of the file, and it changes no earlier byte.
 Avoid: report, log file, scoreboard.
 
-**Benchmark entry** — One appended section of a benchmark result file. The heading is the entry title `<date> - <branch>. <comment>` from `formatDemoBenchmarkTitle`, for example `2026-12-20 - PEN-70. refactor-pentix-branch-rules`. The table holds one row per case and one final `Total` row.
+**Benchmark entry** (`formatDemoBenchmarkEntry`) — One appended section of a benchmark result file. The heading is the entry title `<date> - <branch>. <comment>` from `formatDemoBenchmarkTitle`, for example `2026-12-20 - PEN-70. refactor-pentix-branch-rules`. The table holds one row per case and one final `Total` row.
 Avoid: run record, result block, section.
 
 ## Server and storage

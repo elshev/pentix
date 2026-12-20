@@ -179,13 +179,13 @@ export function validateDemoBenchmarkSuite(value: unknown): DemoBenchmarkSuite {
  */
 export function runDemoBenchmarkCase(
   engine: DemoEngine,
-  testCase: DemoBenchmarkCase,
+  benchmarkCase: DemoBenchmarkCase,
   clock?: () => number,
 ): DemoBenchmarkRow {
-  const pieceIds = testCase.pieceIds
+  const pieceIds = benchmarkCase.pieceIds
   if (pieceIds.length === 0) {
     throw new Error(
-      `Demo benchmark case '${testCase.id}' must hold piece ids.`,
+      `Demo benchmark case '${benchmarkCase.id}' must hold piece ids.`,
     )
   }
 
@@ -199,15 +199,15 @@ export function runDemoBenchmarkCase(
   }
 
   const game = createPentixGame({
-    id: `benchmark-${testCase.id}`,
+    id: `benchmark-${benchmarkCase.id}`,
     selectPieceId,
   })
   const session = createDemoSession({
-    id: `benchmark-${testCase.id}`,
+    id: `benchmark-${benchmarkCase.id}`,
     userId: 'benchmark',
     game,
     level: DEFAULT_DEMO_STARTING_LEVEL,
-    seedColumn: testCase.seedColumn,
+    seedColumn: benchmarkCase.seedColumn,
   })
 
   let playback = createDemoPlayback({
@@ -225,7 +225,7 @@ export function runDemoBenchmarkCase(
   }
 
   return Object.freeze({
-    caseId: testCase.id,
+    caseId: benchmarkCase.id,
     score: playback.session.statistics.score,
     clearedLineCount: playback.session.statistics.clearedLines,
     placedPieceCount: playback.session.statistics.blocks,
@@ -239,8 +239,8 @@ export function runDemoBenchmarkSuite(
   suite: DemoBenchmarkSuite,
   clock?: () => number,
 ): DemoBenchmarkResult {
-  const rows = suite.cases.map((testCase) =>
-    runDemoBenchmarkCase(engine, testCase, clock),
+  const rows = suite.cases.map((benchmarkCase) =>
+    runDemoBenchmarkCase(engine, benchmarkCase, clock),
   )
 
   let totalScore = 0
@@ -295,6 +295,11 @@ export function formatDemoBenchmarkHeader(engine: DemoEngine): string {
   return `# Demo engine: ${engine.name} (${engine.id})`
 }
 
+/** One markdown table row from its cell values. */
+function formatTableRow(cells: readonly (string | number)[]): string {
+  return `| ${cells.join(' | ')} |`
+}
+
 /** Builds one markdown entry section, ending with one newline. */
 export function formatDemoBenchmarkEntry(
   title: string,
@@ -305,13 +310,24 @@ export function formatDemoBenchmarkEntry(
   const lines = [
     `## ${heading}`,
     '',
-    '| Case | Score | Lines | Pieces | Plan time ms |',
-    '| --- | --- | --- | --- | --- |',
-    ...result.rows.map(
-      (row) =>
-        `| ${row.caseId} | ${row.score} | ${row.clearedLineCount} | ${row.placedPieceCount} | ${roundMilliseconds(row.planTimeMs)} |`,
+    formatTableRow(['Case', 'Score', 'Lines', 'Pieces', 'Plan time ms']),
+    formatTableRow(['---', '---', '---', '---', '---']),
+    ...result.rows.map((row) =>
+      formatTableRow([
+        row.caseId,
+        row.score,
+        row.clearedLineCount,
+        row.placedPieceCount,
+        roundMilliseconds(row.planTimeMs),
+      ]),
     ),
-    `| Total | ${totals.totalScore} | ${totals.totalClearedLineCount} | ${totals.totalPlacedPieceCount} | ${roundMilliseconds(totals.totalPlanTimeMs)} |`,
+    formatTableRow([
+      'Total',
+      totals.totalScore,
+      totals.totalClearedLineCount,
+      totals.totalPlacedPieceCount,
+      roundMilliseconds(totals.totalPlanTimeMs),
+    ]),
   ]
 
   return `${lines.join('\n')}\n`

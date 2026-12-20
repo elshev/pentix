@@ -52,7 +52,7 @@ The implementer generates the file one time from a fixed-seed generator, then co
 
 ### D3. Play one case with the existing demo playback
 
-`runDemoBenchmarkCase(engine, testCase)` builds one `PentixGame` with a selector that returns the case ids in order and repeats the last id after the list ends. The game needs that extra id after the hundredth lock, and that spawn never lands. A fresh `createDemoSession` then starts at `DEFAULT_DEMO_STARTING_LEVEL` with the case seed column. `advanceDemoPlayback` runs until the session ends or until `statistics.blocks` reaches the case piece count.
+`runDemoBenchmarkCase(engine, benchmarkCase)` builds one `PentixGame` with a selector that returns the case ids in order and repeats the last id after the list ends. The game needs that extra id after the hundredth lock, and that spawn never lands. A fresh `createDemoSession` then starts at `DEFAULT_DEMO_STARTING_LEVEL` with the case seed column. `advanceDemoPlayback` runs until the session ends or until `statistics.blocks` reaches the case piece count.
 
 The row holds `caseId`, `score`, `clearedLineCount`, `placedPieceCount`, and `planTimeMs`. A case that ends at game over keeps its reached counts. A benchmark therefore reports the same failure that the browser demo shows.
 
@@ -61,7 +61,7 @@ The row holds `caseId`, `score`, `clearedLineCount`, `placedPieceCount`, and `pl
 `packages/pentix-core/src/demo-benchmark.ts` exports these functions:
 
 - `validateDemoBenchmarkSuite(value)` answers the frozen suite or throws.
-- `runDemoBenchmarkCase(engine, testCase, clock?)` answers one row.
+- `runDemoBenchmarkCase(engine, benchmarkCase, clock?)` answers one row.
 - `runDemoBenchmarkSuite(engine, suite, clock?)` answers the rows and the totals.
 - `formatDemoBenchmarkTitle({ date, branch, comment })` answers `2026-12-20 - PEN-70. refactor-pentix-branch-rules`.
 - `formatDemoBenchmarkHeader(engine)` answers the file header `# Demo engine: <name> (<id>)`.

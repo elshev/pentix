@@ -4,12 +4,12 @@
 
 ## 2. Core benchmark module
 
-- [x] 2.1 Add `packages/pentix-core/src/demo-benchmark.ts` with the constants `DEMO_BENCHMARK_CASE_COUNT` (`20`), `DEMO_BENCHMARK_PIECE_COUNT` (`100`), and `DEMO_BENCHMARK_SUITE_VERSION` (`1`), plus the `DemoBenchmarkSuite`, `DemoBenchmarkCase`, `DemoBenchmarkRow`, and `DemoBenchmarkResult` types.
+- [x] 2.1 Add `packages/pentix-core/src/demo-benchmark.ts` with the constants `DEMO_BENCHMARK_CASE_COUNT` (`20`), `DEMO_BENCHMARK_PIECE_COUNT` (`100`), `DEMO_BENCHMARK_SUITE_VERSION` (`1`), `DEMO_BENCHMARK_MIN_SEED_COLUMN` (`0`), and `DEMO_BENCHMARK_MAX_SEED_COLUMN` (`9`), plus the `DemoBenchmarkSuite`, `DemoBenchmarkCase`, `DemoBenchmarkRow`, and `DemoBenchmarkResult` types.
 - [x] 2.2 Add `validateDemoBenchmarkSuite(value)` that answers the frozen suite and throws on a broken rule. The rules cover a wrong version, a wrong case count, a repeated case id, and a wrong piece count. They also cover an unknown piece id and a seed column outside `0` to `9`.
-- [x] 2.3 Add `runDemoBenchmarkCase(engine, testCase, clock?)`. Build one `PentixGame` with a selector that replays the case ids and repeats the last id after the list ends. Start one `createDemoSession` at `DEFAULT_DEMO_STARTING_LEVEL` with the case `seedColumn`. Advance `advanceDemoPlayback` until `done` or until `statistics.blocks` reaches the case piece count.
+- [x] 2.3 Add `runDemoBenchmarkCase(engine, benchmarkCase, clock?)`. Build one `PentixGame` with a selector that replays the case ids and repeats the last id after the list ends. Start one `createDemoSession` at `DEFAULT_DEMO_STARTING_LEVEL` with the case `seedColumn`. Advance `advanceDemoPlayback` until `done` or until `statistics.blocks` reaches the case piece count.
 - [x] 2.4 Add `runDemoBenchmarkSuite(engine, suite, clock?)` that answers the rows in suite order and the totals `totalScore`, `totalClearedLineCount`, `totalPlacedPieceCount`, and `totalPlanTimeMs`.
 - [x] 2.5 Add `formatDemoBenchmarkTitle({ date, branch, comment })`, `formatDemoBenchmarkHeader(engine)`, and `formatDemoBenchmarkEntry(title, result)` with the exact header, heading, table, and `Total` row from the design. Round `planTimeMs` to three decimals.
-- [x] 2.6 Export the module's values and types from `packages/pentix-core/src/index.ts` in one alphabetical export block next to the other demo exports.
+- [x] 2.6 Export the module's values and types from `packages/pentix-core/src/index.ts` in one value export block and one type export block next to the other demo exports.
 
 ## 3. Runner script
 
@@ -21,7 +21,7 @@
 ## 4. Tests
 
 - [x] 4.1 In `tests/pentix-core.test.mjs`, add tests that read `benchmarks/demo-engine/suite.json`. The tests assert `20` cases, `100` ids per case, the case ids `case-01` to `case-20`, valid catalog ids, and seed columns from `0` to `9`.
-- [x] 4.2 Add validator tests for a wrong version, a wrong case count, and a repeated case id. Add tests for a short piece list, an unknown piece id, and a seed column outside the range.
+- [x] 4.2 Add validator tests for a wrong version, a wrong case count, and a repeated case id. Add tests for a short piece list, an unknown piece id, a non-integer piece id, and a seed column outside the range.
 - [x] 4.3 Add case-runner tests with a small stub engine and an ASCII board. Cover a full `100`-piece case, a game over before the end, unchanged engine inputs, and two equal rows for a deterministic engine.
 - [x] 4.4 Add tests for the totals and the markdown entry text. Cover the `Total` row, the title builder, and `commentFromSubject` with a matching prefix, another task key, and a bare subject.
 - [x] 4.5 Run `npm run build:core`, `npm test`, and `npm run lint`. All three commands must pass.

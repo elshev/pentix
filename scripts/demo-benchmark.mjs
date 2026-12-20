@@ -107,7 +107,10 @@ export function commentFromSubject(subject, branch) {
   return text
 }
 
-/** Builds the three title facts from the options and the git values. */
+/**
+ * Builds the three title facts from the options and the git values.
+ * Each option wins over its git value, and `millis` is the UTC run instant.
+ */
 export function resolveTitleFacts(input) {
   const branch =
     input.branchOption ??
@@ -149,14 +152,14 @@ function gitOutput(repoRoot, args) {
   return result.stdout.trim()
 }
 
+/** The one folder that holds the suite and every result file. */
+function resultsFolder(repoRoot) {
+  return path.join(repoRoot, 'benchmarks', 'demo-engine')
+}
+
 /** Reads and validates the frozen suite from the repository. */
 function readSuite(repoRoot) {
-  const suitePath = path.join(
-    repoRoot,
-    'benchmarks',
-    'demo-engine',
-    'suite.json',
-  )
+  const suitePath = path.join(resultsFolder(repoRoot), 'suite.json')
   return validateDemoBenchmarkSuite(
     JSON.parse(readFileSync(suitePath, 'utf8')),
   )
@@ -229,13 +232,13 @@ async function main() {
   const suite = readSuite(repoRoot)
   const engines = await resolveEngines(options.engineDir)
   const title = readTitle(repoRoot, options)
-  const resultsFolder = path.join(repoRoot, 'benchmarks', 'demo-engine')
-  mkdirSync(resultsFolder, { recursive: true })
+  const folder = resultsFolder(repoRoot)
+  mkdirSync(folder, { recursive: true })
 
   for (const engine of engines) {
     const result = runDemoBenchmarkSuite(engine, suite)
     const entry = formatDemoBenchmarkEntry(title, result)
-    const filePath = path.join(resultsFolder, `${engine.id}.md`)
+    const filePath = path.join(folder, `${engine.id}.md`)
     if (existsSync(filePath)) {
       appendFileSync(filePath, `\n${entry}`, 'utf8')
     } else {

@@ -144,7 +144,7 @@ disposable: delete it and let the server create a new one.
 
 ## Demo Engine Benchmark
 
-`benchmarks/demo-engine/suite.json` holds the frozen benchmark suite. It holds `20` cases, and each case holds `100` piece ids and one seed column. The suite never changes, so two branches face the same input. `packages/pentix-core/src/demo-benchmark.ts` checks the suite, plays one case with one engine through the shared demo playback, sums the rows, and formats one markdown entry.
+`benchmarks/demo-engine/suite.json` holds the frozen benchmark suite. The suite never changes, so two branches face the same input. `packages/pentix-core/src/demo-benchmark.ts` checks the suite, plays one case with one engine through the shared demo playback, sums the rows, and formats one markdown entry.
 
 `npm run benchmark:demo` plays the suite with every registered demo engine. The runner resolves the branch with `git branch --show-current` and the comment with the tip commit subject. It appends one entry to `benchmarks/demo-engine/<engine-id>.md` and changes no earlier byte. The entry heading is the title `<date> - <branch>. <comment>`, for example `2026-12-20 - PEN-70. refactor-pentix-branch-rules`. The optional `--branch`, `--comment`, and `--date` options replace one title part, and `--engine-dir <path>` plays the `*-demo-engine.js` modules of another build folder. Use `--engine-dir` to measure an older branch from its own worktree. An engine that draws random values can score differently on two runs, and `planTimeMs` always varies.
 

@@ -4339,14 +4339,17 @@ test('the committed benchmark suite holds twenty cases of one hundred pieces', (
   assert.equal(suite.version, DEMO_BENCHMARK_SUITE_VERSION)
   assert.equal(suite.cases.length, 20)
   assert.equal(suite.cases.length, DEMO_BENCHMARK_CASE_COUNT)
-  suite.cases.forEach((testCase, index) => {
-    assert.equal(testCase.id, `case-${String(index + 1).padStart(2, '0')}`)
-    assert.equal(testCase.pieceIds.length, 100)
-    assert.equal(testCase.pieceIds.length, DEMO_BENCHMARK_PIECE_COUNT)
-    assert.equal(Number.isInteger(testCase.seedColumn), true)
-    assert.equal(testCase.seedColumn >= 0 && testCase.seedColumn <= 9, true)
+  suite.cases.forEach((benchmarkCase, index) => {
+    assert.equal(benchmarkCase.id, `case-${String(index + 1).padStart(2, '0')}`)
+    assert.equal(benchmarkCase.pieceIds.length, 100)
+    assert.equal(benchmarkCase.pieceIds.length, DEMO_BENCHMARK_PIECE_COUNT)
+    assert.equal(Number.isInteger(benchmarkCase.seedColumn), true)
     assert.equal(
-      testCase.pieceIds.every((pieceId) => catalogPieceIds.has(pieceId)),
+      benchmarkCase.seedColumn >= 0 && benchmarkCase.seedColumn <= 9,
+      true,
+    )
+    assert.equal(
+      benchmarkCase.pieceIds.every((pieceId) => catalogPieceIds.has(pieceId)),
       true,
     )
   })
@@ -4392,6 +4395,17 @@ test('the suite validator rejects an unknown piece id', () => {
   )
 })
 
+test('the suite validator rejects a non-integer piece id', () => {
+  const suite = benchmarkSuiteValue()
+  suite.cases[0].pieceIds = suite.cases[0].pieceIds.map((pieceId, index) =>
+    index === 0 ? 1.5 : pieceId,
+  )
+  assert.throws(
+    () => validateDemoBenchmarkSuite(suite),
+    /unknown piece id: 1\.5/,
+  )
+})
+
 test('the suite validator rejects a seed column outside the range', () => {
   const suite = benchmarkSuiteValue()
   suite.cases[0].seedColumn = 10
@@ -4422,8 +4436,8 @@ test('a benchmark case stops at game over before the last piece', () => {
 })
 
 test('a benchmark run leaves the engine input and the case list unchanged', () => {
-  const testCase = benchmarkOneLineCase(0, 2)
-  const originalPieceIds = [...testCase.pieceIds]
+  const benchmarkCase = benchmarkOneLineCase(0, 2)
+  const originalPieceIds = [...benchmarkCase.pieceIds]
   let firstBoard
   let boardCopy
   const engine = demoPlaybackEngine('probe', (board) => {
@@ -4434,10 +4448,10 @@ test('a benchmark run leaves the engine input and the case list unchanged', () =
     return 'H'
   })
 
-  runDemoBenchmarkCase(engine, testCase)
+  runDemoBenchmarkCase(engine, benchmarkCase)
 
   assert.deepEqual(firstBoard, boardCopy)
-  assert.deepEqual(testCase.pieceIds, originalPieceIds)
+  assert.deepEqual(benchmarkCase.pieceIds, originalPieceIds)
 })
 
 test('two benchmark runs of one case match for a deterministic engine', () => {
