@@ -149,6 +149,27 @@ export type {
   DemoSessionOptions,
 } from './demo-play.js'
 export {
+  DEMO_BENCHMARK_CASE_COUNT,
+  DEMO_BENCHMARK_MAX_SEED_COLUMN,
+  DEMO_BENCHMARK_MIN_SEED_COLUMN,
+  DEMO_BENCHMARK_PIECE_COUNT,
+  DEMO_BENCHMARK_SUITE_VERSION,
+  formatDemoBenchmarkEntry,
+  formatDemoBenchmarkHeader,
+  formatDemoBenchmarkTitle,
+  runDemoBenchmarkCase,
+  runDemoBenchmarkSuite,
+  validateDemoBenchmarkSuite,
+} from './demo-benchmark.js'
+export type {
+  DemoBenchmarkCase,
+  DemoBenchmarkResult,
+  DemoBenchmarkRow,
+  DemoBenchmarkSuite,
+  DemoBenchmarkTitleParts,
+  DemoBenchmarkTotals,
+} from './demo-benchmark.js'
+export {
   DEMO_ACTION_CODES,
   actionsToward,
   createDemoEngineInput,

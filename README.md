@@ -30,6 +30,9 @@ docs/
   agent-skills.md  The skills each agent carries, with the source of each one
 scripts/
   update-agent-skill.ps1  Refresh one ported skill from its upstream repository
+  demo-benchmark.mjs  Demo-engine benchmark runner
+benchmarks/
+  demo-engine/     Frozen benchmark suite and one result file per demo engine
 GLOSSARY.md        Canonical vocabulary: one entry per term, with its code name
 openspec/
   specs/           One spec per capability: requirements and scenarios
@@ -139,12 +142,19 @@ Use this order when the table shape changes:
 A fresh data file needs no migration. A local file that cannot be migrated is
 disposable: delete it and let the server create a new one.
 
+## Demo Engine Benchmark
+
+`benchmarks/demo-engine/suite.json` holds the frozen benchmark suite. It holds `20` cases, and each case holds `100` piece ids and one seed column. The suite never changes, so two branches face the same input. `packages/pentix-core/src/demo-benchmark.ts` checks the suite, plays one case with one engine through the shared demo playback, sums the rows, and formats one markdown entry.
+
+`npm run benchmark:demo` plays the suite with every registered demo engine. The runner resolves the branch with `git branch --show-current` and the comment with the tip commit subject. It appends one entry to `benchmarks/demo-engine/<engine-id>.md` and changes no earlier byte. The entry heading is the title `<date> - <branch>. <comment>`, for example `2026-12-20 - PEN-70. refactor-pentix-branch-rules`. The optional `--branch`, `--comment`, and `--date` options replace one title part, and `--engine-dir <path>` plays the `*-demo-engine.js` modules of another build folder. Use `--engine-dir` to measure an older branch from its own worktree. An engine that draws random values can score differently on two runs, and `planTimeMs` always varies.
+
 ## Commands
 
 - `npm run build`: build the shared core, server, and web app
 - `npm run start:server`: build and start PentixServer. It persists to the `dataFile` of `apps/pentix-server/settings.json` (default `C:\db\pentix\pentix.db`). Open `http://127.0.0.1:3100/docs` for the API reference
 - `npm run backup:server`: build the core and the server, then write one consistent copy of the data file into the `backupDirectory` of `apps/pentix-server/settings.json` (default `C:\db\Backups\pentix`) as `<yyyyMMddHHmm>-pentix.db`, named by the UTC minute. The run works while the server runs. An existing backup file is never replaced, and the run exits `1` when another file holds that name
 - `npm run migrate:db`: build the core and the server, then migrate the configured data file to the current table shape. Run `npm run backup:server` first. Pass a data-file path to migrate another file
+- `npm run benchmark:demo`: build the core and run `scripts/demo-benchmark.mjs` to play every case of the frozen suite with every registered demo engine. It appends one entry per engine to `benchmarks/demo-engine/<engine-id>.md`. Pass `--engine-dir <path>` to play the `*-demo-engine.js` modules of another build folder, and `--branch`, `--comment`, or `--date` to replace one part of the entry title
 - `npm run dev:web`: run the browser app with Vite
 - `npm run test`: verify shared primitives, game/session lifecycle behavior, server APIs, and the browser reducer, engine, and demo planner
 - `npm run lint`: run ESLint across the repository
