@@ -305,6 +305,18 @@ Avoid: speed, pace, rate per piece.
 **Game count** (`gameCount`) — The number of games in a demo run. The default is `1` and the maximum is `256`.
 Avoid: games, count, rounds.
 
+**Benchmark suite** (`DemoBenchmarkSuite`, `benchmarks/demo-engine/suite.json`) — The frozen input set of the demo-engine benchmark. It holds `version` `1` (`DEMO_BENCHMARK_SUITE_VERSION`) and `20` cases (`DEMO_BENCHMARK_CASE_COUNT`). Each case holds an `id` from `case-01` to `case-20`, a `seedColumn` from `0` to `9`, and `100` catalog piece ids (`DEMO_BENCHMARK_PIECE_COUNT`). `validateDemoBenchmarkSuite` rejects a broken suite, and the suite never changes after the change that adds it.
+Avoid: test data, dataset, fixture set.
+
+**Benchmark case** (`DemoBenchmarkCase`) — One entry of the benchmark suite. `runDemoBenchmarkCase` replays its `pieceIds` in order and stops at the hundredth lock or at game over. Its row carries `caseId`, `score`, `clearedLineCount`, `placedPieceCount`, and `planTimeMs`. `runDemoBenchmarkSuite` sums the rows into `totalScore`, `totalClearedLineCount`, `totalPlacedPieceCount`, and `totalPlanTimeMs`.
+Avoid: test, scenario, trial.
+
+**Benchmark result file** (`benchmarks/demo-engine/<engine-id>.md`) — One markdown file per demo engine. Its first line is `# Demo engine: <name> (<id>)` from `formatDemoBenchmarkHeader`. The runner appends one entry at the end of the file, and it changes no earlier byte.
+Avoid: report, log file, scoreboard.
+
+**Benchmark entry** (`formatDemoBenchmarkEntry`) — One appended section of a benchmark result file. The heading is the entry title `<date> - <branch>. <comment>` from `formatDemoBenchmarkTitle`, for example `2026-12-20 - PEN-70. refactor-pentix-branch-rules`. The table holds one row per case and one final `Total` row.
+Avoid: run record, result block, section.
+
 ## Server and storage
 
 **PentixServer** (`apps/pentix-server`) — The backend application. It owns users, games, sessions, and demo runs.
