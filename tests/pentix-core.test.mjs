@@ -4329,7 +4329,7 @@ function benchmarkSpreadEngine() {
   })
 }
 
-test('the committed benchmark suite holds twenty cases of one hundred pieces', () => {
+test('the committed benchmark suite holds thirty-two cases of one hundred pieces', () => {
   const suite = validateDemoBenchmarkSuite(
     JSON.parse(readFileSync(BENCHMARK_SUITE_URL, 'utf8')),
   )
@@ -4337,7 +4337,7 @@ test('the committed benchmark suite holds twenty cases of one hundred pieces', (
 
   assert.equal(suite.version, 1)
   assert.equal(suite.version, DEMO_BENCHMARK_SUITE_VERSION)
-  assert.equal(suite.cases.length, 20)
+  assert.equal(suite.cases.length, 32)
   assert.equal(suite.cases.length, DEMO_BENCHMARK_CASE_COUNT)
   suite.cases.forEach((benchmarkCase, index) => {
     assert.equal(benchmarkCase.id, `case-${String(index + 1).padStart(2, '0')}`)
@@ -4365,7 +4365,7 @@ test('the suite validator rejects a wrong case count', () => {
   suite.cases.pop()
   assert.throws(
     () => validateDemoBenchmarkSuite(suite),
-    /must hold 20 cases/,
+    /must hold 32 cases/,
   )
 })
 

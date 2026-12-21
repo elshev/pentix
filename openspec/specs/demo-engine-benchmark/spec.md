@@ -4,14 +4,14 @@
 Define the frozen demo-engine benchmark suite and the runner that plays it against demo engines. Define the one result file per engine and its dated entries.
 
 ## Requirements
-### Requirement: The benchmark suite is one frozen file of twenty cases
+### Requirement: The benchmark suite is one frozen file of thirty-two cases
 
-The repository SHALL hold one committed suite at `benchmarks/demo-engine/suite.json`. The suite SHALL hold `version` `1` and a `cases` list of exactly `20` cases. Each case SHALL hold an `id` from `case-01` to `case-20`, a `seedColumn` integer from `0` to `9`, and a `pieceIds` list of exactly `100` catalog piece ids. The suite SHALL NOT change after this change lands, and no command SHALL regenerate it.
+The repository SHALL hold one committed suite at `benchmarks/demo-engine/suite.json`. The suite SHALL hold `version` `1` and a `cases` list of exactly `32` cases. Each case SHALL hold an `id` from `case-01` to `case-32`, a `seedColumn` integer from `0` to `9`, and a `pieceIds` list of exactly `100` catalog piece ids. A case SHALL keep its `id` and its `pieceIds` unchanged, and no command SHALL regenerate the suite.
 
 #### Scenario: The committed suite holds the stated shape
 
 - **WHEN** a reader parses `benchmarks/demo-engine/suite.json`
-- **THEN** `version` is `1`, `cases` holds `20` entries, and every entry holds `100` valid catalog piece ids and one `seedColumn` from `0` to `9`
+- **THEN** `version` is `1`, `cases` holds `32` entries, and every entry holds `100` valid catalog piece ids and one `seedColumn` from `0` to `9`
 
 #### Scenario: The validator rejects a suite outside the shape
 
@@ -43,8 +43,8 @@ The repository SHALL hold one committed suite at `benchmarks/demo-engine/suite.j
 
 #### Scenario: Totals sum every case row
 
-- **WHEN** a run of the suite finishes with `20` rows
-- **THEN** each total equals the sum of the matching row field over the `20` rows
+- **WHEN** a run of the suite finishes with `32` rows
+- **THEN** each total equals the sum of the matching row field over the `32` rows
 
 ### Requirement: One result file per engine collects the entries of every run
 
@@ -53,7 +53,7 @@ Each engine SHALL own one markdown file at `benchmarks/demo-engine/<engine-id>.m
 #### Scenario: The first run creates the result file
 
 - **WHEN** the runner runs the suite for an engine with no result file
-- **THEN** the file holds the engine header and one section with `20` case rows and one `Total` row
+- **THEN** the file holds the engine header and one section with `32` case rows and one `Total` row
 
 #### Scenario: A later run appends a section
 

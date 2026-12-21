@@ -305,7 +305,7 @@ Avoid: speed, pace, rate per piece.
 **Game count** (`gameCount`) — The number of games in a demo run. The default is `1` and the maximum is `256`.
 Avoid: games, count, rounds.
 
-**Benchmark suite** (`DemoBenchmarkSuite`, `benchmarks/demo-engine/suite.json`) — The frozen input set of the demo-engine benchmark. It holds `version` `1` (`DEMO_BENCHMARK_SUITE_VERSION`) and `20` cases (`DEMO_BENCHMARK_CASE_COUNT`). Each case holds an `id` from `case-01` to `case-20`, a `seedColumn` from `0` to `9`, and `100` catalog piece ids (`DEMO_BENCHMARK_PIECE_COUNT`). `validateDemoBenchmarkSuite` rejects a broken suite, and the suite never changes after the change that adds it.
+**Benchmark suite** (`DemoBenchmarkSuite`, `benchmarks/demo-engine/suite.json`) — The frozen input set of the demo-engine benchmark. It holds `version` `1` (`DEMO_BENCHMARK_SUITE_VERSION`) and `32` cases (`DEMO_BENCHMARK_CASE_COUNT`). Each case holds an `id` from `case-01` to `case-32`, a `seedColumn` from `0` to `9`, and `100` catalog piece ids (`DEMO_BENCHMARK_PIECE_COUNT`). `validateDemoBenchmarkSuite` rejects a broken suite, and a case keeps its `id` and its `pieceIds` unchanged.
 Avoid: test data, dataset, fixture set.
 
 **Benchmark case** (`DemoBenchmarkCase`) — One entry of the benchmark suite. `runDemoBenchmarkCase` replays its `pieceIds` in order and stops at the hundredth lock or at game over. Its row carries `caseId`, `score`, `clearedLineCount`, `placedPieceCount`, and `planTimeMs`. `runDemoBenchmarkSuite` sums the rows into `totalScore`, `totalClearedLineCount`, `totalPlacedPieceCount`, and `totalPlanTimeMs`.

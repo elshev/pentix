@@ -22,7 +22,7 @@ import { requireNonEmptyText } from './text.js'
 export const DEMO_BENCHMARK_SUITE_VERSION = 1
 
 /** The number of cases that one suite holds. */
-export const DEMO_BENCHMARK_CASE_COUNT = 20
+export const DEMO_BENCHMARK_CASE_COUNT = 32
 
 /** The number of piece ids that one case holds. */
 export const DEMO_BENCHMARK_PIECE_COUNT = 100
@@ -74,9 +74,13 @@ export interface DemoBenchmarkTitleParts {
   readonly comment: string
 }
 
-const CASE_ID_PATTERN = /^case-(?:0[1-9]|1[0-9]|20)$/
+const CASE_ID_PATTERN = /^case-(\d{2})$/
 const DAY_FORM_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 const CATALOG_PIECE_IDS = new Set(PIECE_CATALOG.map((piece) => piece.id))
+
+/** The case id form of the first and last case. */
+const FIRST_CASE_ID = 'case-01'
+const LAST_CASE_ID = `case-${String(DEMO_BENCHMARK_CASE_COUNT).padStart(2, '0')}`
 
 function roundMilliseconds(value: number): number {
   return Math.round(value * 1000) / 1000
@@ -93,9 +97,15 @@ function validateCase(value: unknown, seenIds: Set<string>): DemoBenchmarkCase {
   }
 
   const id = value.id
-  if (typeof id !== 'string' || !CASE_ID_PATTERN.test(id)) {
+  const caseMatch = typeof id === 'string' ? CASE_ID_PATTERN.exec(id) : null
+  const caseNumber = caseMatch === null ? 0 : Number(caseMatch[1])
+  if (
+    typeof id !== 'string' ||
+    caseNumber < 1 ||
+    caseNumber > DEMO_BENCHMARK_CASE_COUNT
+  ) {
     throw new Error(
-      `Demo benchmark case id '${String(id)}' must run from case-01 to case-20.`,
+      `Demo benchmark case id '${String(id)}' must run from ${FIRST_CASE_ID} to ${LAST_CASE_ID}.`,
     )
   }
   if (seenIds.has(id)) {
